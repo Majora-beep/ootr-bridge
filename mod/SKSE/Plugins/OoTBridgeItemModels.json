@@ -1,0 +1,335 @@
+{
+ "about": "OoT tool models for the bridge (tools/export_item_nifs.py). Each piece: NIF under meshes\\, the OoT joint of linkadult_oot.nif it attaches to, origin = attach point, axes = that joint's frame, lengths in Skyrim units (metres x 70). attach 'joint': parent the NIF to the joint with an identity local transform. attach 'lift': see notes (held overhead between both hands).",
+ "units_per_metre": 70.0,
+ "items": {
+  "hammer": [
+   {
+    "nif": "oot\\items\\hammer.nif",
+    "joint": "Weapon_L",
+    "attach": "joint",
+    "origin_in_model_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     0.665,
+     0.551,
+     1.783
+    ],
+    "notes": "Megaton Hammer. Player_Adult EquipmentUserParam WeaponEquippedBoneName = Weapon_L and the equipped actor Weapon_Hammer is a Weapon_Lsword_Base weapon (held like the sword). Model frame = joint frame: handle +Z, grip at the origin, head at z 0.75-1.45 m, striking face -X (WeaponParam TopPosOffset (-0.45, 0, 1.05)). Other hand about 0.6 m up the handle (HandIK Player_GetUp_L_Hammer: Weapon_R target offset z 0.6). Equipped hammer has no pose anim (bind pose, scale 1).",
+    "local_rotate": [
+     [
+      1,
+      0,
+      0
+     ],
+     [
+      0,
+      -1,
+      0
+     ],
+     [
+      0,
+      0,
+      -1
+     ]
+    ]
+   }
+  ],
+  "hookshot": [
+   {
+    "nif": "oot\\items\\hookshot.nif",
+    "joint": "Weapon_L",
+    "attach": "joint",
+    "origin_in_model_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     0.549,
+     0.304,
+     0.304
+    ],
+    "notes": "Hookshot. HookshotParam BowEquippedBoneName = Weapon_L; ShotStartPosOfsFromEquippedBone (-0.3, 0, 0) matches the model's FirePos_HookShot (x -0.33), so model frame = joint frame and the barrel points -X. Meshes as bone-visibility anim Weapon_Pose_Hook shows them (LongHook and Tip_LongHook hidden). Chain mesh left out (inside the barrel while held)."
+   }
+  ],
+  "longshot": [
+   {
+    "nif": "oot\\items\\longshot.nif",
+    "joint": "Weapon_L",
+    "attach": "joint",
+    "origin_in_model_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     0.71,
+     0.304,
+     0.304
+    ],
+    "notes": "Longshot: same bfres as the Hookshot (ModelInfo FmdbName Item_Hookshot_Body), not a texture variant. Bone-visibility anim Weapon_Pose_Hook_Long shows the LongHook barrel extension and claw and hides Tip_HookShot's claw. Same joint and frame as the Hookshot (ShotStartPosOfsFromEquippedBone (-0.4, 0, 0))."
+   }
+  ],
+  "bomb": [
+   {
+    "nif": "oot\\items\\bomb.nif",
+    "joint": "Weapon_R",
+    "attach": "lift",
+    "origin_in_model_m": [
+     0.0,
+     0.0307,
+     0.0
+    ],
+    "size_m": [
+     0.447,
+     0.685,
+     0.447
+    ],
+    "notes": "Bomb (actor Item_Bomb, model Obj_Bomb). Lifted overhead: PlayerLifterParam Default BindBoneName = Weapon_R, both hands IK'd to LocatorContainerParam ForAdult points (+-0.197, 0.031, +-0.053) under the ball. NIF origin = midpoint of those hand points, object axes (Y up). Place it at the midpoint of Weapon_L and Weapon_R, upright in Link's facing frame (the game keeps it upright, IsChaseRotateOffset), not in the hand's rotation.",
+    "flash_nif": "oot\\items\\bomb_flash.nif"
+   }
+  ],
+  "bombchu": [
+   {
+    "nif": "oot\\items\\bombchu.nif",
+    "joint": "Weapon_R",
+    "attach": "lift",
+    "origin_in_model_m": [
+     0.0,
+     -0.0516,
+     0.1315
+    ],
+    "size_m": [
+     0.407,
+     0.366,
+     0.725
+    ],
+    "notes": "Bombchu. Lifted like the bomb (HandIK Player_Delay_Lift_Bombchu LocatorRootBone Weapon_R); ForAdult hand points (+-0.175, -0.167, 0.092) from Skl_Root. NIF origin = midpoint of those hand points; nose +Z, up +Y. LiftPosOffset (0, 0.016, -0.066). Place at the hands' midpoint, upright, nose along Link's facing."
+   }
+  ],
+  "ironboots": [
+   {
+    "nif": "oot\\items\\ironboots_leg_l.nif",
+    "joint": "Leg_2_L",
+    "attach": "joint",
+    "size_m": [
+     0.261,
+     0.241,
+     0.195
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Iron Boots, left shaft (shin): rigid piece of the skinned boot, vertices moved into joint Leg_2_L's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   },
+   {
+    "nif": "oot\\items\\ironboots_ankle_l.nif",
+    "joint": "Ankle_L",
+    "attach": "joint",
+    "size_m": [
+     0.279,
+     0.169,
+     0.221
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Iron Boots, left foot: rigid piece of the skinned boot, vertices moved into joint Ankle_L's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   },
+   {
+    "nif": "oot\\items\\ironboots_toe_l.nif",
+    "joint": "Toe_L",
+    "attach": "joint",
+    "size_m": [
+     0.129,
+     0.122,
+     0.222
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Iron Boots, left toe: rigid piece of the skinned boot, vertices moved into joint Toe_L's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   },
+   {
+    "nif": "oot\\items\\ironboots_leg_r.nif",
+    "joint": "Leg_2_R",
+    "attach": "joint",
+    "size_m": [
+     0.261,
+     0.232,
+     0.195
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Iron Boots, right shaft (shin): rigid piece of the skinned boot, vertices moved into joint Leg_2_R's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   },
+   {
+    "nif": "oot\\items\\ironboots_ankle_r.nif",
+    "joint": "Ankle_R",
+    "attach": "joint",
+    "size_m": [
+     0.279,
+     0.168,
+     0.221
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Iron Boots, right foot: rigid piece of the skinned boot, vertices moved into joint Ankle_R's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   },
+   {
+    "nif": "oot\\items\\ironboots_toe_r.nif",
+    "joint": "Toe_R",
+    "attach": "joint",
+    "size_m": [
+     0.129,
+     0.122,
+     0.222
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Iron Boots, right toe: rigid piece of the skinned boot, vertices moved into joint Toe_R's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   }
+  ],
+  "hoverboots": [
+   {
+    "nif": "oot\\items\\hoverboots_leg_l.nif",
+    "joint": "Leg_2_L",
+    "attach": "joint",
+    "size_m": [
+     0.274,
+     0.201,
+     0.194
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Hover Boots, left shaft (shin): rigid piece of the skinned boot, vertices moved into joint Leg_2_L's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   },
+   {
+    "nif": "oot\\items\\hoverboots_ankle_l.nif",
+    "joint": "Ankle_L",
+    "attach": "joint",
+    "size_m": [
+     0.356,
+     0.169,
+     0.244
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Hover Boots, left foot: rigid piece of the skinned boot, vertices moved into joint Ankle_L's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   },
+   {
+    "nif": "oot\\items\\hoverboots_toe_l.nif",
+    "joint": "Toe_L",
+    "attach": "joint",
+    "size_m": [
+     0.126,
+     0.102,
+     0.232
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Hover Boots, left toe: rigid piece of the skinned boot, vertices moved into joint Toe_L's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   },
+   {
+    "nif": "oot\\items\\hoverboots_leg_r.nif",
+    "joint": "Leg_2_R",
+    "attach": "joint",
+    "size_m": [
+     0.274,
+     0.201,
+     0.194
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Hover Boots, right shaft (shin): rigid piece of the skinned boot, vertices moved into joint Leg_2_R's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   },
+   {
+    "nif": "oot\\items\\hoverboots_ankle_r.nif",
+    "joint": "Ankle_R",
+    "attach": "joint",
+    "size_m": [
+     0.356,
+     0.169,
+     0.244
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Hover Boots, right foot: rigid piece of the skinned boot, vertices moved into joint Ankle_R's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   },
+   {
+    "nif": "oot\\items\\hoverboots_toe_r.nif",
+    "joint": "Toe_R",
+    "attach": "joint",
+    "size_m": [
+     0.126,
+     0.102,
+     0.232
+    ],
+    "hide_link_materials": [
+     "Mt_Boots",
+     "Mt_Boots_Far",
+     "Mt_Boots_Metal",
+     "Mt_Boots_Far_AlphaMask"
+    ],
+    "notes": "Hover Boots, right toe: rigid piece of the skinned boot, vertices moved into joint Toe_R's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
+   }
+  ]
+ },
+ "hook_parts": {
+  "about": "Hookshot/Longshot flight parts (tools/export_hook_parts.py): held frame = Weapon_L, barrel -X. fire_pos_m: muzzle along X; chain_length_m: one hook_chain.nif strip, from its origin along -X.",
+  "hookshot_fired": "oot\\items\\hookshot_fired.nif",
+  "longshot_fired": "oot\\items\\longshot_fired.nif",
+  "hookshot_tip": "oot\\items\\hookshot_tip.nif",
+  "longshot_tip": "oot\\items\\longshot_tip.nif",
+  "chain": "oot\\items\\hook_chain.nif",
+  "fire_pos_m": {
+   "hookshot": -0.335,
+   "longshot": -0.496
+  },
+  "chain_length_m": 1.42
+ }
+}

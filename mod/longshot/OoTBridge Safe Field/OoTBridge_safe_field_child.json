@@ -1,0 +1,75 @@
+{
+ "removed": {
+  "FieldAndDungeonEntranceEventRequestActor": 9,
+  "ChangeBancBeforehandAnchor": 10,
+  "ForbiddenCreateDropArea": 23,
+  "Obj": 285,
+  "EventProxyRequestActor": 22,
+  "FldObj": 153,
+  "ForbidHorseToEnterAreaBox": 47,
+  "ForbidAutoPlacementAreaBox": 83,
+  "Land": 4111,
+  "Enemy": 65,
+  "EventRequestActor": 57,
+  "HorseSpeedLimitAreaBox": 1,
+  "AirWall": 10,
+  "DropKeepAwayArea": 26,
+  "AirWallEnemy": 85,
+  "ForbidAutoPlacementAreaCylinder": 32,
+  "PushAirWall": 2,
+  "ShowToCameraPoint": 3,
+  "CameraChangeAreaBox": 4,
+  "AgonyStoneReactArea": 1,
+  "Animal": 60,
+  "HorseMoveToTargetArea": 4,
+  "HorseAnchor": 4,
+  "CameraPassThroughUnderAreaBox": 2,
+  "HorseInvalidateRestartPosAreaBox": 12,
+  "FairySpirit": 1,
+  "HorseForbidToSlideAreaBox": 1,
+  "NavMeshCutBoxArea": 3,
+  "ForbidStalchildDivingArea": 169,
+  "HorseDisableLimitShiftAndTurnArea": 1,
+  "Npc": 17,
+  "AnchorAction1": 41,
+  "AnchorAction2": 7,
+  "MiniGame": 1,
+  "Item": 1,
+  "AnchorSleep": 2,
+  "HeartPieceAnchor": 5,
+  "NavMeshCutCylinderArea": 1,
+  "FallLiftedCuccoArea": 1,
+  "CheckReflectedInCameraActor": 1,
+  "ForbidAutoPlacementAreaSphere": 1,
+  "StalchildAutoPlacementArea": 4,
+  "NoEscapeRangeAreaBox": 1,
+  "WorldMgrThunderLocator": 4,
+  "WorldMgrThunderMgr": 1,
+  "AbilityChangeAreaForSceneChange": 10,
+  "LookAttentionActor": 10,
+  "CrawlAnchor": 4,
+  "ForbidUseScrubBusinessSead": 1,
+  "FishAnchor": 1,
+  "Dm": 1
+ },
+ "files": {
+  "Static": {
+   "actors": [
+    1948,
+    567
+   ],
+   "links_cut": 1,
+   "ai_groups_dropped": 133,
+   "bytes": 115776
+  },
+  "Dynamic": {
+   "actors": [
+    4223,
+    203
+   ],
+   "links_cut": 0,
+   "ai_groups_dropped": 0,
+   "bytes": 28428
+  }
+ }
+}

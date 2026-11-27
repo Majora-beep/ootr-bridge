@@ -1,0 +1,70 @@
+// ---- Swimming: the remake's swim clips on Link's model (see swim_core.inl) ---------------------------------------
+// Included by plugin.cpp after mantle_pose.inl (uses its quaternion helpers and g_mantleAnims, the clips' file).
+
+namespace swim {
+
+std::vector<int> g_jointOf;  // clip bone -> model joint (-1 none)
+std::size_t g_mapFor = 0;
+
+// One clip at time t (looped) over the current pose, weight w. Root keeps its height (the surface offset) and loses
+// its forward motion (the player carries that).
+void Overlay(int ci, float t, float w) {
+    const auto& a = g_mantleAnims;
+    if (ci < 0 || w <= 0.0f) return;
+    const auto nb = a.bones.size();
+    if (g_mapFor != g_link.joints.size() || g_jointOf.size() != nb) {
+        g_mapFor = g_link.joints.size();
+        g_jointOf.assign(nb, -1);
+        for (std::size_t i = 0; i < g_link.joints.size(); ++i) {
+            const std::string_view jn(JointName(static_cast<std::uint32_t>(i)),
+                                      strnlen(JointName(static_cast<std::uint32_t>(i)), ootbridge::kJointNameLen));
+            for (std::size_t b = 0; b < nb; ++b) {
+                if (g_jointOf[b] < 0 && a.bones[b] == jn) {
+                    g_jointOf[b] = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+    }
+    const auto& c = a.clips[ci];
+    const float dur = c.Duration();
+    const float tt = dur > 0.0f ? std::fmod(t, dur) : 0.0f;
+    const float ff = std::clamp(tt * c.fps, 0.0f, static_cast<float>(c.frames - 1));
+    const auto f0 = static_cast<std::size_t>(ff);
+    const auto f1 = std::min<std::size_t>(f0 + 1, c.frames - 1);
+    const float u = ff - static_cast<float>(f0);
+    for (std::size_t b = 0; b < nb; ++b) {
+        const int ji = g_jointOf[b];
+        auto* node = ji >= 0 ? g_link.joints[ji] : nullptr;
+        if (!node) continue;
+        const float* p0 = &c.data[(f0 * nb + b) * 8];
+        const float* p1 = &c.data[(f1 * nb + b) * 8];
+        const MQuat qc = Nlerp({p0[3], p0[4], p0[5], p0[6]}, {p1[3], p1[4], p1[5], p1[6]}, u);
+        RE::NiPoint3 pc{(p0[0] + (p1[0] - p0[0]) * u) * kModelUnits, (p0[1] + (p1[1] - p0[1]) * u) * kModelUnits,
+                        (p0[2] + (p1[2] - p0[2]) * u) * kModelUnits};
+        if (static_cast<int>(b) == a.rootBone) {
+            pc.x = 0.0f;  // OoT axes: y up (kept: the body hangs below the surface), x/z the stroke's travel (dropped)
+            pc.z = 0.0f;
+        }
+        auto& lt = node->local;
+        lt.rotate = QuatToMat(Nlerp(MatToQuat(lt.rotate), qc, w));
+        lt.translate = lt.translate + (pc - lt.translate) * w;
+    }
+}
+
+// After the live pose (and the mantle): treading water and swimming, mixed by Link's pace.
+void PoseOverlay() {
+    if (g_blend <= 0.0f || !LoadMantleAnims()) return;
+    static int wait = -2, move = -2;
+    if (wait == -2) {
+        wait = g_mantleAnims.Find("Swim_Wait");
+        move = g_mantleAnims.Find("Swim_Move");
+        if (wait < 0 || move < 0) spdlog::warn("swim: Swim_Wait/Swim_Move missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+    }
+    if (wait < 0 || move < 0) return;
+    const float w = Smooth01(g_blend);
+    Overlay(wait, g_tWait, w);
+    Overlay(move, g_tMove, w * g_moveMix);
+}
+
+}  // namespace swim

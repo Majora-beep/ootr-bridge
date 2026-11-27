@@ -1,0 +1,413 @@
+// OoT's own cloth physics for Link's hat, tunic skirt, sleeves, hair, belt, boots... User, 2026-11-26: "watch how oot
+// handles the movement physics on links clothing and hat and copy it correctly into skyrim". Included by plugin.cpp
+// inside its anonymous namespace right after SimulateCloth (the old per-bone springs, still the fallback).
+//
+// OoT simulates these after the pose the bridge streams (its Ph_* bones arrive at rest) and its result was never found
+// in memory, so this runs the remake's own Havok Cloth setup (romfs Phive/Cloth/Player_<Age>.bphcl, exported by
+// tools/export_oot_cloth.py to SKSE\Plugins\OoTBridgeCloth_<Age>.json; offline twin tools/cloth_sim_oot.py). Per cloth
+// piece, per fixed 1/60 s step, as Havok's hclSimulateOperator does:
+//   - the reference mesh is skinned from Link's body bones (bone-space influences), fixed particles take it
+//   - verlet with the piece's gravity and damping (+ ClothExtraDamping: Havok's 0.001/s leaves the child's hat swinging)
+//   - constraints in the piece's own order (constraintExecution, one iteration): local range (a particle stays within
+//     a radius of its skinned reference vertex), standard links and bend links (stiffness stored divided by
+//     invMassA + invMassB), stretch links, collisions with the capsules/spheres on body bones (per-particle masks,
+//     friction); situational shapes (horse saddle, swords, shields) are off
+//   - every Ph_* bone rides one sim triangle: frame [A - c, B - c, (A - c) x (B - c), c] (c = centroid) times the bone's
+//     local matrix, made orthonormal (polar decomposition); verified offline to give the bind pose exactly
+// The simulation runs in Skyrim world space, so the cloth feels Link's real movement through Skyrim; the data is OoT
+// model space (metres, Y up) and goes through the model's root node. Pieces run in file order, so the skirt sees the
+// belt's result (Ph_WaistBelt_1). INI: ClothOoT (1 = this, 0 = the old springs), ClothExtraDamping.
+
+namespace ootcloth {
+
+struct Infl {
+    int joint;
+    float w;
+    RE::NiPoint3 local;  // OoT metres, bone space
+};
+struct Particle {
+    RE::NiPoint3 rest;   // model metres
+    float im, r, f;
+    int vert;
+    bool fixed;
+    std::int64_t mask;
+};
+struct DistLink {
+    int a, b;
+    float mn, mx, kShort, kLong;  // lengths in metres; stiffness as Havok stores it (divided by invMassA + invMassB)
+};
+struct Range {
+    int p, v;
+    float radius, k;
+};
+struct Shape {
+    int joint;
+    RE::NiPoint3 a, b;  // bone space, metres
+    float r;
+};
+struct Bone {
+    int joint;
+    int t[3];
+    float L[4][4];  // column vectors: L[row][col]
+};
+enum Step : std::uint8_t { kRanges, kLinks, kBendLinks, kStretch, kCollide };
+struct Cloth {
+    std::string name;
+    RE::NiPoint3 gravity;  // model, m/s^2
+    float damping = 0.0f;
+    std::vector<Particle> parts;
+    std::vector<std::vector<Infl>> skin;
+    std::vector<DistLink> links, bendlinks, stretch;
+    std::vector<Range> ranges;
+    std::vector<Shape> shapes;
+    std::vector<Bone> bones;
+    std::vector<Step> order;
+    // state, world units
+    std::vector<RE::NiPoint3> x, prev, S;
+    bool live = false;
+};
+struct State {
+    bool tried = false, ok = false;
+    bool child = false;
+    std::vector<Cloth> cloths;
+    std::size_t jointCount = 0;
+    RE::NiNode* boundRoot = nullptr;
+    std::vector<RE::NiTransform> model;  // per joint, relative to the model root (NIF units)
+    std::vector<int> parent;
+    double acc = 0.0;
+    std::uint64_t steps = 0;
+} g;
+
+int JointIndex(const std::string& name) {
+    for (std::size_t i = 0; i < g_link.joints.size(); ++i) {
+        if (g_link.joints[i] && name == JointName(static_cast<std::uint32_t>(i))) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+RE::NiPoint3 P3(const nlohmann::json& a) { return {a[0].get<float>(), a[1].get<float>(), a[2].get<float>()}; }
+
+// Load the setup for Link's current age and tie its bones to the model's joints. False: keep the old springs.
+bool Load(bool child) {
+    g = State{};
+    g.tried = true;
+    g.child = child;
+    const char* path = child ? "Data\\SKSE\\Plugins\\OoTBridgeCloth_Child.json" : "Data\\SKSE\\Plugins\\OoTBridgeCloth_Adult.json";
+    std::ifstream f(path);
+    if (!f) {
+        spdlog::warn("cloth: {} not found; the old cloth springs stay", path);
+        return false;
+    }
+    nlohmann::json j;
+    try {
+        f >> j;
+    } catch (const std::exception& e) {
+        spdlog::warn("cloth: {} unreadable ({}); the old cloth springs stay", path, e.what());
+        return false;
+    }
+    int missing = 0;
+    for (const auto& c : j["cloths"]) {
+        Cloth cl;
+        cl.name = c["name"].get<std::string>();
+        cl.gravity = P3(c["gravity"]);
+        cl.damping = c["damping"].get<float>();
+        for (const auto& p : c["particles"]) {
+            Particle q;
+            q.rest = P3(p["p"]);
+            q.fixed = p["fixed"].get<bool>();
+            q.im = q.fixed ? 0.0f : p["im"].get<float>();
+            q.r = p["r"].get<float>();
+            q.f = p.value("f", 0.0f);
+            q.vert = p["v"].get<int>();
+            q.mask = p["mask"].get<std::int64_t>();
+            cl.parts.push_back(q);
+        }
+        bool bad = false;
+        for (const auto& v : c["skin"]) {
+            std::vector<Infl> inf;
+            for (const auto& e : v) {
+                const int ji = JointIndex(e[0].get<std::string>());
+                if (ji < 0) {
+                    bad = true;
+                    continue;
+                }
+                inf.push_back({ji, e[1].get<float>(), P3(e[2])});
+            }
+            cl.skin.push_back(std::move(inf));
+        }
+        for (const auto& l : c["links"])
+            cl.links.push_back({l[0].get<int>(), l[1].get<int>(), l[2].get<float>(), l[2].get<float>(), l[3].get<float>(), l[3].get<float>()});
+        for (const auto& l : c["bendlinks"])
+            cl.bendlinks.push_back({l[0].get<int>(), l[1].get<int>(), l[2].get<float>(), l[3].get<float>(), l[4].get<float>(), l[5].get<float>()});
+        for (const auto& l : c["stretch"]) {
+            const int a = l[0].get<int>(), b = l[1].get<int>();
+            const float w = cl.parts[a].im + cl.parts[b].im;
+            const float k = w > 0.0f ? l[3].get<float>() / w : 0.0f;  // plain stiffness -> Havok's storage
+            cl.stretch.push_back({a, b, -1.0f, l[2].get<float>(), 0.0f, k});
+        }
+        for (const auto& l : c["ranges"])
+            cl.ranges.push_back({l[0].get<int>(), l[1].get<int>(), l[2].get<float>(), l[3].get<float>()});
+        for (const auto& s : c["shapes"]) {
+            const int ji = JointIndex(s["bone"].get<std::string>());
+            if (ji < 0) bad = true;
+            // off shapes stay in the list (masks are per position) with r < 0
+            cl.shapes.push_back({ji, P3(s["a"]), P3(s["b"]), s["on"].get<bool>() && ji >= 0 ? s["r"].get<float>() : -1.0f});
+        }
+        for (const auto& b : c["bones"]) {
+            Bone bn;
+            bn.joint = JointIndex(b["bone"].get<std::string>());
+            if (bn.joint < 0) {
+                bad = true;
+                continue;
+            }
+            for (int k = 0; k < 3; ++k) bn.t[k] = b["tri"][k].get<int>();
+            for (int r = 0; r < 4; ++r)
+                for (int col = 0; col < 4; ++col) bn.L[r][col] = b["local"][r][col].get<float>();
+            cl.bones.push_back(bn);
+        }
+        for (const auto& o : c["order"]) {
+            const auto s = o.get<std::string>();
+            if (s == "ranges") cl.order.push_back(kRanges);
+            else if (s == "links") cl.order.push_back(kLinks);
+            else if (s == "bendlinks") cl.order.push_back(kBendLinks);
+            else if (s == "stretch") cl.order.push_back(kStretch);
+            else if (s == "collide") cl.order.push_back(kCollide);
+        }
+        if (bad) {
+            ++missing;
+            spdlog::warn("cloth: {}: some of its bones aren't in the model; left out", cl.name);
+            continue;
+        }
+        g.cloths.push_back(std::move(cl));
+    }
+    g.jointCount = g_link.joints.size();
+    g.boundRoot = g_link.root.get();
+    g.parent.assign(g.jointCount, -1);
+    std::unordered_map<RE::NiAVObject*, int> index;
+    for (std::size_t i = 0; i < g.jointCount; ++i)
+        if (g_link.joints[i]) index[g_link.joints[i]] = static_cast<int>(i);
+    for (std::size_t i = 0; i < g.jointCount; ++i) {
+        auto* n = g_link.joints[i];
+        if (!n || !n->parent) continue;
+        const auto it = index.find(n->parent);
+        if (it != index.end()) g.parent[i] = it->second;
+    }
+    g.model.assign(g.jointCount, RE::NiTransform{});
+    g.ok = !g.cloths.empty();
+    spdlog::info("cloth: OoT's {} cloth setup loaded: {} pieces{}", child ? "child" : "adult", g.cloths.size(),
+                 missing ? fmt::format(", {} left out", missing) : std::string());
+    return g.ok;
+}
+
+// model-space transforms of every joint from the nodes' locals (parents come first in the joint order)
+void RebuildModel() {
+    for (std::size_t i = 0; i < g.jointCount; ++i) {
+        auto* n = g_link.joints[i];
+        if (!n) continue;
+        const int p = g.parent[i];
+        g.model[i] = p >= 0 ? g.model[p] * n->local : n->local;
+    }
+}
+
+// a bone-space point (OoT metres) of joint ji in world units
+RE::NiPoint3 ToWorld(const RE::NiTransform& rootW, int ji, const RE::NiPoint3& local) {
+    return rootW * (g.model[ji] * (local * kModelUnits));
+}
+
+void Skin(Cloth& c, const RE::NiTransform& rootW) {
+    c.S.resize(c.skin.size());
+    for (std::size_t v = 0; v < c.skin.size(); ++v) {
+        RE::NiPoint3 p{};
+        for (const auto& e : c.skin[v]) p += ToWorld(rootW, e.joint, e.local) * e.w;
+        c.S[v] = p;
+    }
+}
+
+void Dist(Cloth& c, const DistLink& l, float u) {
+    const float wa = c.parts[l.a].im, wb = c.parts[l.b].im;
+    if (wa + wb <= 0.0f) return;
+    RE::NiPoint3 d = c.x[l.b] - c.x[l.a];
+    const float len = d.Length();
+    if (len < 1e-6f) return;
+    float k, target;
+    if (len > l.mx * u) {
+        k = l.kLong;
+        target = l.mx * u;
+    } else if (l.mn >= 0.0f && len < l.mn * u) {
+        k = l.kShort;
+        target = l.mn * u;
+    } else {
+        return;
+    }
+    const RE::NiPoint3 corr = d * ((len - target) / len);
+    c.x[l.a] += corr * (k * wa);
+    c.x[l.b] -= corr * (k * wb);
+}
+
+void StepCloth(Cloth& c, const RE::NiTransform& rootW, float dt, float u) {
+    Skin(c, rootW);
+    const std::size_t n = c.parts.size();
+    if (!c.live || c.x.size() != n) {
+        c.x.resize(n);
+        c.prev.resize(n);
+        for (std::size_t i = 0; i < n; ++i) c.x[i] = c.prev[i] = c.S[c.parts[i].vert];
+        c.live = true;
+    }
+    // teleport / reload: a fixed particle far from its skin -> start over from the skin
+    if (n && !c.parts.empty()) {
+        for (std::size_t i = 0; i < n; ++i) {
+            if (c.parts[i].fixed && (c.x[i] - c.S[c.parts[i].vert]).Length() > 2.0f * u) {
+                for (std::size_t k = 0; k < n; ++k) c.x[k] = c.prev[k] = c.S[c.parts[k].vert];
+                break;
+            }
+        }
+    }
+    const float keep = std::pow(std::max(0.0f, 1.0f - c.damping), dt) * std::exp(-g_settings.clothExtraDamping * dt);
+    const RE::NiPoint3 grav = rootW.rotate * (c.gravity * (kModelUnits * rootW.scale)) * (dt * dt);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (c.parts[i].im <= 0.0f) {
+            c.x[i] = c.prev[i] = c.S[c.parts[i].vert];
+            continue;
+        }
+        const RE::NiPoint3 vel = (c.x[i] - c.prev[i]) * keep;
+        c.prev[i] = c.x[i];
+        c.x[i] += vel + grav;
+    }
+    for (const auto s : c.order) {
+        switch (s) {
+            case kRanges:
+                for (const auto& r : c.ranges) {
+                    if (c.parts[r.p].im <= 0.0f || r.v >= static_cast<int>(c.S.size())) continue;
+                    const RE::NiPoint3 d = c.x[r.p] - c.S[r.v];
+                    const float len = d.Length(), rad = r.radius * u;
+                    if (len > rad) c.x[r.p] = c.S[r.v] + d * (1.0f - r.k * (1.0f - rad / len));
+                }
+                break;
+            case kLinks:
+                for (const auto& l : c.links) Dist(c, l, u);
+                break;
+            case kBendLinks:
+                for (const auto& l : c.bendlinks) Dist(c, l, u);
+                break;
+            case kStretch:
+                for (const auto& l : c.stretch) Dist(c, l, u);
+                break;
+            case kCollide:
+                for (std::size_t si = 0; si < c.shapes.size(); ++si) {
+                    const auto& sh = c.shapes[si];
+                    if (sh.r < 0.0f) continue;
+                    const RE::NiPoint3 A = ToWorld(rootW, sh.joint, sh.a), B = ToWorld(rootW, sh.joint, sh.b);
+                    const RE::NiPoint3 ab = B - A;
+                    const float L2 = ab.Dot(ab);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const auto& p = c.parts[i];
+                        if (p.im <= 0.0f || (p.mask >= 0 && !((p.mask >> si) & 1))) continue;
+                        const float t = L2 < 1e-9f ? 0.0f : std::clamp((c.x[i] - A).Dot(ab) / L2, 0.0f, 1.0f);
+                        const RE::NiPoint3 q = A + ab * t;
+                        const RE::NiPoint3 d = c.x[i] - q;
+                        const float len = d.Length(), rr = (sh.r + p.r) * u;
+                        if (len > 1e-6f && len < rr) {
+                            const RE::NiPoint3 nrm = d / len;
+                            c.x[i] = q + nrm * rr;
+                            const RE::NiPoint3 v = c.x[i] - c.prev[i];
+                            const RE::NiPoint3 vt = v - nrm * v.Dot(nrm);
+                            c.prev[i] += vt * p.f;  // friction
+                        }
+                    }
+                }
+                break;
+        }
+    }
+}
+
+// nearest rotation to M (polar decomposition by averaging with the inverse transpose)
+RE::NiMatrix3 Orthonormal(RE::NiMatrix3 m) {
+    for (int it = 0; it < 8; ++it) {
+        RE::NiMatrix3 inv;
+        const auto& e = m.entry;
+        const float det = e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) - e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0]) +
+                          e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0]);
+        if (std::abs(det) < 1e-12f) break;
+        // inverse transpose = cofactor matrix / det
+        inv.entry[0][0] = (e[1][1] * e[2][2] - e[1][2] * e[2][1]) / det;
+        inv.entry[0][1] = -(e[1][0] * e[2][2] - e[1][2] * e[2][0]) / det;
+        inv.entry[0][2] = (e[1][0] * e[2][1] - e[1][1] * e[2][0]) / det;
+        inv.entry[1][0] = -(e[0][1] * e[2][2] - e[0][2] * e[2][1]) / det;
+        inv.entry[1][1] = (e[0][0] * e[2][2] - e[0][2] * e[2][0]) / det;
+        inv.entry[1][2] = -(e[0][0] * e[2][1] - e[0][1] * e[2][0]) / det;
+        inv.entry[2][0] = (e[0][1] * e[1][2] - e[0][2] * e[1][1]) / det;
+        inv.entry[2][1] = -(e[0][0] * e[1][2] - e[0][2] * e[1][0]) / det;
+        inv.entry[2][2] = (e[0][0] * e[1][1] - e[0][1] * e[1][0]) / det;
+        for (int r = 0; r < 3; ++r)
+            for (int col = 0; col < 3; ++col) m.entry[r][col] = 0.5f * (m.entry[r][col] + inv.entry[r][col]);
+    }
+    return m;
+}
+
+// the piece's Ph_ bones from its triangles -> the nodes' locals
+void ApplyBones(Cloth& c, const RE::NiTransform& rootInv) {
+    for (const auto& b : c.bones) {
+        RE::NiPoint3 pm[3];
+        for (int k = 0; k < 3; ++k) pm[k] = (rootInv * c.x[b.t[k]]) / kModelUnits;  // model metres
+        const RE::NiPoint3 cen = (pm[0] + pm[1] + pm[2]) / 3.0f;
+        const RE::NiPoint3 e0 = pm[0] - cen, e1 = pm[1] - cen, e2 = e0.Cross(e1);
+        const float F[3][4] = {{e0.x, e1.x, e2.x, cen.x}, {e0.y, e1.y, e2.y, cen.y}, {e0.z, e1.z, e2.z, cen.z}};
+        float G[3][4];
+        for (int r = 0; r < 3; ++r)
+            for (int col = 0; col < 4; ++col)
+                G[r][col] = F[r][0] * b.L[0][col] + F[r][1] * b.L[1][col] + F[r][2] * b.L[2][col] + F[r][3] * b.L[3][col];
+        RE::NiTransform m;  // bone, model space (NIF units)
+        for (int r = 0; r < 3; ++r)
+            for (int col = 0; col < 3; ++col) m.rotate.entry[r][col] = G[r][col];
+        m.rotate = Orthonormal(m.rotate);
+        m.translate = RE::NiPoint3{G[0][3], G[1][3], G[2][3]} * kModelUnits;
+        m.scale = 1.0f;
+        if (!std::isfinite(m.translate.x) || !std::isfinite(m.rotate.entry[0][0])) {
+            c.live = false;  // something blew up: start over next step
+            continue;
+        }
+        const int p = g.parent[b.joint];
+        auto* node = g_link.joints[b.joint];
+        node->local = p >= 0 ? g.model[p].Invert() * m : m;
+        g.model[b.joint] = m;
+    }
+}
+
+// Runs after the pose (and its overlays) went onto the nodes. False: not loaded, the old springs run instead.
+bool Simulate(float dt, bool poseValid) {
+    (void)poseValid;
+    if (!g_settings.clothOoT || !g_link.root) return false;
+    if (!g.tried || g.child != g_linkChild || g.boundRoot != g_link.root.get() || g.jointCount != g_link.joints.size()) {
+        Load(g_linkChild);
+    }
+    if (!g.ok) return false;
+    const RE::NiTransform rootW = g_link.root->world;
+    const RE::NiTransform rootInv = rootW.Invert();
+    const float u = kModelUnits * rootW.scale;  // world units per OoT metre
+    constexpr float kStep = 1.0f / 60.0f;
+    g.acc = std::min(g.acc + std::clamp(dt, 0.0f, 0.25f), 4.0 * kStep);
+    RebuildModel();
+    int steps = 0;
+    while (g.acc >= kStep) {
+        g.acc -= kStep;
+        ++steps;
+    }
+    for (auto& c : g.cloths) {
+        for (int s = 0; s < steps; ++s) StepCloth(c, rootW, kStep, u);
+        if (c.live) {
+            ApplyBones(c, rootInv);
+            RebuildModel();  // later pieces (the skirt after the belt) and their skin see this piece's bones
+        }
+    }
+    g.steps += static_cast<std::uint64_t>(steps);
+    RE::NiUpdateData update{};
+    g_link.root->Update(update);
+    static std::uint64_t lastLog = 0;
+    if (g.steps - lastLog >= 3600) {
+        lastLog = g.steps;
+        spdlog::info("cloth: {} steps of OoT's cloth ({} pieces)", g.steps, g.cloths.size());
+    }
+    return true;
+}
+
+}  // namespace ootcloth

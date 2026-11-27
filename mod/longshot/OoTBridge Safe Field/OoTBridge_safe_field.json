@@ -1,0 +1,82 @@
+{
+ "removed": {
+  "FieldAndDungeonEntranceEventRequestActor": 9,
+  "ChangeBancBeforehandAnchor": 10,
+  "ForbiddenCreateDropArea": 22,
+  "Obj": 333,
+  "EventProxyRequestActor": 24,
+  "FldObj": 165,
+  "ForbidHorseToEnterAreaBox": 46,
+  "ForbidAutoPlacementAreaBox": 49,
+  "Land": 4115,
+  "Enemy": 103,
+  "EventRequestActor": 57,
+  "HorseSpeedLimitAreaBox": 1,
+  "AirWall": 9,
+  "DropKeepAwayArea": 27,
+  "AirWallEnemy": 78,
+  "ForbidAutoPlacementAreaCylinder": 18,
+  "PushAirWall": 2,
+  "ShowToCameraPoint": 3,
+  "CameraChangeAreaBox": 4,
+  "AgonyStoneReactArea": 2,
+  "Animal": 46,
+  "HorseMoveToTargetArea": 5,
+  "HorseAnchor": 5,
+  "CameraPassThroughUnderAreaBox": 2,
+  "HorseInvalidateRestartPosAreaBox": 14,
+  "FairySpirit": 1,
+  "HorseForbidToSlideAreaBox": 1,
+  "NavMeshCutBoxArea": 3,
+  "ForbidStalchildDivingArea": 169,
+  "HorseDisableLimitShiftAndTurnArea": 1,
+  "AnchorAction2": 4,
+  "AnchorAction1": 16,
+  "Npc": 17,
+  "AnchorAction3": 1,
+  "MiniGameHorseControlProgress": 1,
+  "AnchorSleep": 2,
+  "AnchorAction5": 2,
+  "NoEscapeRangeAreaBox": 1,
+  "AnchorAction6": 2,
+  "AnchorAction4": 2,
+  "Dm": 1,
+  "CheckAttentionActor": 2,
+  "NaviAnchorAction1": 3,
+  "AnchorAction7": 1,
+  "HeartPieceAnchor": 2,
+  "AreaCanCallPierre": 3,
+  "GuaySpawnPosAnchor": 42,
+  "GuayBossSpawnPosAnchor": 3,
+  "StalchildAutoPlacementArea": 40,
+  "ForbidPoeHyruleToEnterAreaBox": 8,
+  "AbilityChangeAreaForSceneChange": 9,
+  "LookAttentionActor": 9,
+  "CrawlAnchor": 2,
+  "ForbidUseScrubBusinessSead": 1,
+  "FishAnchor": 1,
+  "NavMeshCutCylinderArea": 1,
+  "TBox": 1,
+  "OwnedHorseOverwriteCurrentPositionAnchor": 2
+ },
+ "files": {
+  "Static": {
+   "actors": [
+    2052,
+    561
+   ],
+   "links_cut": 1,
+   "ai_groups_dropped": 183,
+   "bytes": 143360
+  },
+  "Dynamic": {
+   "actors": [
+    4184,
+    172
+   ],
+   "links_cut": 0,
+   "ai_groups_dropped": 0,
+   "bytes": 24944
+  }
+ }
+}

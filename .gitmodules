@@ -1,0 +1,3 @@
+[submodule "bridge/skyrim-adapter/lib/commonlibsse-ng"]
+	path = bridge/skyrim-adapter/lib/commonlibsse-ng
+	url = https://github.com/alandtse/CommonLibSSE-NG

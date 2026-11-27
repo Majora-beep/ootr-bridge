@@ -1,0 +1,756 @@
+"""Write adult Link's tools (Megaton Hammer, Hookshot, Longshot, Bomb, Bombchu, Iron and Hover Boots) as rigid Skyrim SE
+NIFs the bridge plugin can attach to joints of Link's OoT skeleton (mod/meshes/oot/link/bridge/linkadult_oot.nif).
+
+Route (same as export_navi_nif.py / export_oot_skeleton_nif.py):
+  1. romfs Model/*.bfres.zs and the Tex/*.bntx.zs they reference -> extracted/ (zstd with romfs/Pack/ZsDic.pack.zs)
+  2. tools/bfres2dae/run.ps1 (Switch Toolbox) -> exported/<model>/<model>.dae + texture PNGs (bntx -> PNG happens there)
+  3. here: DAE geometry (bind-pose model space, metres) -> unskinned BSTriShape(s) under a NiNode, Skyrim units (x70),
+     BSLightingShaderProperty with diffuse (albedo x AO) and normal DDS made from the PNGs with Pillow.
+
+Frames. Hand items keep their own model space: the remake parents an item's model root to Link's hand joint (the
+Master Sword's model root sits on Weapon_R with the blade +Z, checked in game 2026-11-22), so the item's model origin
+is the attach point and its axes are the joint's axes. Boots are skinned to Link's leg bones in the boot bfres: each
+vertex is moved into the frame of the leg joint that carries it (Ankle_L/R or Toe_L/R or Leg_2_L/R, by the strongest
+skin weight), using Link's bind pose from work/oot_skeleton.json, and written as one rigid NIF per joint. Rigid pieces
+cannot bend at the ankle; the toe pieces follow Toe_*, so the boot creases where Link's own boot does.
+
+    python -I tools/export_item_nifs.py [--no-export]      (--no-export: reuse existing DAEs)
+out: mod/meshes/oot/items/*.nif, mod/textures/oot/items/*.dds, mod/SKSE/Plugins/OoTBridgeItemModels.json,
+     work/items/models/*.png (previews), work/items/models/report.json
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import oot_banc  # noqa: E402  (romfs path and zstd dictionaries)
+import zstandard as zstd  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("linkexp", ROOT / "tools" / "export_oot_skeleton_nif.py")
+LX = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(LX)
+pynifly, PynBufferTypes, TransformBuf = LX.pynifly, LX.PynBufferTypes, LX.TransformBuf
+
+ROMFS = oot_banc.ROMFS
+EXTRACTED = ROOT / "extracted"
+EXPORTED = ROOT / "exported"
+MESH_DIR = ROOT / "mod" / "meshes" / "oot" / "items"
+TEX_DIR = ROOT / "mod" / "textures" / "oot" / "items"
+MESH_PREFIX = "oot\\items\\"
+TEX_PREFIX = "textures\\oot\\items\\"
+JSON_OUT = ROOT / "mod" / "SKSE" / "Plugins" / "OoTBridgeItemModels.json"
+PREVIEW_DIR = ROOT / "work" / "items" / "models"
+UNITS = LX.UNITS
+SKEL = json.loads((ROOT / "work" / "oot_skeleton.json").read_text())
+SKEL_BY = {j["name"]: j for j in SKEL}
+
+# Model files (romfs Model/<file>.bfres.zs) and their actor's ModelInfo (romfs Pack/Actor/<actor>.pack.zs):
+#   Item_Hammer   -> FmdbName Item_Hammer
+#   Item_Hookshot -> FmdbName Item_Hookshot_Body, variation anim Weapon_Pose_Hook.fvbb
+#   Item_Longshot -> FmdbName Item_Hookshot_Body, variation anim Weapon_Pose_Hook_Long.fvbb (same model, other meshes)
+#   Item_Bomb     -> FmdbName Obj_Bomb
+#   Item_Bombchu  -> FmdbName Item_Bombchu
+#   Item_HeavyBoot / Item_HoverBoot -> Armor_Adult_HeavyBoot / Armor_Adult_HoverBoot
+MODELS = {
+    "hammer": "Item_Hammer.Item_Hammer",
+    "hookshot": "Item_Hookshot.Item_Hookshot_Body",
+    "bomb": "Obj_Bomb.Obj_Bomb",
+    "bombchu": "Item_Bombchu.Item_Bombchu",
+    "ironboots": "Armor_Adult_HeavyBoot.Armor_Adult_HeavyBoot",
+    "hoverboots": "Armor_Adult_HoverBoot.Armor_Adult_HoverBoot",
+}
+SHADER_FILES = ["ExternalBinaryString.bfres"]
+
+
+# ---------------------------------------------------------------- 1. extraction
+
+def _dict():
+    return oot_banc._dict_for("x.zs")
+
+
+def decompress(src: Path, dst: Path) -> bool:
+    """romfs .zs -> extracted/ (skips when the output is newer). Returns True if written."""
+    if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime:
+        return False
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    data = zstd.ZstdDecompressor(dict_data=_dict()).decompress(src.read_bytes(), max_output_size=512 << 20)
+    dst.write_bytes(data)
+    return True
+
+
+def extract_models() -> None:
+    for name in SHADER_FILES:
+        decompress(ROMFS / "Shader" / f"{name}.zs", EXTRACTED / "Shader" / name)
+        if not (EXTRACTED / "Shader" / f"{name}.zs").exists():
+            (EXTRACTED / "Shader" / f"{name}.zs").write_bytes((ROMFS / "Shader" / f"{name}.zs").read_bytes())
+    if not (EXTRACTED / "Pack" / "ZsDic.pack.zs").exists():
+        (EXTRACTED / "Pack").mkdir(parents=True, exist_ok=True)
+        (EXTRACTED / "Pack" / "ZsDic.pack.zs").write_bytes((ROMFS / "Pack" / "ZsDic.pack.zs").read_bytes())
+    for model in MODELS.values():
+        if decompress(ROMFS / "Model" / f"{model}.bfres.zs", EXTRACTED / "Model" / f"{model}.bfres"):
+            print("extracted", model)
+
+
+def extract_textures(names: set[str]) -> int:
+    n = 0
+    for t in sorted(names):
+        src = ROMFS / "Tex" / f"{t}.bntx.zs"
+        if not src.exists():
+            print("  no romfs texture", t)
+            continue
+        n += decompress(src, EXTRACTED / "Tex" / f"{t}.bntx")
+    return n
+
+
+STB = ROOT / "tools" / "dl-switchtoolbox" / "SwitchToolbox"
+
+
+def run_bfres2dae(models: list[str]) -> str:
+    """BfresExport.exe (built by tools/bfres2dae/run.ps1) on the models, one process per model with a time limit:
+    seen once 2026-11-26, the exporter wrote everything and then never exited."""
+    exe = STB / "BfresExport.exe"
+    if not exe.exists():   # run.ps1 compiles it on first use
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                        str(ROOT / "tools" / "bfres2dae" / "run.ps1")], capture_output=True, text=True)
+    EXPORTED.mkdir(parents=True, exist_ok=True)
+    log = ""
+    for m in models:
+        logf = EXPORTED / f"item_export_{m}.log"
+        with open(logf, "w") as fh:
+            p = subprocess.Popen([str(exe), str(EXTRACTED), str(EXPORTED), f"Model/{m}.bfres"], cwd=STB,
+                                 stdout=fh, stderr=subprocess.STDOUT)
+            try:
+                p.wait(timeout=600)
+            except subprocess.TimeoutExpired:
+                p.kill()   # this process only (its own PID)
+                p.wait()
+        log += logf.read_text(errors="replace") + "\n"
+        print(f"bfres2dae {m}: {'ok' if dae_path(m).exists() else 'NO DAE'}")
+    return log
+
+
+def export_daes(force: bool) -> None:
+    extract_models()
+    todo = [m for m in MODELS.values()
+            if force or not (EXPORTED / m / f"{m.split('.', 1)[1]}.dae").exists()
+            or (EXPORTED / m / f"{m.split('.', 1)[1]}.dae").stat().st_mtime < (EXTRACTED / "Model" / f"{m}.bfres").stat().st_mtime]
+    for attempt in range(2):
+        if not todo:
+            return
+        log = run_bfres2dae(todo)
+        missing = set(re.findall(r"missing texture (\S+)", log))
+        if missing and extract_textures(missing) and attempt == 0:
+            print("extracted", len(missing), "textures; exporting again")
+            continue
+        if "FAILED" in log:
+            raise SystemExit("bfres2dae failed:\n" + log[-3000:])
+        return
+
+
+
+
+# ---------------------------------------------------------------- 2. DAE reading
+
+import xml.etree.ElementTree as ET  # noqa: E402
+
+NS = LX.NS
+
+
+def dae_path(model: str) -> Path:
+    return EXPORTED / model / f"{model.split('.', 1)[1]}.dae"
+
+
+def dae_joints(root) -> dict:
+    """Joint tree of the DAE's Armature: name -> {parent, local, world} (metres, column vectors)."""
+    arm = root.find(".//c:node[@id='Armature']", NS)
+    out: dict[str, dict] = {}
+
+    def walk(node, parent):
+        for ch in node.findall("c:node", NS):
+            if ch.get("type") != "JOINT":
+                continue
+            m = np.array(ch.find("c:matrix", NS).text.split(), float).reshape(4, 4)
+            name = ch.get("name")
+            world = m if parent is None else out[parent]["world"] @ m
+            out[name] = {"parent": parent, "local": m, "world": world}
+            walk(ch, name)
+
+    walk(arm, None)
+    return out
+
+
+def read_model(key: str) -> dict:
+    dae = dae_path(MODELS[key])
+    LX.DAE = dae
+    geoms, skins = LX.read_dae()
+    root = ET.parse(dae).getroot()
+    imgs = {i.get("id"): i.findtext("c:init_from", namespaces=NS) for i in root.findall(".//c:library_images/c:image", NS)}
+    eff = {e.get("id"): [imgs[x.text] for x in e.iter(f"{{{NS['c']}}}init_from") if x.text in imgs]
+           for e in root.findall(".//c:library_effects/c:effect", NS)}
+    mats = {m.get("id"): eff.get(m.find("c:instance_effect", NS).get("url")[1:], [])
+            for m in root.findall(".//c:library_materials/c:material", NS)}
+    for gid, g in geoms.items():
+        g["part"] = g["name"].split("__")[0]
+        sk = skins.get(gid)
+        if sk is not None and not np.allclose(sk["bsm"], np.eye(4)):
+            raise SystemExit(f"{key}/{g['name']}: bind shape matrix is not identity")
+    return {"key": key, "dir": dae.parent, "geoms": geoms, "skins": skins, "mats": mats, "joints": dae_joints(root)}
+
+
+def weights(sk: dict, nv: int) -> np.ndarray:
+    W = np.zeros((nv, len(sk["names"])))
+    k = 0
+    for vi, n in enumerate(sk["vcount"]):
+        for _ in range(n):
+            row = sk["v"][k]
+            W[vi, row[sk["joff"]]] += sk["wvals"][row[sk["woff"]]]
+            k += 1
+    return W
+
+
+# ---------------------------------------------------------------- 3. textures
+
+AO_STRENGTH = 0.7
+SPEC_CLOTH, SPEC_METAL = 0.12, 0.55
+
+
+def _png(d: Path, name: str, size=None, gray=False):
+    p = d / f"{name}.png"
+    if not p.exists():
+        return None
+    im = Image.open(p).convert("RGBA")
+    if size and im.size != size:
+        im = im.resize(size, Image.LANCZOS)
+    a = np.asarray(im).astype(np.float32) / 255
+    return a[..., 0] if gray else a
+
+
+def save_dds(arr: np.ndarray, path: Path, alpha: bool) -> None:
+    im = Image.fromarray((np.clip(arr, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA")
+    w, h = im.size
+    if w % 4 or h % 4:
+        im = im.resize(((w + 3) // 4 * 4, (h + 3) // 4 * 4), Image.LANCZOS)
+    im.save(path, pixel_format="DXT5" if alpha else "DXT1")
+
+
+_TEX_CACHE: dict[tuple, dict] = {}
+
+
+def material_textures(m: dict, mat: str, mode: str) -> dict:
+    """DDS pair for one material, from the PNGs bfres2dae wrote: diffuse = albedo x AO (alpha kept for cut-out and
+    blended materials), normal = the remake's two-channel normal with blue rebuilt, alpha = specular (from the
+    roughness and metalness maps). Returns {diffuse, normal, alpha, metal, source}."""
+    files = m["mats"].get(mat, [])
+    colour = next((f for f in files if not f.endswith("_Nrm.png")), None)
+    nrm_f = next((f for f in files if f.endswith("_Nrm.png")), None)
+    if colour is None:
+        raise SystemExit(f"{m['key']}: no colour texture for {mat} ({files})")
+    stem = colour[:-4]
+    pre = stem.rsplit("_", 1)[0]
+    key = (m["key"], stem, nrm_f, mode)   # materials sharing maps share one DDS pair
+    if key in _TEX_CACHE:
+        return _TEX_CACHE[key]
+    d = m["dir"]
+    alb = _png(d, stem)
+    size = (alb.shape[1], alb.shape[0])
+    rgb = alb[..., :3]
+    ao = _png(d, f"{pre}_AO", size, gray=True) if mode != "glow" else None
+    if ao is not None:
+        rgb = rgb * (1 - AO_STRENGTH + AO_STRENGTH * ao)[..., None]
+    has_alpha = mode in ("cutout", "blend")
+    alpha = alb[..., 3] if has_alpha else np.ones(size[::-1], np.float32)
+    base = f"{m['key']}_{mat.replace('Mt_', '').lower()}"
+    TEX_DIR.mkdir(parents=True, exist_ok=True)
+    save_dds(np.dstack([rgb, alpha]), TEX_DIR / f"{base}_d.dds", alpha=has_alpha)
+
+    nrm = _png(d, nrm_f[:-4]) if nrm_f else None
+    if nrm is None:
+        nrm = np.zeros((4, 4, 4), np.float32)
+        nrm[..., :2] = 0.5
+    nsize = (nrm.shape[1], nrm.shape[0])
+    x, y = nrm[..., 0] * 2 - 1, nrm[..., 1] * 2 - 1
+    z = np.sqrt(np.clip(1 - x * x - y * y, 0, 1))
+    rgh = _png(d, f"{pre}_Rgh", nsize, gray=True)
+    smooth = (1 - rgh) if rgh is not None else np.full(nsize[::-1], 0.3, np.float32)
+    spec = SPEC_CLOTH * smooth ** 2
+    mtl = _png(d, f"{pre}_Mtl", nsize, gray=True)
+    metal = float(mtl.mean()) if mtl is not None else 0.0
+    if mtl is not None:
+        spec = spec * (1 - mtl) + SPEC_METAL * smooth * mtl
+    save_dds(np.dstack([(x + 1) / 2, (y + 1) / 2, (z + 1) / 2, spec]), TEX_DIR / f"{base}_n.dds", alpha=True)
+    out = {"diffuse": f"{base}_d.dds", "normal": f"{base}_n.dds", "alpha": mode, "metal": metal,
+           "source": [colour, nrm_f]}
+    _TEX_CACHE[key] = out
+    return out
+
+
+def material_mode(mat: str, m: dict) -> str:
+    """opaque / cutout (alpha test) / blend (alpha blend, two-sided) / glow (additive, self-lit)."""
+    if mat == "Mt_Boots_TransParent":            # hover boots' wings, outer side: its colour map is the _Emc texture
+        return "glow"
+    if mat == "Mt_Boots_TransParent_Backside":   # inner side of the wings: albedo with ~25% alpha
+        return "blend"
+    if "AlphaMask" in mat:
+        return "cutout"
+    files = m["mats"].get(mat, [])
+    colour = next((f for f in files if not f.endswith("_Nrm.png")), None)
+    a = _png(m["dir"], colour[:-4]) if colour else None
+    if a is not None and (a[..., 3] < 0.5).mean() > 0.001:   # e.g. the bomb's fuse fibres
+        return "cutout"
+    return "opaque"
+
+
+# ---------------------------------------------------------------- 4. pieces
+
+# Hand items: the remake's own data names the bone (romfs Pack/Actor/*.pack.zs, see the notes).
+HAND_ITEMS = [
+    dict(name="hammer", model="hammer", parts=None, joint="Weapon_L", origin=(0.0, 0.0, 0.0), attach="joint",
+         notes="Megaton Hammer. Player_Adult EquipmentUserParam WeaponEquippedBoneName = Weapon_L and the equipped "
+               "actor Weapon_Hammer is a Weapon_Lsword_Base weapon (held like the sword). Model frame = joint frame: "
+               "handle +Z, grip at the origin, head at z 0.75-1.45 m, striking face -X (WeaponParam TopPosOffset "
+               "(-0.45, 0, 1.05)). Other hand about 0.6 m up the handle (HandIK Player_GetUp_L_Hammer: Weapon_R "
+               "target offset z 0.6). Equipped hammer has no pose anim (bind pose, scale 1)."),
+    dict(name="hookshot", model="hookshot", parts=["HookShot_Body_01", "HookShot_Hook_01"], joint="Weapon_L",
+         origin=(0.0, 0.0, 0.0), attach="joint",
+         notes="Hookshot. HookshotParam BowEquippedBoneName = Weapon_L; ShotStartPosOfsFromEquippedBone (-0.3, 0, 0) "
+               "matches the model's FirePos_HookShot (x -0.33), so model frame = joint frame and the barrel points "
+               "-X. Meshes as bone-visibility anim Weapon_Pose_Hook shows them (LongHook and Tip_LongHook hidden). "
+               "Chain mesh left out (inside the barrel while held)."),
+    dict(name="longshot", model="hookshot", parts=["HookShot_Body_01", "LongHook_Body_01", "LongHook_Hook_01"],
+         joint="Weapon_L", origin=(0.0, 0.0, 0.0), attach="joint",
+         notes="Longshot: same bfres as the Hookshot (ModelInfo FmdbName Item_Hookshot_Body), not a texture variant. "
+               "Bone-visibility anim Weapon_Pose_Hook_Long shows the LongHook barrel extension and claw and hides "
+               "Tip_HookShot's claw. Same joint and frame as the Hookshot (ShotStartPosOfsFromEquippedBone "
+               "(-0.4, 0, 0))."),
+    dict(name="bomb", model="bomb", parts=None, joint="Weapon_R", origin=(0.0, 0.0307, 0.0), attach="lift",
+         notes="Bomb (actor Item_Bomb, model Obj_Bomb). Lifted overhead: PlayerLifterParam Default BindBoneName = "
+               "Weapon_R, both hands IK'd to LocatorContainerParam ForAdult points (+-0.197, 0.031, +-0.053) under "
+               "the ball. NIF origin = midpoint of those hand points, object axes (Y up). Place it at the midpoint "
+               "of Weapon_L and Weapon_R, upright in Link's facing frame (the game keeps it upright, "
+               "IsChaseRotateOffset), not in the hand's rotation."),
+    dict(name="bombchu", model="bombchu", parts=None, joint="Weapon_R", origin=(0.0, -0.0516, 0.1315), attach="lift",
+         notes="Bombchu. Lifted like the bomb (HandIK Player_Delay_Lift_Bombchu LocatorRootBone Weapon_R); ForAdult "
+               "hand points (+-0.175, -0.167, 0.092) from Skl_Root. NIF origin = midpoint of those hand points; nose "
+               "+Z, up +Y. LiftPosOffset (0, 0.016, -0.066). Place at the hands' midpoint, upright, nose along Link's "
+               "facing."),
+]
+BOOT_ITEMS = [
+    dict(name="ironboots", model="ironboots", label="Iron Boots"),
+    dict(name="hoverboots", model="hoverboots", label="Hover Boots"),
+]
+BOOT_PIECES = ("Leg_2", "Ankle", "Toe")    # one rigid piece per side on each of these joints
+BOOT_NOTES = ("{label}, {side} {what}: rigid piece of the skinned boot, vertices moved into joint {joint}'s bind frame "
+              "with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam "
+              "BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList "
+              "G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes.")
+
+
+def boot_piece_of(joints: dict, j: str) -> str | None:
+    """Leg joint whose rigid piece carries vertices skinned to joint j (walks up the boot's own joint tree)."""
+    side = "_L" if j.endswith("_L") else "_R" if j.endswith("_R") else None
+    n = j
+    while n is not None:
+        for p in BOOT_PIECES:
+            if n in (p + "_L", p + "_R"):
+                return n
+        if n.startswith(("Leg_1_", "Waist", "Skl_Root")) or n == "Root":
+            break
+        n = joints[n]["parent"]
+    return f"Leg_2{side}" if side else None
+
+
+def boot_split(m: dict) -> dict:
+    """{joint: [part dict]}: each triangle goes to the piece with the most skin weight on its corners; vertices are
+    moved into that joint's bind frame (metres)."""
+    joints = m["joints"]
+    pieces = [p + s for s in ("_L", "_R") for p in BOOT_PIECES]
+    pidx = {p: i for i, p in enumerate(pieces)}
+    out: dict[str, list] = {p: [] for p in pieces}
+    for gid, g in m["geoms"].items():
+        sk = m["skins"][gid]
+        nv = len(g["pos"])
+        W = weights(sk, nv)
+        P = np.zeros((nv, len(pieces)))
+        for b, jn in enumerate(sk["names"]):
+            pj = boot_piece_of(joints, jn)
+            if pj is None:   # joint without a side: by which leg the vertex is on (Link's left is +X)
+                for vi in np.nonzero(W[:, b])[0]:
+                    P[vi, pidx["Leg_2_L" if g["pos"][vi, 0] > 0 else "Leg_2_R"]] += W[vi, b]
+                continue
+            P[:, pidx[pj]] += W[:, b]
+        tri_piece = P[g["tris"]].sum(axis=1).argmax(axis=1)
+        for pi, pj in enumerate(pieces):
+            sel = g["tris"][tri_piece == pi]
+            if not len(sel):
+                continue
+            used, inv = np.unique(sel, return_inverse=True)
+            # inverse bind of the piece joint: the skin's own matrix when the shape lists it, else the joint tree's
+            if pj in sk["names"]:
+                ib = sk["inv_bind"][sk["names"].index(pj)]
+                err = float(np.abs(ib @ joints[pj]["world"] - np.eye(4)).max())
+                if err > 1e-3:
+                    raise SystemExit(f"{m['key']}: inverse bind of {pj} disagrees with the joint tree ({err:.2e})")
+            else:
+                ib = np.linalg.inv(joints[pj]["world"])
+            pos = (ib[:3, :3] @ g["pos"][used].T).T + ib[:3, 3]
+            R = ib[:3, :3] / np.linalg.norm(ib[:3, :3], axis=0)
+            nrm = (R @ g["nrm"][used].T).T
+            nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
+            out[pj].append(dict(part=g["part"], material=g["material"], pos=pos, nrm=nrm, uv=g["uv"][used],
+                                tris=inv.reshape(-1, 3)))
+    return out
+
+
+def hand_parts(m: dict, wanted, origin) -> list:
+    o = np.asarray(origin, float)
+    parts = []
+    for g in m["geoms"].values():
+        if wanted is not None and g["part"] not in wanted:
+            continue
+        parts.append(dict(part=g["part"], material=g["material"], pos=g["pos"] - o, nrm=g["nrm"], uv=g["uv"],
+                          tris=g["tris"]))
+    if wanted is not None:
+        missing = set(wanted) - {p["part"] for p in parts}
+        if missing:
+            raise SystemExit(f"{m['key']}: meshes not found {missing}")
+    return parts
+
+
+# ---------------------------------------------------------------- 5. NIF writing and checks
+
+SF1_SPECULAR, SF1_SKINNED, SF1_MODEL_SPACE_NORMALS, SF1_OWN_EMIT = 1 << 0, 1 << 1, 1 << 12, 1 << 22
+SF2_ZBUFFER_WRITE, SF2_DOUBLE_SIDED = 1 << 0, 1 << 4
+ALPHA_BLEND = 1 | (6 << 1) | (7 << 5)
+ALPHA_ADDITIVE = 1 | (6 << 1) | (0 << 5)
+_TMPL = None
+
+
+def templates():
+    """Shader templates from the in-game-tested Link body NIF (cloth shader, feather cut-out alpha)."""
+    global _TMPL
+    if _TMPL is None:
+        t = pynifly.NifFile(str(LX.TEMPLATE))
+        by = {s.name: s for s in t.shapes}
+        _TMPL = (t, by["Link_Angin_Hood_B"], by["Link_Feather_Feather"])
+    return _TMPL
+
+
+def write_nif(path: Path, root_name: str, parts: list, m: dict, emit=None) -> list:
+    """emit: (r, g, b, mult) makes every shape self-lit in that colour (the bomb's red fuse flash)."""
+    _, cloth, feather = templates()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    nif = pynifly.NifFile()
+    nif.initialize("SKYRIMSE", str(path), root_name=root_name)
+    report = []
+    for i, p in enumerate(parts):
+        mode = material_mode(p["material"], m)
+        tex = material_textures(m, p["material"], mode)
+        name = f"{root_name}_{p['part']}" + (f"_{i}" if any(q["part"] == p["part"] for q in parts[:i]) else "")
+        props = pynifly.NiShapeBuf()
+        props.bufType = PynBufferTypes.BSTriShapeBufType
+        sh = nif.createShapeFromData(name, [tuple(v) for v in (p["pos"] * UNITS).tolist()],
+                                     [tuple(int(x) for x in t) for t in p["tris"].tolist()],
+                                     [(float(u), 1.0 - float(v)) for u, v in p["uv"]],
+                                     [tuple(n) for n in p["nrm"].tolist()], props=props)
+        for f, _ in type(cloth.shader.properties)._fields_:
+            setattr(sh.shader.properties, f, getattr(cloth.shader.properties, f))
+        q = sh.shader.properties
+        q.Shader_Flags_1 = (q.Shader_Flags_1 & ~(SF1_SKINNED | SF1_MODEL_SPACE_NORMALS)) | SF1_SPECULAR
+        q.Glossiness = 40.0 if tex["metal"] > 0.25 else 15.0
+        if mode in ("blend", "glow"):
+            q.Shader_Flags_2 = (q.Shader_Flags_2 | SF2_DOUBLE_SIDED) & ~SF2_ZBUFFER_WRITE
+        if mode == "glow":
+            q.Shader_Flags_1 |= SF1_OWN_EMIT
+            for k, v in enumerate((0.55, 0.85, 1.0, 1.0)):
+                q.Emissive_Color[k] = v
+            q.Emissive_Mult = 1.0
+        if emit is not None:
+            q.Shader_Flags_1 |= SF1_OWN_EMIT
+            for k, v in enumerate((*emit[:3], 1.0)):
+                q.Emissive_Color[k] = v
+            q.Emissive_Mult = emit[3]
+        sh.shader.name = name
+        sh.save_shader_attributes()
+        sh.set_texture("Diffuse", TEX_PREFIX + tex["diffuse"])
+        sh.set_texture("Normal", TEX_PREFIX + tex["normal"])
+        if mode != "opaque":
+            sh.has_alpha_property = True
+            if mode == "cutout":
+                sh.alpha_property.properties.flags = feather.alpha_property.properties.flags
+                sh.alpha_property.properties.threshold = feather.alpha_property.properties.threshold
+            else:
+                sh.alpha_property.properties.flags = ALPHA_BLEND if mode == "blend" else ALPHA_ADDITIVE
+                sh.alpha_property.properties.threshold = 0
+            sh.save_alpha_property()
+        report.append({"shape": name, "material": p["material"], "mode": mode, "verts": int(len(p["pos"])),
+                       "tris": int(len(p["tris"])), "diffuse": tex["diffuse"], "normal": tex["normal"]})
+    nif.save()
+    return report
+
+
+def verify_nif(path: Path, expect: list) -> dict:
+    """Load the NIF back with PyNifly: shapes, vertex and triangle counts, unskinned, textures on disk, bounds."""
+    chk = pynifly.NifFile(str(path))
+    shapes = sorted(chk.shapes, key=lambda s: s.name)
+    exp = sorted(expect, key=lambda e: e["shape"])
+    if len(shapes) != len(exp):
+        raise SystemExit(f"{path.name}: {len(shapes)} shapes, expected {len(exp)}")
+    allv = []
+    for s, e in zip(shapes, exp):
+        if s.name != e["shape"] or len(s.verts) != e["verts"] or len(s.tris) != e["tris"]:
+            raise SystemExit(f"{path.name}: {s.name} {len(s.verts)}v/{len(s.tris)}t, expected {e}")
+        if s.shader.properties.Shader_Flags_1 & SF1_SKINNED or getattr(s, "is_skinned", False):
+            raise SystemExit(f"{path.name}: {s.name} is skinned")
+        for slot in ("Diffuse", "Normal"):
+            t = s.textures[slot]
+            if not (ROOT / "mod" / t).exists():
+                raise SystemExit(f"{path.name}: {s.name} {slot} texture missing: {t}")
+        allv.append(np.asarray(s.verts, float))
+    v = np.vstack(allv)
+    lo, hi = v.min(0), v.max(0)
+    return {"shapes": len(shapes), "verts": int(len(v)), "tris": int(sum(e["tris"] for e in exp)),
+            "bounds_units": [lo.round(2).tolist(), hi.round(2).tolist()],
+            "size_m": ((hi - lo) / UNITS).round(3).tolist(), "root": chk.rootNode.name}
+
+
+# ---------------------------------------------------------------- 6. previews (numpy z-buffer, read from the NIFs)
+
+def nif_meshes(path: Path, xform=np.eye(4)) -> list:
+    out = []
+    for s in pynifly.NifFile(str(path)).shapes:
+        p = np.asarray(s.verts, float) / UNITS
+        n = np.asarray(s.normals, float) if s.normals else np.zeros_like(p)
+        p = (xform[:3, :3] @ p.T).T + xform[:3, 3]
+        R = xform[:3, :3] / np.linalg.norm(xform[:3, :3], axis=0)
+        n = (R @ n.T).T
+        tex = np.asarray(Image.open(ROOT / "mod" / s.textures["Diffuse"]).convert("RGBA"), np.float32) / 255
+        mode = "opaque"
+        if s.has_alpha_property:
+            mode = "cutout" if s.alpha_property.properties.flags & (1 << 9) else "blend"   # bit 9: alpha test
+        out.append(dict(pos=p, nrm=n, uv=np.asarray(s.uvs, float), idx=np.asarray(s.tris, int), tex=tex,
+                        mode=mode, glow=bool(s.shader.properties.Shader_Flags_1 & SF1_OWN_EMIT)))
+    return out
+
+
+def render(meshes: list, view: np.ndarray, size=(420, 420), fit=None, axes_len=0.0) -> np.ndarray:
+    """view: 3x3 rotation, camera looks down -Z of the rotated frame, screen x = rotated +X, up = rotated +Y."""
+    Wd, Hd = size
+    allp = np.vstack([m["pos"] for m in meshes]) @ view.T
+    lo, hi = (allp.min(0), allp.max(0)) if fit is None else fit
+    if axes_len:
+        ax = np.vstack([np.zeros(3), np.eye(3) * axes_len]) @ view.T
+        lo, hi = np.minimum(lo, ax.min(0)), np.maximum(hi, ax.max(0))
+    scale = 0.9 * min(Wd / max(hi[0] - lo[0], 1e-6), Hd / max(hi[1] - lo[1], 1e-6))
+    cx, cy = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+    img = np.zeros((Hd, Wd, 3), np.float32) + np.array([0.20, 0.22, 0.26], np.float32)
+    zbuf = np.full((Hd, Wd), -np.inf, np.float32)
+    light = np.array([0.4, 0.6, 0.7])
+    light /= np.linalg.norm(light)
+    order = sorted(meshes, key=lambda m: m["mode"] in ("blend",) or m["glow"])
+    for m in order:
+        p = m["pos"] @ view.T
+        n = m["nrm"] @ view.T
+        sx = Wd / 2 + (p[:, 0] - cx) * scale
+        sy = Hd / 2 - (p[:, 1] - cy) * scale
+        sz = p[:, 2]
+        shade = 0.4 + 0.6 * np.abs(n @ light)
+        th, tw = m["tex"].shape[:2]
+        for t in m["idx"]:
+            x, y = sx[t], sy[t]
+            x0, x1 = int(max(np.floor(x.min()), 0)), int(min(np.ceil(x.max()), Wd - 1))
+            y0, y1 = int(max(np.floor(y.min()), 0)), int(min(np.ceil(y.max()), Hd - 1))
+            if x0 > x1 or y0 > y1:
+                continue
+            den = (y[1] - y[2]) * (x[0] - x[2]) + (x[2] - x[1]) * (y[0] - y[2])
+            if abs(den) < 1e-12:
+                continue
+            gy, gx = np.mgrid[y0:y1 + 1, x0:x1 + 1]
+            px, py = gx + 0.5, gy + 0.5
+            w0 = ((y[1] - y[2]) * (px - x[2]) + (x[2] - x[1]) * (py - y[2])) / den
+            w1 = ((y[2] - y[0]) * (px - x[2]) + (x[0] - x[2]) * (py - y[2])) / den
+            w2 = 1 - w0 - w1
+            inside = (w0 >= 0) & (w1 >= 0) & (w2 >= 0)
+            if not inside.any():
+                continue
+            z = w0 * sz[t[0]] + w1 * sz[t[1]] + w2 * sz[t[2]]
+            vis = inside & (z > zbuf[gy, gx])
+            if not vis.any():
+                continue
+            u = w0 * m["uv"][t[0], 0] + w1 * m["uv"][t[1], 0] + w2 * m["uv"][t[2], 0]
+            v = w0 * m["uv"][t[0], 1] + w1 * m["uv"][t[1], 1] + w2 * m["uv"][t[2], 1]
+            c = m["tex"][(np.mod(v, 1.0) * th).astype(int) % th, (np.mod(u, 1.0) * tw).astype(int) % tw]
+            if m["mode"] == "cutout":
+                vis &= c[..., 3] > 0.5
+            yy, xx = gy[vis], gx[vis]
+            if m["glow"] or m["mode"] == "blend":
+                a = 0.6 if m["glow"] else c[..., 3][vis][:, None]
+                img[yy, xx] = img[yy, xx] * (1 - a) + c[..., :3][vis] * a
+                continue
+            s = w0 * shade[t[0]] + w1 * shade[t[1]] + w2 * shade[t[2]]
+            zbuf[yy, xx] = z[vis]
+            img[yy, xx] = c[..., :3][vis] * s[vis][:, None]
+    if axes_len:   # joint axes at the origin: X red, Y green, Z blue
+        o = np.zeros(3) @ view.T
+        for k, col in enumerate(((1, 0.2, 0.2), (0.2, 1, 0.2), (0.3, 0.5, 1))):
+            e = np.eye(3)[k] * axes_len @ view.T
+            for t in np.linspace(0, 1, 200):
+                q = o + (e - o) * t
+                X, Y = int(Wd / 2 + (q[0] - cx) * scale), int(Hd / 2 - (q[1] - cy) * scale)
+                if 1 <= X < Wd - 1 and 1 <= Y < Hd - 1:
+                    img[Y - 1:Y + 2, X - 1:X + 2] = col
+    return img
+
+
+def rot_y(deg):
+    a = np.radians(deg)
+    return np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+
+
+def rot_x(deg):
+    a = np.radians(deg)
+    return np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])
+
+
+def label(img: np.ndarray, text: str) -> Image.Image:
+    from PIL import ImageDraw
+    im = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
+    ImageDraw.Draw(im).text((6, 4), text, fill=(255, 255, 255))
+    return im
+
+
+def preview_piece(path: Path, out: Path, title: str) -> None:
+    """Four views of one NIF in its joint frame, joint axes drawn at the origin (attach point)."""
+    meshes = nif_meshes(path)
+    ext = np.abs(np.vstack([m["pos"] for m in meshes])).max()
+    views = [("front +Z", np.eye(3)), ("side +X", rot_y(-90)), ("top +Y", rot_x(90)), ("3/4", rot_x(20) @ rot_y(-35))]
+    tiles = [label(render(meshes, v, axes_len=0.5 * ext), f"{title} - {n}") for n, v in views]
+    sheet = Image.new("RGB", (sum(t.width for t in tiles), tiles[0].height))
+    x = 0
+    for t in tiles:
+        sheet.paste(t, (x, 0))
+        x += t.width
+    sheet.save(out)
+
+
+def preview_on_link(pieces: list, out: Path) -> None:
+    """Joint-attached pieces placed on adult Link's bind pose (work/oot_skeleton.json world matrices), Link drawn in
+    grey from the bridge NIF's source DAE. Checks scale, hand and foot placement in one picture."""
+    link_dae = EXPORTED / "Player_Adult.Player_Adult" / "Player_Adult.dae"
+    meshes = []
+    if link_dae.exists():
+        LX.DAE = link_dae
+        geoms, _ = LX.read_dae()
+        grey = np.full((2, 2, 4), 0.62, np.float32)
+        for g in geoms.values():
+            if any(k in g["material"] for k in ("Eye", "Eyelash", "Eyebrow", "Teeth", "Hairs", "Boots")):
+                continue
+            meshes.append(dict(pos=g["pos"], nrm=g["nrm"], uv=np.zeros((len(g["pos"]), 2)), idx=g["tris"], tex=grey,
+                               mode="opaque", glow=False))
+    for p in pieces:
+        meshes += nif_meshes(p["path"], np.array(SKEL_BY[p["joint"]]["world"]))
+    views = [("front", np.eye(3)), ("side", rot_y(-90)), ("3/4", rot_x(15) @ rot_y(-40))]
+    tiles = [label(render(meshes, v, size=(460, 560)), f"{out.stem} - {n}") for n, v in views]
+    sheet = Image.new("RGB", (sum(t.width for t in tiles), tiles[0].height))
+    x = 0
+    for t in tiles:
+        sheet.paste(t, (x, 0))
+        x += t.width
+    sheet.save(out)
+
+
+# ---------------------------------------------------------------- main
+
+def main() -> None:
+    if "--no-export" not in sys.argv:
+        export_daes(force="--force" in sys.argv)
+    MESH_DIR.mkdir(parents=True, exist_ok=True)
+    PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    models = {k: read_model(k) for k in MODELS}
+    items: dict[str, list] = {}
+    report: dict[str, dict] = {}
+    placed = []
+
+    for it in HAND_ITEMS:
+        m = models[it["model"]]
+        parts = hand_parts(m, it["parts"], it["origin"])
+        path = MESH_DIR / f"{it['name']}.nif"
+        shapes = write_nif(path, f"OoT_{it['name']}", parts, m)
+        chk = verify_nif(path, shapes)
+        report[it["name"]] = {"nif": str(path.relative_to(ROOT)), "joint": it["joint"], "check": chk, "shapes": shapes}
+        items[it["name"]] = [{"nif": MESH_PREFIX + path.name, "joint": it["joint"], "attach": it["attach"],
+                              "origin_in_model_m": list(it["origin"]), "size_m": chk["size_m"], "notes": it["notes"]}]
+        if it["name"] == "hammer":
+            # 2026-11-26 user screenshot: the head lay on the ground behind Link. The remake's Wait_Hammer (forward
+            # kinematics of Player_Adult anims) has Weapon_R 0.61 m along Weapon_L's -Z: the handle runs to -Z, so the
+            # model is turned half a turn about the joint's X (striking face -X kept, toward the swing)
+            items["hammer"][0]["local_rotate"] = [[1, 0, 0], [0, -1, 0], [0, 0, -1]]
+        print(f"{path.name}: {chk['verts']} verts, {chk['tris']} tris, size {chk['size_m']} m, joint {it['joint']}")
+        if it["name"] == "bomb":
+            # OoT's bomb flashes red, faster and faster, as the fuse runs down: a self-lit red copy the bridge
+            # swaps in on the flashes (item_models.inl)
+            fpath = MESH_DIR / "bomb_flash.nif"
+            fchk = verify_nif(fpath, write_nif(fpath, "OoT_bomb_flash", parts, m, emit=(1.0, 0.12, 0.04, 1.6)))
+            items["bomb"][0]["flash_nif"] = MESH_PREFIX + fpath.name
+            print(f"{fpath.name}: {fchk['verts']} verts (red flash copy)")
+        if it["attach"] == "joint":
+            placed.append({"path": path, "joint": it["joint"], "name": it["name"]})
+
+    side_name = {"_L": "left", "_R": "right"}
+    what = {"Leg_2": "shaft (shin)", "Ankle": "foot", "Toe": "toe"}
+    for it in BOOT_ITEMS:
+        m = models[it["model"]]
+        split = boot_split(m)
+        items[it["name"]] = []
+        for joint, parts in split.items():
+            if not parts:
+                continue
+            base, side = joint.rsplit("_", 1)
+            fname = f"{it['name']}_{base.lower().replace('_2', '')}_{side.lower()}.nif"
+            path = MESH_DIR / fname
+            shapes = write_nif(path, f"OoT_{it['name']}_{joint}", parts, m)
+            chk = verify_nif(path, shapes)
+            report[path.stem] = {"nif": str(path.relative_to(ROOT)), "joint": joint, "check": chk, "shapes": shapes}
+            items[it["name"]].append({
+                "nif": MESH_PREFIX + fname, "joint": joint, "attach": "joint", "size_m": chk["size_m"],
+                "hide_link_materials": ["Mt_Boots", "Mt_Boots_Far", "Mt_Boots_Metal", "Mt_Boots_Far_AlphaMask"],
+                "notes": BOOT_NOTES.format(label=it["label"], side=side_name["_" + side], what=what[base], joint=joint)})
+            placed.append({"path": path, "joint": joint, "name": path.stem})
+            print(f"{fname}: {chk['verts']} verts, {chk['tris']} tris, size {chk['size_m']} m, joint {joint}")
+
+    JSON_OUT.parent.mkdir(parents=True, exist_ok=True)
+    JSON_OUT.write_text(json.dumps({
+        "about": "OoT tool models for the bridge (tools/export_item_nifs.py). Each piece: NIF under meshes\\, the OoT "
+                 "joint of linkadult_oot.nif it attaches to, origin = attach point, axes = that joint's frame, "
+                 "lengths in Skyrim units (metres x 70). attach 'joint': parent the NIF to the joint with an identity "
+                 "local transform. attach 'lift': see notes (held overhead between both hands).",
+        "units_per_metre": UNITS, "items": items}, indent=1))
+    print("wrote", JSON_OUT)
+
+    if "--no-preview" not in sys.argv:
+        for name, r in report.items():
+            preview_piece(ROOT / r["nif"], PREVIEW_DIR / f"{name}.png", f"{name} on {r['joint']}")
+        preview_on_link([p for p in placed if p["name"] in ("hammer", "hookshot")]
+                        + [p for p in placed if p["name"].startswith("ironboots")], PREVIEW_DIR / "on_link_a.png")
+        preview_on_link([p for p in placed if p["name"] == "longshot"]
+                        + [p for p in placed if p["name"].startswith("hoverboots")], PREVIEW_DIR / "on_link_b.png")
+        print("previews in", PREVIEW_DIR)
+    (PREVIEW_DIR / "report.json").write_text(json.dumps(report, indent=1))
+    # drop DDS files of ours that this run no longer writes (other files in the folder, e.g. the menu icons, stay)
+    written = {n for t in _TEX_CACHE.values() for n in (t["diffuse"], t["normal"])}
+    for f in TEX_DIR.glob("*.dds"):
+        if f.name.startswith(tuple(f"{k}_" for k in MODELS)) and f.name not in written:
+            f.unlink()
+            print("removed stale", f.name)
+
+
+if __name__ == "__main__":
+    main()

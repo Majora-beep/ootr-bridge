@@ -1,0 +1,51 @@
+# OOTR Bridge - whitelist. Everything is ignored unless listed below, so game files,
+# game-derived assets (meshes, textures, sounds, baked animations, romfs) and build output
+# can never be committed by accident.
+/*
+
+!/.gitignore
+!/.gitmodules
+!/README.md
+!/LICENSE
+!/BUILD.md
+!/MODLOG.md
+
+# Bridge: shared protocol + Skyrim host adapter
+!/bridge/
+/bridge/*
+!/bridge/protocol/
+!/bridge/skyrim-adapter/
+/bridge/skyrim-adapter/build/
+/bridge/skyrim-adapter/build.log
+
+# Docs + GitHub Pages site
+!/docs/
+/docs/DUSKLIGHT_PLAN.md
+
+# Tools (our scripts only; third-party downloads and caches stay out)
+!/tools/
+/tools/dl-*/
+/tools/superbmd/
+__pycache__/
+*.pyc
+
+# Mod: configs and sources only (no meshes/textures/sound/esp/pex/baked bins/romfs)
+!/mod/
+/mod/*
+!/mod/adult_bone_offsets.json
+!/mod/scripts/
+/mod/scripts/*
+!/mod/scripts/source/
+!/mod/SKSE/
+/mod/SKSE/Plugins/*.bin
+/mod/SKSE/Plugins/OoTBridgeCloth_*.json
+!/mod/longshot/
+/mod/longshot/*/romfs/
+# the one texture drawn from scratch (tools/make_lockon_arrow.py, no game data)
+!/mod/textures/
+/mod/textures/*
+!/mod/textures/oot/
+/mod/textures/oot/*
+!/mod/textures/oot/hud/
+/mod/textures/oot/hud/*
+!/mod/textures/oot/hud/lockon_arrow.dds

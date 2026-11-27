@@ -1,0 +1,320 @@
+{
+  "_doc": "The Skyrim-side OoT item menu (docs/ITEMS.md): a 6 x 4 grid like OoT's item screen. Used by the reader (tools/ootbridge_reader.py ItemWatch: ownership, counts, what can go on RT) and by tools/make_item_menu.py (icons and labels). value = the RT item enum value written to OoT; icon = romfs UI/Tex/Icon name; own = IsGet Bool names (any true = owned); own_hash = Bool hashes when the name is unknown; count = Int name (StockNum) shown on the icon; age = who can use it (OoT greys the others).",
+  "columns": 6,
+  "cells": [
+    {
+      "value": "DekuStick",
+      "name": "Deku Sticks",
+      "icon": "Item_DekuStick",
+      "own": [
+        "IsGet.Item_DekuStick"
+      ],
+      "count": "PouchData.Item_DekuStick.StockNum",
+      "age": "child"
+    },
+    {
+      "value": "DekuNut",
+      "name": "Deku Nuts",
+      "icon": "Item_DekuNut",
+      "own": [
+        "IsGet.Item_DekuNut"
+      ],
+      "count": "PouchData.Item_DekuNut.StockNum",
+      "age": "both"
+    },
+    {
+      "value": "Bomb",
+      "name": "Bombs",
+      "icon": "Item_Bomb",
+      "own": [
+        "IsGet.Item_Bomb",
+        "IsGet.Item_BombBag_Small",
+        "IsGet.Item_BombBag_Medium",
+        "IsGet.Item_BombBag_Large"
+      ],
+      "count": "PouchData.Item_Bomb.StockNum",
+      "age": "both"
+    },
+    {
+      "value": "Bow",
+      "name": "Fairy Bow (Skyrim bow)",
+      "icon": "Weapon_Range_Bow",
+      "own": [
+        "IsGet.Weapon_Range_Bow"
+      ],
+      "count": "PouchData.Item_Arrow_Normal.StockNum",
+      "age": "adult"
+    },
+    {
+      "value": "FireArrow",
+      "name": "Fire Arrow",
+      "icon": "Item_Arrow_Fire",
+      "own": [
+        "IsGet.Item_Arrow_Fire",
+        "IsGet.Pouch_Range_BowAndArrow_Fire"
+      ],
+      "count": "PouchData.Item_Arrow_Normal.StockNum",
+      "age": "adult"
+    },
+    {
+      "value": "DinFire",
+      "name": "Din's Fire",
+      "icon": "Item_DinFire",
+      "own": [
+        "IsGet.Item_DinFire"
+      ],
+      "count": null,
+      "age": "both"
+    },
+    {
+      "value": "SlingShot",
+      "name": "Fairy Slingshot",
+      "icon": "Weapon_Range_SlingShot",
+      "own": [
+        "IsGet.Weapon_Range_SlingShot"
+      ],
+      "count": "PouchData.Item_DekuSeed.StockNum",
+      "age": "child"
+    },
+    {
+      "value": "GlassTruth",
+      "name": "Lens of Truth",
+      "icon": "Armor_GlassTruth",
+      "own": [
+        "IsGet.Armor_GlassTruth"
+      ],
+      "count": null,
+      "age": "both"
+    },
+    {
+      "value": "Bombchu",
+      "name": "Bombchus",
+      "icon": "Item_Bombchu",
+      "own": [
+        "IsGet.Item_Bombchu"
+      ],
+      "count": "PouchData.Item_Bombchu.StockNum",
+      "age": "both"
+    },
+    {
+      "value": "Hookshot",
+      "name": "Hookshot",
+      "icon": "Item_Hookshot",
+      "own": [
+        "IsGet.Item_Hookshot"
+      ],
+      "count": null,
+      "age": "adult",
+      "upgrade": {
+        "own": [
+          "IsGet.Item_Longshot"
+        ],
+        "value": "Longshot",
+        "name": "Longshot",
+        "icon": "Item_Longshot"
+      }
+    },
+    {
+      "value": "IceArrow",
+      "name": "Ice Arrow",
+      "icon": "Item_Arrow_Ice",
+      "own": [
+        "IsGet.Item_Arrow_Ice",
+        "IsGet.Pouch_Range_BowAndArrow_Ice"
+      ],
+      "count": "PouchData.Item_Arrow_Normal.StockNum",
+      "age": "adult"
+    },
+    {
+      "value": "FaroreWind",
+      "name": "Farore's Wind",
+      "icon": "Item_FaroreWind",
+      "own": [
+        "IsGet.Item_FaroreWind"
+      ],
+      "count": null,
+      "age": "both"
+    },
+    {
+      "value": "Boomerang",
+      "name": "Boomerang",
+      "icon": "Item_Boomerang",
+      "own": [
+        "IsGet.Item_Boomerang"
+      ],
+      "count": null,
+      "age": "child"
+    },
+    {
+      "value": "MagicBean",
+      "name": "Magic Beans",
+      "icon": "Item_MagicBean",
+      "own": [
+        "IsGet.Item_MagicBean"
+      ],
+      "count": "PouchData.Item_MagicBean.StockNum",
+      "age": "both"
+    },
+    {
+      "value": "HeavyBoot",
+      "name": "Iron Boots",
+      "icon": "Armor_Adult_HeavyBoot",
+      "own": [
+        "IsGet.Armor_Adult_HeavyBoot"
+      ],
+      "count": null,
+      "age": "adult"
+    },
+    {
+      "value": "Hammer",
+      "name": "Megaton Hammer",
+      "icon": "Item_Hammer",
+      "own": [
+        "IsGet.Item_Hammer"
+      ],
+      "count": null,
+      "age": "adult"
+    },
+    {
+      "value": "LightArrow",
+      "name": "Light Arrow",
+      "icon": "Item_Arrow_Light",
+      "own": [
+        "IsGet.Item_Arrow_Light",
+        "IsGet.Pouch_Range_BowAndArrow_Light"
+      ],
+      "count": "PouchData.Item_Arrow_Normal.StockNum",
+      "age": "adult"
+    },
+    {
+      "value": "NayruLove",
+      "name": "Nayru's Love",
+      "icon": "Item_NayruLove",
+      "own": [
+        "IsGet.Item_NayruLove"
+      ],
+      "count": null,
+      "age": "both"
+    },
+    {
+      "value": "BottleA",
+      "name": "Bottle",
+      "icon": "Item_Bottle",
+      "own_hash": [
+        4087145488
+      ],
+      "bottle_enum": 2101927798,
+      "count": null,
+      "age": "both"
+    },
+    {
+      "value": "BottleB",
+      "name": "Bottle",
+      "icon": "Item_Bottle",
+      "own_hash": [
+        1046250
+      ],
+      "bottle_enum": 517805642,
+      "count": null,
+      "age": "both"
+    },
+    {
+      "value": "BottleC",
+      "name": "Bottle",
+      "icon": "Item_Bottle",
+      "own_hash": [
+        4131066260
+      ],
+      "bottle_enum": 3087823016,
+      "count": null,
+      "age": "both"
+    },
+    {
+      "value": "BottleD",
+      "name": "Bottle",
+      "icon": "Item_Bottle",
+      "own_hash": [
+        3085980366
+      ],
+      "bottle_enum": 3837899260,
+      "count": null,
+      "age": "both"
+    },
+    {
+      "value": "BottleE",
+      "name": "Bottle",
+      "icon": "Item_Bottle",
+      "own_hash": [
+        3799716717
+      ],
+      "bottle_enum": 912136531,
+      "count": null,
+      "age": "both"
+    },
+    {
+      "value": "HoverBoot",
+      "name": "Hover Boots",
+      "icon": "Armor_Adult_HoverBoot",
+      "own": [
+        "IsGet.Armor_Adult_HoverBoot"
+      ],
+      "count": null,
+      "age": "adult"
+    }
+  ],
+  "rt_enum": 3157446180,
+  "bottle_icons": {
+    "Empty": [
+      "Item_Bottle",
+      "Empty Bottle"
+    ],
+    "RedPotion": [
+      "Item_Bottle_RedPotion",
+      "Red Potion"
+    ],
+    "GreenPotion": [
+      "Item_Bottle_GreenPotion",
+      "Green Potion"
+    ],
+    "BluePotion": [
+      "Item_Bottle_BluePotion",
+      "Blue Potion"
+    ],
+    "BlueFire": [
+      "Item_Bottle_BlueFire",
+      "Blue Fire"
+    ],
+    "Fish": [
+      "Item_Bottle_Fish",
+      "Fish"
+    ],
+    "Letter": [
+      "Item_Bottle_Letter",
+      "Ruto's Letter"
+    ],
+    "BigPoe": [
+      "Item_Bottle_BigPoe",
+      "Big Poe"
+    ],
+    "Poe": [
+      "Item_Bottle_Poe",
+      "Poe"
+    ],
+    "Bug": [
+      "Item_Bottle_Bug",
+      "Bug"
+    ],
+    "Fairy": [
+      "Item_Bottle_Fairy",
+      "Fairy"
+    ],
+    "MaxMilk": [
+      "Item_Bottle_Milk",
+      "Lon Lon Milk"
+    ],
+    "HalfMilk": [
+      "Item_Bottle_HalfMilk",
+      "Lon Lon Milk (Half)"
+    ]
+  }
+}

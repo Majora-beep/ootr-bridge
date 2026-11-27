@@ -1,0 +1,15 @@
+{
+  "name": "ootbridge-skyrim",
+  "version-string": "0.1.0",
+  "dependencies": [
+    "directxmath",
+    "directxtk",
+    "fmt",
+    "nlohmann-json",
+    "rapidcsv",
+    "simpleini",
+    "spdlog",
+    "toml11",
+    "xbyak"
+  ]
+}
