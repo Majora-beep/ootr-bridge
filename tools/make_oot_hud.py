@@ -21,6 +21,10 @@ out: mod/textures/oot/hud/hud.dds - 1024x384 B8G8R8A8, premultiplied alpha. Layo
      mpFill     (   0, 176, 512,  24)  the green fill (MpGaugeCenter_00, 1024x43 squeezed)
      numBase    (   0, 208, 512,  80)  dark backing under the rupee count (NumBaseSide_00)
      smallKey   ( 512, 128, 128, 128)  small key icon (dungeon keys, later)
+     bowPtr     ( 640, 128,  32,  64)  the aim reticle's pointer piece (BowPointer_00; drawn 4x round the centre)
+     bowPtrSh   ( 672, 128,  32,  64)  its shadow (BowPointerSh_00)
+     bowDot     ( 704, 128,  32,  32)  the reticle's centre (BowPointerTen_00)
+     bowDotSh   ( 736, 128,  32,  32)  its shadow (BowPointerTenSh_00)
 """
 from __future__ import annotations
 
@@ -97,6 +101,11 @@ def main() -> None:
     put(load(COMMON / "MpGaugeCenter_00.png", (512, 24)), 0, 176)
     put(tint_mul(load(COMMON / "NumBaseSide_00.png", (512, 80)), (0.05, 0.06, 0.1), 0.75), 0, 208)
     put(load(ICON / "Item_Dungeon_SmallKey.png", (128, 128)), 512, 128)
+    # aim reticle (2026-11-27: "oot bow camera and UI"): the remake's own pieces, as drawn by its HUD
+    put(load(COMMON / "BowPointer_00.png", (32, 64)), 640, 128)
+    put(load(COMMON / "BowPointerSh_00.png", (32, 64)), 672, 128)
+    put(load(COMMON / "BowPointerTen_00.png", (32, 32)), 704, 128)
+    put(load(COMMON / "BowPointerTenSh_00.png", (32, 32)), 736, 128)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_bytes(dds_bgra(atlas))
     prev = Image.new("RGBA", (W, H), (70, 100, 70, 255))

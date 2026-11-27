@@ -15,7 +15,9 @@ from pathlib import Path
 import oead
 import zstandard as zstd
 
-GAME = Path(r"X:\The Legend of Zelda Ocarina of Time ReCompiled")
+import os as _os  # noqa: E402
+_OOTR_GAME = Path(_os.environ.get("OOTR_GAME") or r"X:\The Legend of Zelda Ocarina of Time ReCompiled")  # the Longshot game folder; set by tools/build_assets.py
+GAME = _OOTR_GAME
 ROMFS = GAME / "romfs"
 
 

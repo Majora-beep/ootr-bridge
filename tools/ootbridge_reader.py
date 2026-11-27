@@ -443,6 +443,8 @@ class CameraWatch:
                     mod = importlib.util.module_from_spec(spec)
                     spec.loader.exec_module(mod)
                     c = mod.Control()
+                    self.c = c  # the watchdog in run_control closes it if this thread stops answering
+                    log("camera watch: connected to the control bridge")
                 link = self.link
                 if link is None:
                     time.sleep(0.2)
@@ -476,6 +478,7 @@ class CameraWatch:
                     continue
                 self.bad_since = 0.0
                 self.pitch = pitch
+                self.pos, self.fwd = pos, fwd  # for the host's aim camera (GuestState.reserved, see below)
                 self.beat = time.perf_counter()
                 time.sleep(0.015)
             except Exception as e:  # incl. EOFError when OoT restarts (it killed this thread, data froze; 2026-11-24)
@@ -553,6 +556,10 @@ class PoseStream:
             b.seq = (b.seq + 1) & 0xFFFFFFFF
             for i, j in enumerate(P.SKELETON):
                 b.names[i].value = j["name"].encode()[:JOINT_NAME_LEN - 1]
+            # the rest emptied: after adult -> child (327 -> 309 joints) adult names were left in slots 309+, and the
+            # host, which wants an empty slot after the list, never saw child Link (adult model T-posing; 2026-11-27)
+            for i in range(len(P.SKELETON), len(b.names)):
+                b.names[i].value = b""
             self.names_id = 1 + (int(time.time()) & 0xFFFF)
             b.namesId = self.names_id
             b.seq = (b.seq + 1) & 0xFFFFFFFF
@@ -942,7 +949,8 @@ class ItemsBlockC(ctypes.Structure):
     _fields_ = [("magic", ctypes.c_uint32), ("version", ctypes.c_uint32), ("seq", ctypes.c_uint32),
                 ("slotCount", ctypes.c_uint32), ("tick", ctypes.c_uint64), ("rtValue", ctypes.c_char * 24),
                 ("adult", ctypes.c_uint8), ("columns", ctypes.c_uint8), ("valid", ctypes.c_uint8),
-                ("pad0", ctypes.c_uint8 * 5), ("slots", ItemSlotC * MAX_ITEM_SLOTS),
+                ("songsLo", ctypes.c_uint8), ("songsHi", ctypes.c_uint8), ("songsValid", ctypes.c_uint8),
+                ("boots", ctypes.c_uint8), ("bootsValid", ctypes.c_uint8), ("slots", ItemSlotC * MAX_ITEM_SLOTS),
                 ("requestSeq", ctypes.c_uint32), ("requestValue", ctypes.c_char * 24), ("ackSeq", ctypes.c_uint32),
                 ("ackResult", ctypes.c_int32), ("reserved", ctypes.c_uint32)]
 
@@ -976,6 +984,9 @@ class ItemWatch:
     host fires a Skyrim bow for OoT's, src/item_tools.inl), so OoT's quiver shouldn't run dry meanwhile."""
 
     TAG_BOOL, TAG_INT, TAG_ENUM = 0x84C40658, 0x84C40718, 0x84C40898
+    # String64 records (264 bytes: tag, ..., default string at +0x24, value at +0x74, copy at +0xC4; 64 chars each),
+    # found 2026-11-27 by their count (54 = GameDataList's String64 list) - for PlayerStatus.EquipBoot
+    TAG_S64, S64_SIZE, S64_VALUE = 0x84C40C58, 264, 0x74
     SEARCH = (0x108B000000, 0x108C800000)
 
     BOW_VALUES = ("Bow", "FireArrow", "IceArrow", "LightArrow")
@@ -1011,6 +1022,25 @@ class ItemWatch:
         self.value_of_hash = {h: v for v, h in self.rt_values.items()}
         self.bottle_icons = cat["bottle_icons"]
         self.arrow_i = idx["Int"].get(mm3(b"PouchData.Item_Arrow_Normal.StockNum"))
+        # host "add <stock> <delta>" requests (the Skyrim-side Business Scrub shop refills OoT's counts, 2026-11-26):
+        # stock -> (Int StockNum index, [(Bool bag flag index, capacity)], capacity with no flag known)
+        def bag(names_caps):
+            return [(idx["Bool"][mm3(n.encode())], cap) for n, cap in names_caps if mm3(n.encode()) in idx["Bool"]]
+        self.stocks = {
+            "Bomb": ("PouchData.Item_Bomb.StockNum",
+                     bag([("IsGet.Item_BombBag_Small", 20), ("IsGet.Item_BombBag_Medium", 30), ("IsGet.Item_BombBag_Large", 40)]), 0),
+            "Arrow": ("PouchData.Item_Arrow_Normal.StockNum",
+                      bag([("IsGet.Item_Quiver_Small", 30), ("IsGet.Item_Quiver_Medium", 40), ("IsGet.Item_Quiver_Large", 50)]), 0),
+            "DekuSeed": ("PouchData.Item_DekuSeed.StockNum",
+                         bag([("IsGet.Item_BulletBag_Small", 30), ("IsGet.Item_BulletBag_Medium", 40), ("IsGet.Item_BulletBag_Large", 50)]), 0),
+            "DekuNut": ("PouchData.Item_DekuNut.StockNum",
+                        bag([("IsGet.Item_NutBag_Small", 20), ("IsGet.Item_NutBag_Medium", 30), ("IsGet.Item_NutBag_Large", 40)]), 20),
+            "DekuStick": ("PouchData.Item_DekuStick.StockNum",
+                          bag([("IsGet.Item_StickBag_Small", 10), ("IsGet.Item_StickBag_Medium", 20), ("IsGet.Item_StickBag_Large", 30)]), 10),
+            "Bombchu": ("PouchData.Item_Bombchu.StockNum", [], 50),
+            "ScrubBusinessSeed": ("PouchData.Item_ScrubBusinessSeed.StockNum", [], 99),
+        }
+        self.stocks = {k: (idx["Int"].get(mm3(n.encode())), bags, cap) for k, (n, bags, cap) in self.stocks.items()}
 
         def bools(names, hashes=()):
             return [idx["Bool"][mm3(n.encode())] for n in names if mm3(n.encode()) in idx["Bool"]] + \
@@ -1029,11 +1059,23 @@ class ItemWatch:
                 be = idx["Enum"][int(c["bottle_enum"])]
                 cell["bottle_i"] = be
                 cell["bottle_vals"] = {mm3(str(v).encode()): str(v) for v in enums[be]["RawValues"]}
-            if c["value"] not in self.rt_values:
+            if c["value"] not in self.rt_values and not c.get("skyrim_only"):
                 raise ValueError(f"catalogue value {c['value']} is not an RT item enum value")
             cells.append(cell)
         self.cells = cells
-        log(f"item watch: {sum(1 for c in cells if c)} menu items, RT item = Enum #{self.rt_index}")
+        # learned ocarina songs (the Skyrim-side ocarina, 2026-11-27): bit order of the remake's Ocarina_00.msbt
+        songs = ["ZeldaLullaby", "EponaSong", "SariaSong", "SunSong", "TimeSong", "StormSong", "ForestMinuet",
+                 "FireBolero", "WaterSerenade", "SpiritRequiem", "ShadowNocturne", "LightPrelude"]
+        self.song_i = [idx["Bool"].get(mm3(f"IsGet.Item_Melody_{n}".encode())) for n in songs]
+        # OoT Link's boots (user, 2026-11-27: D-pad down puts the boots on in the remake, the Skyrim side never knew):
+        # IsActiveBoot = the special boots are on, EquipBoot = which ("Armor_Adult_HeavyBoot" / "..._HoverBoot")
+        self.boot_active_i = idx["Bool"].get(mm3(b"PlayerStatus.IsActiveBoot"))
+        s64 = [int(e["Hash"]) & 0xFFFFFFFF for e in doc["Data"]["String64"]]
+        h = mm3(b"PlayerStatus.EquipBoot")
+        self.equip_boot_i = s64.index(h) if h in s64 else None
+        self.boots_prev = None
+        log(f"item watch: {sum(1 for c in cells if c)} menu items, RT item = Enum #{self.rt_index}, "
+            f"{sum(1 for i in self.song_i if i is not None)}/12 song flags")
 
     def _locate(self, c):
         """Find the Bool / Int tables (first tagged record) and every Enum record's tag, by scanning for the tags."""
@@ -1047,7 +1089,7 @@ class ItemWatch:
             if not r.get("ok"):
                 continue
             q = np.frombuffer(base64.b64decode(r["data"]), "<u8")
-            for tag in (self.TAG_BOOL, self.TAG_INT):
+            for tag in (self.TAG_BOOL, self.TAG_INT, self.TAG_S64):
                 if tag not in first:
                     hit = np.nonzero(q == tag)[0]
                     if len(hit):
@@ -1056,7 +1098,8 @@ class ItemWatch:
         if self.TAG_BOOL not in first or self.TAG_INT not in first or len(enum_tags) != self.counts["Enum"]:
             raise OSError(f"GameData tables not found (bool {self.TAG_BOOL in first}, int {self.TAG_INT in first}, "
                           f"enum tags {len(enum_tags)}/{self.counts['Enum']})")
-        self.bases = {"Bool": first[self.TAG_BOOL], "Int": first[self.TAG_INT], "Enum": enum_tags}
+        self.bases = {"Bool": first[self.TAG_BOOL], "Int": first[self.TAG_INT], "Enum": enum_tags,
+                      "String64": first.get(self.TAG_S64)}
         log(f"item watch: tables at Bool {first[self.TAG_BOOL]:#x}, Int {first[self.TAG_INT]:#x}, "
             f"Enum tags {enum_tags[0]:#x}..{enum_tags[-1]:#x}; RT item tag {enum_tags[self.rt_index]:#x}")
 
@@ -1152,6 +1195,12 @@ class ItemWatch:
         blk.columns = self.columns
         blk.adult = 1 if adult else 0
         blk.rtValue = rt.encode()[:23]
+        mask = 0
+        for bit, i in enumerate(self.song_i):
+            if i is not None and bval(i):
+                mask |= 1 << bit
+        blk.songsLo, blk.songsHi, blk.songsValid = mask & 0xFF, (mask >> 8) & 0xFF, 1
+        blk.boots, blk.bootsValid = self._boots(c, bval)
         for k, r in enumerate(rows[:MAX_ITEM_SLOTS]):
             s = blk.slots[k]
             if r is None:
@@ -1164,12 +1213,73 @@ class ItemWatch:
         blk.seq += 1
         return rows
 
+    def _boots(self, c, bval) -> tuple[int, int]:
+        """OoT Link's boots -> (0 his own / 1 Iron / 2 Hover, valid). Not active = his own; active = EquipBoot's pair."""
+        if self.boot_active_i is None or self.equip_boot_i is None or not self.bases.get("String64"):
+            return 0, 0
+        active = bval(self.boot_active_i)
+        name = ""
+        if active:
+            rec = self._read(c, self.bases["String64"] + self.equip_boot_i * self.S64_SIZE, self.S64_VALUE + 64)
+            if struct.unpack_from("<Q", rec, 0)[0] != self.TAG_S64:
+                return 0, 0
+            name = rec[self.S64_VALUE:].split(b"\0")[0].decode("ascii", "replace")
+        boots = 1 if active and "HeavyBoot" in name else 2 if active and "HoverBoot" in name else 0
+        if boots != self.boots_prev:
+            log(f"item watch: OoT Link's boots: {['his own', 'Iron Boots', 'Hover Boots'][boots]}"
+                f"{f' ({name})' if name else ''}")
+            self.boots_prev = boots
+        return boots, 1
+
+    def _add_count(self, c, req: str) -> tuple[int, int]:
+        """"add <stock> <delta>": the Int StockNum += delta, clamped to 0..the bag's capacity (the largest bag owned),
+        value + copy written, tag checked, read back. -> (ackResult, new count)."""
+        try:
+            _, stock, delta = req.split()
+            delta = int(delta)
+        except ValueError:
+            log(f"item watch: bad count request {req!r}")
+            return 0, 0
+        if stock not in self.stocks or self.stocks[stock][0] is None:
+            log(f"item watch: count request for unknown stock {stock!r}")
+            return 0, 0
+        i, bags, cap = self.stocks[stock]
+        for bi, bcap in bags:  # the largest bag owned (the flags of smaller ones stay set)
+            rec = self._read(c, self.bases["Bool"] + bi * 24, 24)
+            if struct.unpack_from("<Q", rec, 0)[0] == self.TAG_BOOL and rec[0x16]:
+                cap = max(cap, bcap)
+        rec = self.bases["Int"] + i * 40
+        head = self._read(c, rec, 0x24)
+        if struct.unpack_from("<Q", head, 0)[0] != self.TAG_INT:
+            log("item watch: count record failed its check; not written")
+            return -1, 0
+        cur = struct.unpack_from("<i", head, 0x1C)[0]
+        if cap <= 0:
+            log(f"item watch: {stock}: no bag owned; refused")
+            return 0, cur
+        new = max(0, min(cap, cur + delta))
+        data = struct.pack("<i", new).hex()
+        w1 = c.call("mem_write", addr=rec + 0x1C, hex=data)
+        w2 = c.call("mem_write", addr=rec + 0x20, hex=data)
+        back = struct.unpack("<ii", self._read(c, rec + 0x1C, 8))
+        ok = w1.get("ok") and w2.get("ok") and back == (new, new)
+        log(f"item watch: host added {delta:+d} {stock}: {cur} -> {new} (cap {cap}){'' if ok else ' - write failed'}")
+        if stock == "Arrow":
+            self.arrows_prev = new  # not a "shot" for _keep_arrows
+        return (1 if ok else -1), new
+
     def _handle_request(self, c, rows):
         blk = self.blk
         seq = blk.requestSeq
         if seq == blk.ackSeq:
             return
         want = bytes(blk.requestValue).split(b"\0")[0].decode("ascii", "replace")
+        if want.startswith("add "):
+            result, new = self._add_count(c, want)
+            blk.reserved = new & 0xFFFFFFFF
+            blk.ackResult = result
+            blk.ackSeq = seq
+            return
         # "Empty" is allowed too: the Dusklight host's menu clears OoT's RT when the player picks an item only TP can
         # use at Link's age (the boomerang as adult, 2026-11-26), so OoT doesn't fire something else on RT meanwhile
         ok = want == "Empty" or any(r and r[0] == want and r[5] for r in rows)
@@ -1597,9 +1707,33 @@ def run_control(blk: Block, treadmill: dict | None = None, throttle: BackgroundT
                     cam.link = pos
                 # A watcher thread that stopped updating publishes nothing rather than frozen values.
                 pitch = cam.pitch if time.perf_counter() - getattr(cam, "beat", 0.0) < 0.5 else None
+                # Watchdog (2026-11-27: a whole session ran with no camera data and not one camera log line - the
+                # watcher was stuck on its own control-bridge connection): no camera beat for 10 s while Link is
+                # known -> close that connection, so the stuck call fails and the watcher reconnects and searches.
+                now_w = time.perf_counter()
+                if (cam.link is not None and now_w - max(getattr(cam, "beat", 0.0), getattr(cam, "kicked", 0.0)) > 10.0
+                        and now_w - getattr(cam, "kicked", 0.0) > 15.0 and not game.get("loading")):
+                    cam.kicked = now_w
+                    stuck = getattr(cam, "c", None)
+                    log(f"camera watch: no camera data for 10 s ({'searching' if cam.block is None else 'block at %#x' % cam.block}); "
+                        f"reconnecting")
+                    try:
+                        if stuck is not None:
+                            stuck.f.close()
+                    except Exception as e:  # noqa: BLE001
+                        log(f"camera watch: closing its connection failed ({e})")
+                # GuestState.reserved[0..3] (2026-11-27, the host's OoT bow camera: user "can we get oot bow camera and
+                # UI into skyrim when the bow is drawn"): OoT's camera position minus Link's (guest metres, x y z) and
+                # the camera's forward yaw (radians, atan2(x, z) like linkFacing), as float bits; NaN = not known.
+                cam_vals = [float("nan")] * 4
                 if pitch is not None and not game.get("loading"):
                     g.cameraPitch = pitch
                     status |= ST_CAMERA_PITCH
+                    cp, cf = getattr(cam, "pos", None), getattr(cam, "fwd", None)
+                    if cp is not None and cf is not None and pos and len(pos) == 3:
+                        cam_vals = [cp[0] - pos[0], cp[1] - pos[1], cp[2] - pos[2], math.atan2(cf[0], cf[2])]
+                for k, v in enumerate(cam_vals):
+                    g.reserved[k] = struct.unpack("<I", struct.pack("<f", v))[0]
                 atk.game = game
                 if game.get("age") in ("adult", "child"):
                     pose.age = game["age"]

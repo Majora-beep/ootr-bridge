@@ -1,5 +1,14 @@
 # Building OoT Link (adult) — current pipeline
 
+> **For the bridge, use the one-click build:** `python tools/build_assets.py --game <Longshot game folder>`
+> (see the README's Building section and the script's own help). It builds everything the bridge mod needs, from your
+> own romfs, without Blender or xEdit. Its steps (`--list`): prereqs (Switch Toolbox, PyNifly, helper tools), extract,
+> models, ui, anims, skeleton, link, navi, items, cloth, sounds, sprites, weapons, plugin, safe_field, install.
+>
+> The rest of this file is the older, manual pipeline for the **race** version of Link ("OoT Link (test)": a Skyrim
+> race with Link's body on Skyrim's skeleton, via Blender). The bridge doesn't use it. Section 8 (child Link) is part
+> of the one-click build.
+
 All paths relative to `X:\OoTLinkSkyrim`. Blender = `C:\Program Files\Blender Foundation\Blender 5.0\blender.exe`
 (3.6 only for the Collada import). Never save Blender preferences from these headless runs.
 

@@ -28,6 +28,9 @@ std::atomic<bool> g_hudWanted{false};
 // And the restyled compass bar (src/compass_ui.inl): drawn before the OoT HUD.
 OverlayDrawFn g_drawCompass = nullptr;
 std::atomic<bool> g_compassWanted{false};
+// And the ocarina (src/ocarina.inl): drawn last, over everything (its warp fade covers the screen).
+OverlayDrawFn g_drawOcarina = nullptr;
+std::atomic<bool> g_ocarinaWanted{false};
 
 struct HeartsShared {
     std::atomic<bool> show{false};
@@ -56,6 +59,7 @@ struct Gpu {
     std::unique_ptr<DirectX::CommonStates> states;
     ComPtr<ID3D11ShaderResourceView> tex;
     ComPtr<ID3D11ShaderResourceView> arrowTex;  // null if missing: hearts still draw
+    ComPtr<ID3D11ShaderResourceView> arrowTrimTex;  // OoT's white edge, drawn untinted over the arrow (null: no trim)
     std::uint64_t frames = 0;
 } g;
 
@@ -165,6 +169,10 @@ bool Init(IDXGISwapChain* sc) {
                                                  &g.arrowTex))) {
         spdlog::warn("hearts: textures\\oot\\hud\\lockon_arrow.dds not loaded; lock-on arrows off");
     }
+    if (FAILED(DirectX::CreateDDSTextureFromFile(g.device.Get(), L"Data\\textures\\oot\\hud\\lockon_arrow_trim.dds", nullptr,
+                                                 &g.arrowTrimTex))) {
+        spdlog::warn("hearts: textures\\oot\\hud\\lockon_arrow_trim.dds not loaded; lock-on arrows without the white trim");
+    }
     g.batch = std::make_unique<DirectX::SpriteBatch>(g.ctx.Get());
     g.states = std::make_unique<DirectX::CommonStates>(g.device.Get());
     spdlog::info("hearts: renderer ready");
@@ -185,10 +193,11 @@ void Draw(IDXGISwapChain* sc) {
     const bool dialogueOn = g_drawDialogue && g_dialogueWanted.load(std::memory_order_relaxed);
     const bool hudOn = g_drawHud && g_hudWanted.load(std::memory_order_relaxed);
     const bool compassOn = g_drawCompass && g_compassWanted.load(std::memory_order_relaxed);
+    const bool ocarinaOn = g_drawOcarina && g_ocarinaWanted.load(std::memory_order_relaxed);
     const int containers = heartsOn ? std::clamp(g_hearts.containers.load(), 0, 20) : 0;
     const int quarters = g_hearts.quarters.load();
     const bool arrowsOn = g_arrows.show.load(std::memory_order_relaxed) && g.arrowTex;
-    if (containers <= 0 && !overlayOn && !arrowsOn && !dialogueOn && !hudOn && !compassOn) return;
+    if (containers <= 0 && !overlayOn && !arrowsOn && !dialogueOn && !hudOn && !compassOn && !ocarinaOn) return;
     ComPtr<ID3D11Texture2D> back;
     if (FAILED(sc->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
     D3D11_TEXTURE2D_DESC desc{};
@@ -236,12 +245,18 @@ void Draw(IDXGISwapChain* sc) {
             const DirectX::XMFLOAT2 pos{cx + std::cos(a) * r * fly, cy + std::sin(a) * r * fly};
             // the sprite's tip points down (+y); turned by a + 90 degrees it points at the centre
             g.batch->Draw(g.arrowTex.Get(), pos, nullptr, tint, a + 1.5707963f, DirectX::XMFLOAT2{32.0f, 32.0f}, size / 64.0f);
+            // User, 2026-11-27: "add a white trim along the arrows of the ztargetting feature" - untinted, over the fill
+            if (g.arrowTrimTex) {
+                g.batch->Draw(g.arrowTrimTex.Get(), pos, nullptr, DirectX::Colors::White, a + 1.5707963f,
+                              DirectX::XMFLOAT2{32.0f, 32.0f}, size / 64.0f);
+            }
         }
     }
     if (compassOn) g_drawCompass(*g.batch, g.device.Get(), W, H);
     if (hudOn) g_drawHud(*g.batch, g.device.Get(), W, H);
     if (overlayOn) g_drawOverlay(*g.batch, g.device.Get(), W, H);
     if (dialogueOn) g_drawDialogue(*g.batch, g.device.Get(), W, H);
+    if (ocarinaOn) g_drawOcarina(*g.batch, g.device.Get(), W, H);
     g.batch->End();
     saved.Restore(g.ctx.Get());
     if (g.frames++ % 3600 == 0) {
@@ -255,7 +270,8 @@ HRESULT STDMETHODCALLTYPE Present(IDXGISwapChain* sc, UINT sync, UINT flags) {
         (g_drawOverlay && g_overlayWanted.load(std::memory_order_relaxed)) ||
         (g_drawDialogue && g_dialogueWanted.load(std::memory_order_relaxed)) ||
         (g_drawHud && g_hudWanted.load(std::memory_order_relaxed)) ||
-        (g_drawCompass && g_compassWanted.load(std::memory_order_relaxed))) {
+        (g_drawCompass && g_compassWanted.load(std::memory_order_relaxed)) ||
+        (g_drawOcarina && g_ocarinaWanted.load(std::memory_order_relaxed))) {
         try {
             Draw(sc);
         } catch (...) {

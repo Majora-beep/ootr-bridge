@@ -1328,3 +1328,313 @@ User: "watch how oot handles the movement physics on links clothing and hat and 
   SimulateCloth (kept as fallback: ClothOoT=0 or no json). Hat (Cap) is simulated again, now by OoT's setup.
 - Built with the other session's hookshot/swim work (strings checked). Deployed with Skyrim closed: DLL
   c99a95c6..., json files, INI ClothOoT=1 / ClothExtraDamping=2 (DLL/INI .before-ootcloth). Not seen in game yet.
+- 2026-11-26 22:4x compass fix: first run logged 'strip true, 360 false, frame false, window true' and the restyle stood down. Now only strip + window are required; 0/360 marks looked for beside the strip (Compass.Zero/ThreeSixty) and in it, else the camera heading; frame = compass children named *frame*; compass/strip children logged once. DLL backup .before-compassfix.
+
+## 2026-11-26 23:05 - arrows fired by the plugin, straight; A stows; thinner chain; pull pose; hammer back; prompts; swim guard
+User test: "hookshot pull animation link still stands still", "hookshot chain is way to thick", "arrow is delayed after
+firing bow, arrow also follows skyrim physics id like it to follow oot", hammer upside down (photo: head on the ground,
+pommel above the hands), "hud prompts for objects that were far off", "link would swim while above ground", "bow is
+lingering in hand after pressing A".
+- Bow: no Skyrim equip/draw any more. Projectile::Launch with the bow (in hand, else the shown/picked one) and its
+  arrows, bow enchantment and poison, from Link's Weapon_R along his facing and OoT's aim pitch (or at the Z-target),
+  70 ms after RT is let go (>= 0.63 s after the press); one Skyrim arrow removed. The velocity is held at 6500 u/s each
+  frame until the arrow hits (no drop, as OoT's). Log "bow: arrow (...)".
+- A: any press stows the bow and the hammer (the still-standing test missed the user's first press); A also comes from
+  InputSink now (plugin.cpp), besides XInput.
+- Hookshot: chain strip drawn at 35% of the segment's width (hook_chain.nif re-exported); pull 1000 u/s (INI); pull
+  pose = the remake's Jump mid-air (body) + Pose_Hook on the spine, arms and hands (Jump baked into the anim bin).
+- Hammer: "local_rotate" removed (identity, as the model notes said); the FK reading was wrong.
+- Prompts: re-sent the frame Skyrim's crosshair pick changes (not only at 4 Hz); nameless activators/furniture skipped.
+- Swimming: the surface must be within -60..+140 u of Link's feet to start/keep swimming steps; water more than 200 u
+  above is ignored; interior cells without the HasWater flag have no water.
+- Deployed (Skyrim closed): DLL md5 a6195c39..., backup .before-round5; hook_chain.nif, anim bin, model table, INI.
+
+## 2026-11-26 23:55 - age switch pose fix (reader), hammer two hands + power hit + dust, nocked arrow, closed eyes, swim fall-through, shield lower
+User test: arrow not shown in hand; hammer "not in both links hands" (photos); eyes should close when defeated; sword
+icon should match the equipped weapon (not done: needs an icon pipeline, offered as its own task); shields a bit lower;
+hammer swing no effects + should hit like a power attack; falling through the ground during hammer use; child model
+not shown and controls/animations broken after switching ages.
+- Age switch (tools/oot_pose.py): after a switch the remake leaves NaN in record padding columns 17-19 of Link's pose
+  array; plausible() and check_live() rejected it, so the pose was never found again (child or adult) - the model
+  stayed Skyrim-posed and OoT-driven animation stopped. Both now look only at the used columns. Live probe: the array
+  was at 0x1052d2de60 (found in 1.0 s after the fix, in the state that failed for 20 min). Reader restarted.
+- Swim fall-through (log 23:18:14): Link walked on ground at 10540 over water level 10500; the long cast missed the
+  ground (500 u "deep"), he swam sunk in the bank, then stepping out measured from the lake bed and dropped. Now:
+  LandNear (cast from just above Link down to the swim depth) means no swimming; leaving the water no longer moves the
+  step's start to the bottom.
+- Hammer: handle aimed each frame from Weapon_L toward Weapon_R (both hands on it; the stream has no hand IK); strike =
+  EngineMeleeHit on every non-follower within HammerRadius + (HammerDamageMult-1) x weapon damage more + stagger 0.8;
+  dust: small + medium + FXdartDustExplosion 0x33242 (sound), shake 0.55.
+- Nocked arrow: the ammo NIF's "Arrow" node (quiver hidden), nock at Weapon_L, toward Weapon_R, while RT is held.
+- Dead: Face_Blink frame 4 on the Eyelid_* bones (baked into the anim bin; face clip bones missing from it are written
+  at bind pose).
+- Shield on back 5 u lower (kShieldBackMount x 2.16 -> -2.84).
+- Deployed (Skyrim closed): DLL md5 3b77cde1..., backup .before-round6; anim bin.
+
+## 2026-11-27 00:40 - weapon icons on the HUD's X, bombs set down with A, Business Scrub seed hooks (for scrub_shop.inl)
+- tools/make_weapon_icons.py: every WEAP model of Skyrim/Update/Dawnguard/HearthFires/Dragonborn + the installed
+  Creation Club plugins (312 models), rendered from the game's own BSAs (meshes + diffuse textures; scabbard and blood
+  shapes skipped), diagonal like OoT icons, transparent with a dark outline, into mod/textures/oot/items/
+  weapon_icons.dds (4096^2) + SKSE/Plugins/OoTBridgeWeaponIcons.txt (model -> rect, "type" fallbacks: iron weapons,
+  Dwarven crystal staff, Dawnguard crossbow). oot_hud.inl draws the equipped Skyrim weapon's icon on X (the melee
+  weapon while OoT's bow borrowed the hand), else its type icon, else OoT's sword (no weapon).
+- Bombs: A with a bomb in hand sets it down at Link's feet standing still, throws it moving; a bombchu is set down.
+- Business Scrub seed (with the lock-on session's scrub_shop.inl): 25th grid cell (IsGet.Item_ScrubBusinessSeed,
+  PouchData.Item_ScrubBusinessSeed.StockNum); choosing it writes Empty to OoT's RT and sets itemmenu::RtIsScrubSeed();
+  RT then calls itemtools::g_openScrubShop. Count changes: itemmenu::RequestAddCount/AddCountAck over the RT request
+  channel ("add <stock> <delta>"; reader ItemWatch._add_count, clamped to the bag owned: BombBag/Quiver/BulletBag/
+  NutBag/StickBag Small/Medium/Large flags; bombchus 50, seeds 99; new count acked in `reserved`).
+- Deployed (Skyrim closed): DLL md5 83603934..., backups .before-weaponicons/.before-scrubhooks; icon sheet + index,
+  item menu sprites; reader restarted (25 items).
+
+## 2026-11-26 23:xx Business Scrub shop in Skyrim (seed on RT)
+User: "it would be my only way of refilling item counts in game, so i would like to implement it, the only thing is i
+think it would cause issues on the OOT side, as it would bring me into the business menu".
+- OoT never gets the seed on RT: the item menu (other session) writes Empty to OoT's RT and keeps the seed Skyrim-side
+  (itemmenu::RtIsScrubSeed); RT then calls itemtools::g_openScrubShop = ootshop::Open (src/scrub_shop.inl).
+- Shop: the dialogue window with the remake's own lines (romfs Mals/USen EventFlowMsg/Enemy_Event.msbt,
+  Enemy_Scrub_Business_* - UTF-8 MSBT; tools/export_scrub_shop.py -> SKSE/Plugins/OoTBridgeScrubShop.json), goods as
+  buttons: Deku Nuts x5 15, Deku Sticks x5 25, Deku Seeds x30 30, Bombs x10 50, Arrows x30 60, Bombchus x10 100, Red /
+  Green Potion 40 (1998 prices: the remake keeps its in AI logic). Gold paid on delivery; bundles via
+  itemmenu::RequestAddCount (reader "add <stock> <delta>", clamped to the bag), arrows also into Skyrim's ammo,
+  potions = Skyrim health / magicka full. One seed used per visit with a purchase (queued after closing; one reader
+  request at a time). OoT's pad held while open (hostFlags kWantsPad); HUD shows the seed on RT.
+- Deployed with Skyrim closed (DLL .before-shop, shop json). Not tested in game.
+
+## 2026-11-27 01:20 - the item menu's Thu'um page: Skyrim shouts and powers on RT
+User: "could we expand the in game menu we made to add stuff like shouts and powers to that menu ... bound to the
+tool slot. i feel it also strikes a good game balance like this".
+- thuum_menu.inl (new, after dialogue_ui.inl): LB / RB in the item menu flips to a Thu'um page: the player's shouts
+  with >= 1 unlocked word (pips = words unlocked; unlocked = form flag 0x10000, from Papyrus IsWordUnlocked in the exe:
+  byte +0x12 & 1) and greater / lesser powers (actor base + race spell lists, added spells). A equips it in Skyrim's
+  voice slot (EquipShout / EquipSpell with EQUP Voice 0x25BEE), empties OoT's RT (itemmenu::RequestEmptyRt) and keeps
+  it on RT on the Skyrim side; RT down = ActionVoice 0x13008, up = ActionVoiceRelease 0x13457 (Skyrim's own charge,
+  cooldown, once-a-day powers). An OoT item chosen, the scrub seed, or OoT changing RT takes it off.
+- Icons "#shout" / "#power" drawn by make_item_menu.py (magic_tiles); labels title_thuum / hint_thuum / thuum_none;
+  the items hint now says LB / RB. The HUD's RT shows the icon, dimmed while the voice recovers.
+- Deployed (Skyrim closed): DLL md5 39a19161..., backup .before-thuum; item menu sprites. Not tested in game.
+
+## 2026-11-27 00:xx The Business Scrub appears; OoT's aim camera and reticle
+User: "i want the scrub to physically appear, also can we get oot bow camera and UI into skyrim when the bow is drawn".
+- tools/export_scrub_nif.py: the remake's Model/Enemy_Scrub_Business.bfres through the other session's item route
+  (export_item_nifs.py helpers; tolerant DAE read: some meshes carry no UVs; mouth-hole meshes left out: no colour
+  map), arms turned 52 deg down about Arm_1_* by their skin weights (the model is in its T-pose) ->
+  mod/meshes/oot/npc/scrub_business.nif + scrub_body/fur textures. Model 2.68 m tall (leaf top); drawn ScrubHeight 1.0 m.
+- scrub_shop.inl: on the world scene root (the player's 3D culls everything but Link/Navi), ScrubDistance 1.6 m in
+  front of Link, facing him; rises out of the ground over 0.35 s, bobs, sinks back over 0.3 s on closing.
+- Aim camera (src/aim_camera.inl): the reader publishes OoT's camera offset from Link + forward yaw in
+  GuestState.reserved[0..3] (float bits, NaN = unknown; layout unchanged; reader restart needed). OoT's camera within
+  AimCameraRadius 1.2 m (horizontal) at 0.5-2.5 m up = aiming: Skyrim's camera eased (0.15 s) to the same spot through a
+  ThirdPersonState::GetTranslation hook (vfunc 5), yaw from OoT's forward (FollowCamera), pitch as before; camera
+  inside the head (< 0.3 m) hides Link's model. Reticle: the remake's BowPointer x4 + BowPointerTen with their shadows
+  (hud.dds 640..768,128), drawn by oot_hud.inl. aimcam::CameraRay for item_tools' arrows (other session).
+- Deployed with Skyrim closed: DLL b9f11c11..., scrub NIF/textures, hud.dds, INI AimCamera/AimCameraRadius/
+  ScrubHeight/ScrubDistance (DLL/INI .before-aimcam). Not tested in game.
+
+## 2026-11-27 02:10 - child Link's tools: slingshot, boomerang, Deku Stick, bombs; arrows at the aim reticle
+User: "can you also get child links gear functioning in game too".
+- Models (export_item_nifs.py): Weapon_Range_SlingShot (Weapon_R), Item_Boomerang (Weapon_L), Item_DekuStick
+  (Weapon_L), Item_DekuSeed.Item_Shootable_DekuSeed (flight); model frame = joint frame as the adult tools. The export's
+  stale-texture sweep now spares the hookshot chain's (export_hook_parts.py re-run).
+- item_tools.inl: slingshot = out on RT, a seed 70 ms after release (>= 0.63 s after the press) when OoT has seeds;
+  the seed flies 3200 u/s from Weapon_R toward the aim camera's reticle (aimcam::CameraRay) / Z-target / facing+pitch
+  and hits the first actor (half a hit + stagger; neutral: engine hit). Boomerang = thrown on RT, homing on the
+  Z-target, 1000 u out and back; stuns (not bosses/giants), small damage, brings a loose item back. Deku Stick = held
+  like the hammer (owns OoT's swings); a swing landing = engine hit + as much again + stagger, then it breaks
+  (RequestAddCount DekuStick -1). A / sword out / another RT item / event / follow off / 20 s put them away.
+- item_models.inl: slingshot / boomerang / stick in child Link's hands; the boomerang spinning flat in flight and the
+  seeds as world models; bombs and bombchus drawn for both ages. Arrows now aim at the reticle while the aim camera
+  is up (from the bow hand to the camera ray's hit).
+- Deployed (Skyrim closed): DLL md5 a8b564d6..., backup .before-childtools; NIFs, textures, model table; reader
+  restarted (also needed for the lock-on session's aim camera).
+
+## 2026-11-27 02:50 - OoT's item get on key / quest item pickups
+User: "can we do the link discovery animation and song, whenever finding a key item? the one where he holds it up
+above his head" - "key or quest item".
+- item_get.inl (new, after thuum_menu.inl): TESContainerChangedEvent into the player while following queues; 250 ms
+  later (item in the inventory) a key (KEYM) or a quest object plays once no Skyrim menu is open: the remake's Evt_Get
+  (baked into the anim bin; held at its last frame, 4 s, soft in/out; adult only), the item's own Skyrim model over
+  Link's raised hands (scaled to ~16 u radius), the fanfare BGM_ItemGet_Large (quest) / _Medium (key) converted by
+  tools/make_item_get_sounds.py to mod/sound/oot/fanfare/*.wav (own BSSoundHandle, Windows PlaySound fallback). OoT's
+  input is held meanwhile (hostFlags kWantsPad += itemget::WantsPad), so Link stands still. Child Link: fanfare + item.
+- plugin.cpp: include, itemget::Tick after itemtools::Tick, hostFlags, itemmodels::PoseOverlays (hookshot pull + item
+  get). Deployed (Skyrim closed): DLL md5 5e74b6be..., backup .before-itemget; anim bin, fanfares.
+
+## 2026-11-27 03:20 - Link rides Skyrim horses
+User: "link cannot ride skyrim horses". Mounted, follow mode paused like a chair and nothing steered (OoT has the pad).
+Now (plugin.cpp RideTick, before the seated branch): OoT Link's facing turns the horse (its heading eased toward the
+mapped facing, 0.06 rad per frame), his pace in OoT is the forward input (PlayerControls moveInputVec, 0.35..1),
+>= 4.6 m/s for 1.2 s gallops (AACT ActionSprintStart 0x3B4A7, Stop 0x13219 below 3 m/s); A dismounts via the engine
+function behind Papyrus Actor.Dismount (ID 37906 in 1.7.104, prologue checked). Mounting stays Skyrim's (A: Ride).
+Deployed (Skyrim closed): DLL md5 in the deploy output, backup .before-ride. Not tested in game.
+
+## 2026-11-27 03:50 - child model swap fix (reader), hammer right-hand IK, nocked arrow node, invisible activators
+User test (screenshots): adult Link T-posing after switching to child; hammer not in both hands; no arrow on the
+string; "Use - This should not be visible" prompt; the bow aim UI never showed (the lock-on session's aim camera:
+reported to it - its hook loaded, never engaged).
+- Child model: the reader's pose stream found child Link (log "brain's joint names DO NOT match (309)") but left adult
+  names in slots 309..326; the host wants the slot after the list empty, so it never switched to the child model.
+  ootbridge_reader.py now empties the slots past the skeleton. Reader restarted.
+- Hammer: back to the joint frame, plus a two-bone IK (Arm_1_R / Arm_2_R, the arm's own bend plane) putting Weapon_R
+  0.6 m up the handle (the remake's HandIK Player_GetUp_L_Hammer target, which the pose stream lacks).
+- Nocked arrow: the ammo model's "Arrow" node is moved into a holder (culling the root's siblings showed nothing); logs
+  "item models: nocked arrow from ...".
+- FindInFront skips activators with no drawn geometry.
+- Deployed (Skyrim closed): DLL md5 637e4176..., backup .before-round8.
+- 2026-11-27 02:3x aim camera fix: user "you bow UI never showed up". Their 02:15-02:18 session: no aim-camera line
+  after the hook; reader status 0x27 throughout (no ST_CAMERA_PITCH) and not one CameraWatch log line since the reader
+  started at 01:29 (Longshot restarted ~02:05): the camera watcher was stuck on its own control-bridge connection, so
+  no camera offset reached Skyrim. Reader: CameraWatch logs its connect and keeps the connection; watchdog in the
+  publish loop closes it after 10 s without camera data (Link known, not loading; every 15 s at most) so the stuck call
+  fails and it reconnects. Plugin logs "aim camera: OoT's camera data arriving/not arriving" and OoT's camera offset
+  every 2 s while known. Reader restarted by the other session (tab c6); DLL deployed (.before-aimdiag).
+
+## 2026-11-27 04:20 - arrow aim/visibility, nocked arrow model, bombs on A, hammer IK off, root pointers kept alive
+User test: arrow not in hand and not visible in flight; hammer grip worse (screenshot); placing a bomb still not
+working; Skyrim died right after switching to child Link (log: child model attached fine, then the log ends; no WER
+entry or crash file - possibly a hang).
+- Arrows: OoT's camera tilt is used as aim only while the aim camera is up (the third-person tilt sent the first shot
+  0.52 rad down into the ground: an arrow lying at Link's feet in the screenshot); 4200 u/s.
+- Nocked arrow: Skyrim's ammo model root is named "Arrow" (the lookup found the root, quiver and all); now the model
+  with its "ArrowQuiver" branch hidden, and its single arrow lies along -Y (node turned half round): -Y toward the bow.
+- Bombs: A always sets the bomb down (RT throws); "tools: A with N bomb(s) out" logged for diagnosis.
+- Hammer: the right-arm IK off (INI HammerTwoHand=0 default) until a reference of OoT's own standing hold.
+- Age switch safety: the world-model helpers held Link's model root as a raw pointer and detached from it after the
+  model was rebuilt (a possible use-after-free at the age swap); they hold NiPointers now.
+- Deployed (Skyrim closed): DLL md5 in the deploy output, backup .before-round9.
+
+## 2026-11-27 04:50 - Ocarina on Skyrim's RT (for the lock-on session's ocarina.inl), hammer IK re-tuned
+- Ocarina: catalog cell 26 "Ocarina" (skyrim_only: OoT's RT enum has none), Fairy Ocarina / upgrade Ocarina of Time;
+  itemmenu::RtIsOcarina() (OoT's RT emptied), itemtools::g_openOcarina on RT, itemmenu::LearnedSongs() from
+  IsGet.Item_Melody_* (reader -> items.h songsLo/Hi/songsValid in former padding; 12/12 flags found). Reader restarted.
+- Hammer: the user's OoT reference (left hand by the pommel in front, right hand mid-handle by the hip, head low behind
+  him): right-hand target 0.35 m up the handle, elbow toward a pole down and to Link's right (not the arm's own bend
+  plane, which twisted it); HammerTwoHand back on by default.
+- Deployed (Skyrim closed): DLL md5 40558dc5..., backup .before-ocarinahooks; item menu sprites.
+
+## 2026-11-27 03:xx The ocarina in Skyrim (songs and their effects)
+User: "start working on the songs, but with the sun song when the time of day changes make sure it activate it via the
+wait function and a blackscreen or perferably your own cutscene"; "the cutscene can be as simple as panning up to the
+sky, it also wont need to play indoors". Song set = the 2026-11-21 pre-passthrough plan (chat 16dccf84...).
+- OoT never plays it: the other session's grid cell "Ocarina" (skyrim_only; Fairy / Ocarina of Time icon by
+  IsGet.Item_Ocarina_*), itemmenu::RtIsOcarina (OoT's RT -> Empty), itemtools::g_openOcarina, itemmenu::LearnedSongs
+  (IsGet.Item_Melody_* bits, reader items.h songsLo/Hi/Valid from pad0).
+- tools/export_ocarina.py: romfs Sound/Resource/Ocarina.bars holds only prefetch heads; the full sounds are the Stream
+  BWAVs of the same names -> Data/Sound/oot/ocarina: notes Ocarina_D/F/A/B/HighD (trimmed to 0.75 s, faded; the game
+  holds them), the 12 songs (5-21 s), ui_open/close/success/error, storm. --data: OoTBridgeOcarina.json (titles and
+  captions from LayoutMsg/Ocarina_00.msbt, note sequences, effects, warp map markers) + textures/oot/hud/ocarina.dds
+  (OcarinaBgLarge parchment, melody frame + 13 OcarinaMelodyIcon crests, note head, A glyph, C arrow, success ring).
+- src/ocarina.inl: notes A (A) / right stick or d-pad v > < ^ (C buttons), B away; OoT's pad held (hostFlags). A song
+  = last notes equal its notes and learned; crest/title/caption + melody, then the effect: Lullaby = Skyrim's Calm on
+  hostile actors (2500 u), Epona = lastRiddenMount MoveTo beside Link (child: Calm on animals), Saria = Clairvoyance,
+  Time = g_ageToggle (source "song"), Storms = ForceWeather (rainy with thunder / pleasant if raining), warps = MoveTo
+  the named map marker (Tamriel persistent cell) behind a white fade, refused in combat. Sun's Song: target dusk 18:00
+  (day) or dawn 6:00 (night), whole hours; outdoors the camera pans up to the sky (FollowCamera look override), then
+  Skyrim's own wait: SleepWaitMenu::ToggleOpenMenu(false), its movie hidden, fxDelegate->Callback(movie, "OK", hours)
+  (the menu's own GameDelegate "OK", read from interface/sleepwaitmenu.swf), the sky turns while time passes, pan
+  down; indoors just the wait; nearby undead staggered. Drawn through a new last overlay slot (g_drawOcarina).
+- Cloth hardening (child-switch crash report, cause not proven in the cloth: data indices all in range, offline child
+  sim clean): bones written only when finite with det 0.5-1.5, 10 settle frames after a model swap, "cloth: first
+  step: <piece>" logged once per load.
+- Deployed with Skyrim closed: DLL ddb3f346..., 22 sounds, json, ocarina.dds (DLL .before-ocarina). Not tested in game.
+
+## 2026-11-27 03:4x Safe field: every entrance back (black screen walking in from the Market)
+User (after updating Longshot to v3.2.0; saves outside Hyrule Field): "when i try to enter hyrule field now my game gets
+a blackscreen". Longshot log: Market_Adult -> HyruleField_Adult loaded, then nothing. Not the update: the safe field
+only ever had the teleport's entrance (FrontOfLostWoodBridge) restored; walking in from the Market arrives through
+HyruleField_FrontOfMarket, whose entrance actor blank mode had removed, so Dm_SY_BancChangeArrive never ended
+(same as 2026-11-23). restore_field_entrance.py --all [--child]: every FieldAndDungeonEntranceEventRequestActor back,
+each moved with its DestinationAnchors by (safe spot - its own start point), no AI group, no preload anchor, trigger
+areas still gone (no exits). Adult 9/9; child 7/9 (LakeHylia_FromGerudoValley and ZoraLakeHylia_FromZoraDomain link
+to actors blank mode removed: left out). Installed (backups work/safefield_backup/*.before-allentrances.zs).
+Longshot v3.2.0 itself: control settings intact, "mods: OoTBridge Safe Field: 923 RomFS files" loaded.
+
+## 2026-11-27 — Z-target arrows: OoT's white trim
+- User: "can you add a white trim along the arrows of the ztargetting feature, it will make it look closer to oot".
+- tools/make_lockon_arrow.py also writes textures\oot\hud\lockon_arrow_trim.dds: a white band along the triangle's
+  edges (0.012-0.075 in from the edge) with a hairline dark rim outside it. hearts_hud.inl (claimed from the lock-on
+  session) loads it next to lockon_arrow.dds and draws it untinted over each tinted arrow (same pos/rotation/scale), so
+  LockArrowColor still colours the fill only. Missing file = arrows without the trim.
+- Deployed with Skyrim closed: DLL A067CC04... (backup .before-arrowtrim), both arrow DDS. Not seen in game yet.
+
+## 2026-11-27 — Nocked arrow invisible (fade root); boots follow OoT; Iron Boots walk the lake bed
+- User: arrow "still not showing in links hand ... includes base skyrim arrows" (log: the nocked arrow WAS attached).
+  Cause found: Skyrim's ammo NIF root is a BSFadeNode; attached outside the fade manager its fade stays 0 = drawn
+  fully transparent (the OoT NIFs have NiNode roots and always showed). itemmodels::LoadSkyrimModelCopy moves the
+  children under a plain NiNode; used for the nocked arrow and the item-get held item (same problem).
+- The shot arrow "doesnt show when shot": not explained by the log (3 launches, pitch 0). Each shot now logs, 0.15 s
+  on, how far it flew, whether its 3D is loaded/culled, its scale and impacts ("bow: arrow after N ms: ...").
+- User: "boot effects still arent working ... iron boots should let me walk at the bottom of bodies of water ... when
+  i hit down on the dpad it should play the required effect like in oot". The plugin only knew boots from RT presses.
+  Found in OoT's GameData: Bool PlayerStatus.IsActiveBoot (special boots on) + String64 PlayerStatus.EquipBoot (#18
+  of 54, "Armor_Adult_HoverBoot"; String64 records: tag 0x84C40C58, 264 bytes, value string at +0x74, copy +0xC4,
+  probed read-only live). The reader publishes ItemsBlock::boots/bootsValid (the last two pad bytes; layout same);
+  item_tools follows it (D-pad down, RT, OoT's menu), plays Skyrim's ITMGenericArmorUpSD (0x3E609) when boots go on.
+  RT toggling stays only as the fallback while the reader doesn't publish boots.
+- Iron Boots (swim_core.inl): in deep water Link stops swimming and sinks (260 u/s) to the bottom, then walks it
+  (steps follow the bed; rise > 45 u or a wall at +50/+100 = CheckStep/mantle as on land). Boots off under water: he
+  floats up (220 u/s) and swims at the surface.
+- Deployed with Skyrim closed: DLL 2091FE76... (backup .before-boots; includes the lock-on session's in-progress
+  potions). The reader needs a restart for the boots. Not tested in game.
+- item_tools.inl: itemtools::g_skyrimRt hook (onRt/use/clear) for the lock-on session's Skyrim-side potions on RT.
+
+## 2026-11-27 ~04:00 - Adult tunic and cap textures from the user's Longshot texture mods
+- User: "apply the textures from the mod "Link Overhaul_Clothing Retexture" to links tunic, and only the cap textures
+  from "Link Overhaul_Adult"". Both are Longshot (OoT remake) mods in <OoT>/mods. Child Link already had the
+  retexture's tiles (2026-11-25).
+- Clothing Retexture: new Angin_Tile_A_* cloth tiles (darker, finer weave): the adult tunic's albedo and roughness.
+- Link Overhaul_Adult: a new Player_Adult model plus Mt_Angin AO/Nrm. Its Hood_B (tunic+cap) is the stock mesh below
+  the cap (2084 identical vertices); the cap is re-meshed (same shape, median 4 mm / max 3 cm apart) with new UVs
+  (embroidery gone, brim strip merged into the cap island), so its maps don't fit our mesh. New
+  tools/bake_overhaul_cap.py bakes the cap part onto the stock UVs: per stock cap texel, the closest same-facing point
+  on the overhaul's Hood_B gives its UV; AO copied, normal re-expressed in the stock tangent frame (interpolated vertex
+  normals), 4 px gutter. Outside the cap, the stock maps. Mesh, skinning and cloth are unchanged; the overhaul's face,
+  hair and other parts are not used.
+- work/overhaul/extract.py decompresses the mods; Switch Toolbox exports into work/overhaul/ (stock exports untouched).
+  convert_textures.py on work/overhaul/adult_src; only Mt_Angin_d/_n.dds differ (the rest byte-identical).
+- Installed into mod/textures/oot/link/adult and OoT Link (test) (backups work/overhaul/backup_stock, *.before-overhaul).
+  Not checked in game.
+
+## 2026-11-27 ~04:40 - Item menu: compact, plus Skyrim health and magicka potions
+- User: "making that ui menu for gear we made a bit smaller and more compact", "add skyrim health and magicka potions
+  to that menu". item_menu.inl, thuum_menu.inl and make_item_menu.py were claimed from the other session and released.
+- Size: cells 10% -> 6.8% of the screen height, gap 0.07 cell, margins 0.32/0.72/0.95 cell, text x0.8 (shared
+  constants kCell... used by the Thu'um page too). Panel about 2/3 of its old width and height.
+- Potions: two cells after OoT's grid, OoT's Red Potion (health) / Green Potion (magicka) bottles with the number
+  carried (inventory every 0.5 s). A puts them on RT Skyrim-side only (OoT's RT emptied, like the Ocarina). RT drinks
+  through item_tools' g_skyrimRt hook (set from ocarina.inl): the weakest restore potion that covers what's missing,
+  else the strongest (ActorEquipManager::EquipObject, as Skyrim's favourites do). Restore = beneficial ValueModifier
+  on Health/Magicka without the Recover flag; food and poisons excluded. None left: HUD message. Choosing an OoT
+  item, the Ocarina, the seed or a shout clears it. The OoT HUD shows the bottle and count on RT.
+- Labels #potion_health / #potion_magicka / #no_potions in text.dds.
+- Deployed with Skyrim closed: DLL md5 2091fe76... (backup .before-potions), icons.dds, text.dds,
+  OoTBridgeItemMenu.txt. Not tested in game.
+
+## 2026-11-27 ~05:00 - child crash guard, arrows really visible, crosshair, hammer hold pose, overhaul textures, seeds
+User test (3 screenshots): child swap still crashes; arrows still invisible; Skyrim crosshair over the bow UI; hammer
+position still wrong (head in front); Link's mod textures not showing; then: "business scrub doesnt work", "deku seeds
+should have there own custom effect that staggers enemies".
+- Child crash: the log again ends one frame after "OoT model attached: 309 joints" (the cloth only settles then, per
+  the other session). No crash report: CrashLogger is DISABLED in the MO2 profile (-CrashLogger 59818). Guard added in
+  ApplyLinkPose: a joint with a non-finite / >1e4 value keeps its bind (one warn per joint). Not confirmed as the cause.
+- Nocked arrow: the fade-node theory was wrong (Skyrim gear with fade roots shows). The difference: MakeGearCopy clears
+  the "skinned" shader flag on unskinned pieces (vanilla ground models carry it and then draw nowhere). The nocked
+  arrow and the item-get item now load through MakeGearCopy (+ plain root). SteelArrow.nif checked with nifly: root
+  "Arrow" > ArrowQuiver (Arrow1-5, ArrowQuiver:0) + "Arrow:0" (the single arrow): the quiver cull is right.
+- Arrow in flight: the log shows Skyrim's projectile 3D loaded, not culled, on its path (620 u ahead after 0.165 s,
+  hand height) - yet unseen. Our own copy of the ammo model is now drawn on every arrow in flight (UpdateFlyingArrows).
+- Crosshair: Skyrim's HUD crosshair clips (_root.HUDMovieBaseInstance.Crosshair / CrosshairInstance / CrosshairAlert)
+  go to alpha 0 while aimcam::Aiming() (as the reticle), via an SKSE UI task.
+- Hammer: FK of the remake's anims (scratchpad hammer_pose.py): in Wait_Hammer Weapon_L's +Z points back and down
+  (head low behind Link = the user's OoT reference); in plain Wait it points forward and out to the right = today's
+  screenshots. OoT's pose is plain Wait between swings while Skyrim keeps the hammer out. Now the remake's Wait_Hammer
+  (frame 0, baked into OoTBridgeLinkAnims.bin from work/link_hammer_anims.json) is laid over the upper body while the
+  hammer is held and no swing is under way (HammerDelayMs + 0.7 s after one), blended in over 0.25 s; the right-hand IK
+  runs after it.
+- Textures: the overhaul tunic/cap (Mt_Angin_d/_n, built 03:59) had gone into "OoT Link (test)", which is disabled in
+  MO2; copied into "OoT Bridge (test)" (old files kept as *.before-overhaul). Child textures were already current.
+- Business Scrub: nothing in this run's log; the reader's last snapshot had 1 Scrub Seed, owned and usable; shop files
+  deployed. Needs the user's description of what fails.
+- Deku Seeds: a hit now bursts (FXdartDustExplosion with its impact sound) where it strikes, and staggers along the
+  shot (staggerDirection from the seed's path, magnitude 0.6; 0.15 for bosses and giants); walls: the same burst.
+- Deployed with Skyrim closed: DLL 60717D08... (.before-round10), OoTBridgeLinkAnims.bin (.before-hammerhold).

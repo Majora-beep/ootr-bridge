@@ -1,0 +1,490 @@
+"""OOTR Bridge: build every game-derived asset the Skyrim plugin needs from YOUR OWN copies of the games, in one go.
+
+Nothing game-derived ships with this repo. This script pulls what the plugin needs out of your Longshot install's romfs
+(the Ocarina of Time remake) and, for the weapon icons, your Skyrim Data folder, and runs the same generators the
+author's build came from. Output goes to mod/ (meshes, textures, sounds, SKSE/Plugins data), and with --install it is
+copied into a Mod Organizer 2 mod folder.
+
+    python tools/build_assets.py --game "D:\\Games\\The Legend of Zelda Ocarina of Time ReCompiled" ^
+        --skyrim-data "D:\\Steam\\steamapps\\common\\Skyrim Special Edition\\Data" ^
+        --install "D:\\MO2\\mods\\OoT Bridge"
+    python tools/build_assets.py                  (later runs: the paths are remembered in ootr_paths.json)
+    python tools/build_assets.py --list           (the steps)
+    python tools/build_assets.py --only items,ui  (some steps only; --skip works the same way)
+
+Options: --child vanilla|1998 (child Link's model: the remake's own, default, or the "1998 - Link" Longshot mod, whose
+Player_Child .bfres.zs you give with --child-1998-bfres), --plugin (also build OoTBridgeSkyrim.dll with Visual Studio),
+--safe-field <dir> (also build the OoTBridge Safe Field Longshot mod into <dir>, e.g. <game>\\mods\\OoTBridge Safe
+Field), --force (redo exports even when outputs are newer than their sources).
+
+Needs: Windows, Python 3.10+ with numpy, pillow, zstandard and oead (pip install numpy pillow zstandard oead), the .NET
+Framework 4.8 compiler that ships with Windows, Longshot v3.2.0, Skyrim SE 1.7.104 (weapon icons only). Switch Toolbox
+and PyNifly are downloaded from their GitHub releases on first run (tools/dl-switchtoolbox, work/pyn_all).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOLS = ROOT / "tools"
+CFG = ROOT / "ootr_paths.json"
+EXTRACTED = ROOT / "extracted"
+EXPORTED = ROOT / "exported"
+WORK = ROOT / "work"
+MOD = ROOT / "mod"
+
+STB_DIR = TOOLS / "dl-switchtoolbox"
+STB = STB_DIR / "SwitchToolbox"
+STB_URL = "https://github.com/KillzXGaming/Switch-Toolbox/releases/download/Final/Toolbox-Latest.zip"
+PYN = WORK / "pyn_all" / "io_scene_nifly"
+PYN_URL = "https://github.com/BadDogSkyrim/PyNifly/releases/download/V30.3.0/io_scene_nifly.zip"
+CSC = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
+
+# romfs Model/<name>.bfres.zs exported to exported/<name>/ by Switch Toolbox
+LINK_MODELS = ["Player_Adult.Player_Adult", "Player_Child.Player_Child", "Npc_Navi.Npc_Navi"]
+# Link's clips the plugin plays: the CLIPS list in tools/bake_link_anims.py (read from there, so new clips are picked
+# up), sampled from every adult animation file below (each clip lives in exactly one of them).
+LINK_ANIM_FILES = ["Player_Adult_01_Animation.anim.bfres", "Player_Adult_02_Animation.anim.bfres",
+                   "Player_Adult_03_Animation.anim.bfres", "Player_Adult_04_Animation.anim.bfres",
+                   "Player_Adult_Cba_Animation.anim.bfres"]
+NAVI_ANIMS = "Npc_Navi_Animation.anim.bfres"
+
+# What the bridge mod installs (relative to mod/). Link's race NIFs (meshes/oot/link/adult) belong to the separate
+# race mod and are not part of the bridge.
+INSTALL = ["meshes/oot/items", "meshes/oot/link/bridge", "meshes/oot/navi", "meshes/oot/npc",
+           "textures/oot/hud", "textures/oot/items", "textures/oot/link/adult", "textures/oot/link/child",
+           "textures/oot/navi", "textures/oot/ui", "sound/oot", "SKSE/Plugins"]
+
+
+# ------------------------------------------------------------------------------------------------ helpers
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def step_title(name: str, what: str) -> None:
+    log(f"\n=== {name}: {what}")
+
+
+def run(cmd: list, **kw) -> None:
+    kw.setdefault("cwd", ROOT)
+    r = subprocess.run([str(c) for c in cmd], **kw)
+    if r.returncode != 0:
+        raise SystemExit(f"FAILED ({r.returncode}): {' '.join(str(c) for c in cmd)}")
+
+
+def py(script: str, *args) -> None:
+    log(f"  > {script} {' '.join(str(a) for a in args)}".rstrip())
+    run([sys.executable, "-I", TOOLS / script, *args])
+
+
+def download(url: str, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    log(f"  downloading {url}")
+    tmp = dst.with_suffix(dst.suffix + ".part")
+    with urllib.request.urlopen(url) as r, open(tmp, "wb") as fh:
+        shutil.copyfileobj(r, fh)
+    tmp.replace(dst)
+
+
+def newer(dst: Path, src: Path) -> bool:
+    return dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime
+
+
+# ------------------------------------------------------------------------------------------------ config
+
+def load_config(a: argparse.Namespace) -> dict:
+    cfg = json.loads(CFG.read_text()) if CFG.exists() else {}
+    for key in ("game", "skyrim_data", "install", "child", "child_1998_bfres", "safe_field"):
+        v = getattr(a, key)
+        if v is not None:
+            cfg[key] = str(v)
+    cfg.setdefault("child", "vanilla")
+    if not cfg.get("game"):
+        raise SystemExit("Give your Longshot game folder once: --game \"<folder that holds romfs\\>\"")
+    CFG.write_text(json.dumps(cfg, indent=1))
+    os.environ["OOTR_GAME"] = cfg["game"]
+    if cfg.get("skyrim_data"):
+        os.environ["OOTR_SKYRIM_DATA"] = cfg["skyrim_data"]
+    return cfg
+
+
+def romfs(cfg: dict) -> Path:
+    return Path(cfg["game"]) / "romfs"
+
+
+# ------------------------------------------------------------------------------------------------ steps
+
+def s_prereqs(cfg: dict, a) -> None:
+    step_title("prereqs", "Python packages, Switch Toolbox, PyNifly, helper tools, game files")
+    if sys.version_info < (3, 10):
+        raise SystemExit("Python 3.10 or newer is needed")
+    missing = []
+    for mod, pkg in (("numpy", "numpy"), ("PIL", "pillow"), ("zstandard", "zstandard"), ("oead", "oead")):
+        try:
+            __import__(mod)
+        except ImportError:
+            missing.append(pkg)
+    if missing:
+        raise SystemExit(f"missing Python packages: {sys.executable} -m pip install {' '.join(missing)}")
+    if not (romfs(cfg) / "Model" / "Player_Adult.Player_Adult.bfres.zs").exists():
+        raise SystemExit(f"no romfs\\Model\\Player_Adult.Player_Adult.bfres.zs under {cfg['game']}: --game must be "
+                         "the Longshot game folder (the one that holds romfs\\)")
+    if not CSC.exists():
+        raise SystemExit(f"no .NET Framework compiler at {CSC} (install .NET Framework 4.8 Developer Pack)")
+
+    if not (STB / "Toolbox.Library.dll").exists():
+        z = STB_DIR / "Toolbox-Latest.zip"
+        if not z.exists():
+            download(STB_URL, z)
+        log("  unpacking Switch Toolbox")
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(STB)
+    if not (PYN / "pyn" / "pynifly.py").exists():
+        z = TOOLS / "dl-pynifly" / "io_scene_nifly.zip"
+        if not z.exists():
+            download(PYN_URL, z)
+        log("  unpacking PyNifly")
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(PYN.parent)
+
+    # our three Switch Toolbox command-line helpers (tools/bfres2dae/*.cs), compiled against the Toolbox's own DLLs
+    cfg_src = (STB / "Toolbox.exe.config").read_text(encoding="utf-8-sig")
+    probe = '<runtime><assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1"><probing privatePath="Lib;Lib\\Plugins"/>' \
+            '</assemblyBinding>'
+    exe_cfg = cfg_src.replace("<runtime>", probe, 1)
+    refs = [f"/r:{STB / d}" for d in ("Toolbox.Library.dll", "FirstPlugin.Plg.dll", "Syroot.NintenTools.NSW.Bfres.dll",
+                                      "Syroot.NintenTools.NSW.Bntx.dll", "Syroot.NintenTools.Bfres.dll",
+                                      "Gl_EditorFramework.dll")]
+    refs += [f"/r:{p}" for p in sorted((STB / "Lib").glob("OpenTK*.dll"))]
+    for name in ("BfresExport", "BntxDump", "AnimSample"):
+        src, exe = TOOLS / "bfres2dae" / f"{name}.cs", STB / f"{name}.exe"
+        if not newer(exe, src):
+            log(f"  compiling {name}.exe")
+            run([CSC, "/nologo", "/target:exe", "/platform:x64", f"/out:{exe}", *refs,
+                 "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", src])
+        exe.with_name(exe.name + ".config").write_text(exe_cfg, encoding="utf-8")
+    log("  ok")
+
+
+_zdict = None
+
+
+def decompress(src: Path, dst: Path, force: bool = False) -> bool:
+    """romfs .zs -> extracted/ with the game's zstd dictionaries (skipped when the output is newer)."""
+    global _zdict
+    if not force and newer(dst, src):
+        return False
+    import zstandard as zstd
+    if _zdict is None:
+        sys.path.insert(0, str(TOOLS))
+        import oot_banc  # reads OOTR_GAME
+        _zdict = oot_banc._dict_for("x.zs")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(zstd.ZstdDecompressor(dict_data=_zdict).decompress(src.read_bytes(), max_output_size=1 << 30))
+    return True
+
+
+def s_extract(cfg: dict, a) -> None:
+    step_title("extract", "decompress the models, animations and UI textures from your romfs")
+    rf = romfs(cfg)
+    (EXTRACTED / "Pack").mkdir(parents=True, exist_ok=True)
+    (EXTRACTED / "Tex").mkdir(parents=True, exist_ok=True)   # filled by bfres2dae() with the textures models name
+    shutil.copyfile(rf / "Pack" / "ZsDic.pack.zs", EXTRACTED / "Pack" / "ZsDic.pack.zs")
+    decompress(rf / "Shader" / "ExternalBinaryString.bfres.zs", EXTRACTED / "Shader" / "ExternalBinaryString.bfres")
+    shutil.copyfile(rf / "Shader" / "ExternalBinaryString.bfres.zs", EXTRACTED / "Shader" / "ExternalBinaryString.bfres.zs")
+    n = 0
+    for m in LINK_MODELS:
+        n += decompress(rf / "Model" / f"{m}.bfres.zs", EXTRACTED / "Model" / f"{m}.bfres", a.force)
+    for f in [*LINK_ANIM_FILES, NAVI_ANIMS]:
+        n += decompress(rf / "Model" / f"{f}.zs", EXTRACTED / "Model" / f, a.force)
+    if cfg["child"] == "1998":
+        src = Path(cfg.get("child_1998_bfres") or "")
+        if not src.is_file():
+            raise SystemExit("--child 1998 needs --child-1998-bfres <the mod's Player_Child .bfres.zs>")
+        n += decompress(src, EXTRACTED / "Model" / "Player_Child_1998.Player_Child.bfres", a.force)
+    common = "Common.Product.100.Nin_Ounce_NVN2.bntx"
+    n += decompress(rf / "UI" / "Layout2Archive" / f"{common}.zs", EXTRACTED / "UI" / "Layout2Archive" / common, a.force)
+    for icon in sorted((rf / "UI" / "Tex" / "Icon").glob("*.bntx.zs")):
+        n += decompress(icon, EXTRACTED / "UI" / "Tex" / "Icon" / icon.name[:-3], a.force)
+    log(f"  {n} files decompressed")
+
+
+def bfres2dae(models: list[str], force: bool) -> None:
+    """BfresExport.exe per model (one process each, 10 min limit), pulling in any texture it reports missing."""
+    rf = Path(os.environ["OOTR_GAME"]) / "romfs"
+    EXPORTED.mkdir(parents=True, exist_ok=True)
+    for m in models:
+        dae = EXPORTED / m / f"{m.split('.', 1)[1]}.dae"
+        bfres = EXTRACTED / "Model" / f"{m}.bfres"
+        if not force and newer(dae, bfres):
+            log(f"  {m}: up to date")
+            continue
+        for attempt in range(3):
+            logf = EXPORTED / f"build_{m}.log"
+            with open(logf, "w") as fh:
+                p = subprocess.Popen([str(STB / "BfresExport.exe"), str(EXTRACTED), str(EXPORTED), f"Model/{m}.bfres"],
+                                     cwd=STB, stdout=fh, stderr=subprocess.STDOUT)
+                try:
+                    p.wait(timeout=600)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+            text = logf.read_text(errors="replace")
+            missing = sorted(set(t.split()[0] for t in text.split("missing texture ")[1:]))
+            got = sum(decompress(rf / "Tex" / f"{t}.bntx.zs", EXTRACTED / "Tex" / f"{t}.bntx")
+                      for t in missing if (rf / "Tex" / f"{t}.bntx.zs").exists())
+            if got and attempt < 2:
+                log(f"  {m}: {got} textures pulled in, exporting again")
+                continue
+            break
+        if "FAILED" in text or not dae.exists():
+            raise SystemExit(f"bfres2dae failed for {m}; see {logf}")
+        log(f"  {m}: ok")
+
+
+def s_models(cfg: dict, a) -> None:
+    step_title("models", "Link (adult, child) and Navi -> Collada + PNG textures (Switch Toolbox)")
+    models = list(LINK_MODELS)
+    if cfg["child"] == "1998":
+        models.append("Player_Child_1998.Player_Child")
+    bfres2dae(models, a.force)
+
+
+def s_ui(cfg: dict, a) -> None:
+    step_title("ui", "the remake's HUD and item icon textures -> PNG")
+    common = EXTRACTED / "UI" / "Layout2Archive" / "Common.Product.100.Nin_Ounce_NVN2.bntx"
+    out = EXPORTED / "UI_Common"
+    if a.force or not newer(out / ".done", common):
+        run([STB / "BntxDump.exe", common, out], cwd=STB, stdout=subprocess.DEVNULL)
+        (out / ".done").write_text("")
+    icons = EXPORTED / "UI_Icon"
+    for b in sorted((EXTRACTED / "UI" / "Tex" / "Icon").glob("*.bntx")):
+        stamp = icons / f".{b.stem}.done"
+        if a.force or not newer(stamp, b):
+            run([STB / "BntxDump.exe", b, icons], cwd=STB, stdout=subprocess.DEVNULL)
+            stamp.write_text("")
+    log(f"  {len(list(out.glob('*.png')))} HUD textures, {len(list(icons.glob('*.png')))} item icons")
+
+
+# Clips the plugin only holds a pose from: keep their first N frames (the shipped OoTBridgeLinkAnims.bin does too).
+CLIP_FRAMES = {"Wait_Hammer": 30}  # the hammer hold uses frame 0
+
+
+def link_clips() -> list[str]:
+    import ast
+    tree = ast.parse((TOOLS / "bake_link_anims.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "CLIPS" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise SystemExit("no CLIPS list in tools/bake_link_anims.py")
+
+
+def s_anims(cfg: dict, a) -> None:
+    step_title("anims", "sample Link's and Navi's clips the plugin plays (AnimSample)")
+    tmp = WORK / "build"
+    tmp.mkdir(parents=True, exist_ok=True)
+    clips = link_clips()
+    rx = "^(" + "|".join(clips) + ")$"
+    found: dict[str, dict] = {}
+    for f in LINK_ANIM_FILES:
+        out = tmp / f"anims_{f.split('.')[0]}.json"
+        run([STB / "AnimSample.exe", EXTRACTED, out, rx, f"Model/{f}"], cwd=STB, stdout=subprocess.DEVNULL)
+        for c, v in json.loads(out.read_text()).items():
+            if c in CLIP_FRAMES:
+                n = CLIP_FRAMES[c]
+                v = {**v, "frames": n, "bones": {b: t[:n] for b, t in v["bones"].items()}}
+            found.setdefault(c, v)
+    lost = [c for c in clips if c not in found]
+    if lost:
+        raise SystemExit(f"clips not found in Link's animation files: {lost}")
+    # bake_link_anims.py reads work/link_climb_anims.json (+ optional extra files); clips already there are kept
+    p = WORK / "link_climb_anims.json"
+    have = json.loads(p.read_text()) if p.exists() else {}
+    have.update(found)
+    p.write_text(json.dumps(have))
+    run([STB / "AnimSample.exe", EXTRACTED, WORK / "navi_anims.json", ".*", f"Model/{NAVI_ANIMS}"], cwd=STB,
+        stdout=subprocess.DEVNULL)
+    log(f"  {len(clips)} Link clips, Navi's set")
+
+
+def s_skeleton(cfg: dict, a) -> None:
+    step_title("skeleton", "work/oot_skeleton.json (adult Link's joint tree; the reader's pose stream uses it too)")
+    import xml.etree.ElementTree as ET
+    import numpy as np
+    ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+    dae = EXPORTED / "Player_Adult.Player_Adult" / "Player_Adult.dae"
+    arm = ET.parse(dae).getroot().find(".//c:node[@id='Armature']", ns)
+    out = []
+
+    def walk(node, parent):
+        for ch in node.findall("c:node", ns):
+            if ch.get("type") != "JOINT":
+                continue
+            m = np.array(ch.find("c:matrix", ns).text.split(), float).reshape(4, 4)
+            out.append({"name": ch.get("name"), "parent": parent, "local": m})
+            walk(ch, len(out) - 1)
+
+    walk(arm, -1)
+    for j in out:
+        j["world"] = j["local"] if j["parent"] < 0 else out[j["parent"]]["world"] @ j["local"]
+    skel = [{"name": j["name"], "parent": j["parent"], "local": j["local"].tolist(), "world": j["world"].tolist()}
+            for j in out]
+    (WORK / "oot_skeleton.json").write_text(json.dumps(skel))
+    log(f"  {len(skel)} joints")
+
+
+def s_link(cfg: dict, a) -> None:
+    step_title("link", f"Link's bridge models: adult + child ({cfg['child']}), textures")
+    py("convert_textures.py", EXPORTED / "Player_Adult.Player_Adult", MOD / "textures" / "oot" / "link" / "adult")
+    py("export_oot_skeleton_nif.py")
+    child_src = "Player_Child_1998.Player_Child" if cfg["child"] == "1998" else "Player_Child.Player_Child"
+    py("convert_textures.py", EXPORTED / child_src, MOD / "textures" / "oot" / "link" / "child")
+    py("export_child_nif.py", "--source", cfg["child"])
+    py("bake_link_anims.py")
+
+
+def s_navi(cfg: dict, a) -> None:
+    step_title("navi", "Navi's model and flight animations")
+    py("export_navi_nif.py")
+    py("bake_navi_anims.py")
+
+
+def s_items(cfg: dict, a) -> None:
+    step_title("items", "Link's tools (hammer, hookshot, bombs, boots, slingshot, ...) and the Business Scrub")
+    py("export_item_nifs.py")
+    py("export_hook_parts.py")
+    py("export_scrub_nif.py")
+
+
+def s_cloth(cfg: dict, a) -> None:
+    step_title("cloth", "the remake's cloth setup for hat, skirt, hair (Havok Cloth)")
+    py("export_oot_cloth.py")
+
+
+def s_sounds(cfg: dict, a) -> None:
+    step_title("sounds", "Link's voice, item-get fanfares, the ocarina")
+    py("make_link_voices.py")
+    py("make_item_get_sounds.py")
+    py("export_ocarina.py", "--data")  # notes and songs, plus the song list (OoTBridgeOcarina.json) and hud/ocarina.dds
+
+
+def s_sprites(cfg: dict, a) -> None:
+    step_title("sprites", "HUD, hearts, compass, item menu, dialogue window, lock-on arrow, scrub shop text")
+    py("make_hud_hearts.py")
+    py("make_item_menu.py")
+    py("make_oot_hud.py")
+    py("make_oot_compass.py")
+    py("make_dialogue_ui.py")
+    py("make_lockon_arrow.py")
+    py("export_scrub_shop.py")
+
+
+def s_weapons(cfg: dict, a) -> None:
+    step_title("weapons", "Skyrim weapon icons for the OoT HUD (from your Skyrim Data folder)")
+    if not cfg.get("skyrim_data"):
+        log("  skipped: give --skyrim-data \"<Skyrim Special Edition\\Data>\" to build them")
+        return
+    py("make_weapon_icons.py")
+
+
+def s_plugin(cfg: dict, a) -> None:
+    step_title("plugin", "OoTBridgeSkyrim.dll (Visual Studio, CMake, vcpkg)")
+    run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+         ROOT / "bridge" / "skyrim-adapter" / "build.ps1"])
+    dll = ROOT / "bridge" / "skyrim-adapter" / "build" / "Release" / "OoTBridgeSkyrim.dll"
+    shutil.copyfile(dll, MOD / "SKSE" / "Plugins" / "OoTBridgeSkyrim.dll")
+
+
+def s_safe_field(cfg: dict, a) -> None:
+    out = cfg.get("safe_field")
+    step_title("safe_field", f"OoTBridge Safe Field (Longshot mod) -> {out}")
+    if not out:
+        log("  skipped: give --safe-field \"<game>\\mods\\OoTBridge Safe Field\" to build it")
+        return
+    for age in ([], ["--child"]):
+        py("make_safe_field.py", out, *age)
+        py("strip_field_logic.py", out, *age)
+        py("strip_field_areas.py", out, *age)
+        py("make_safe_startpos.py", out, *age)
+        py("restore_field_entrance.py", out, "--all", *age)
+    py("make_flat_terrain.py", "150.4", out)  # the visible ground, flat at the height Link stood
+    py("make_flat_collision.py", "150.4", out)
+    py("make_safe_volumes.py", out)
+    py("make_safe_bounds.py", out)
+
+
+def s_install(cfg: dict, a) -> None:
+    dst = cfg.get("install")
+    step_title("install", f"copy the bridge mod -> {dst}")
+    if not dst:
+        log("  skipped: give --install \"<MO2>\\mods\\OoT Bridge\" to copy it there")
+        return
+    dst = Path(dst)
+    n = 0
+    for rel in INSTALL:
+        src = MOD / rel
+        if not src.exists():
+            continue
+        for f in src.rglob("*"):
+            if f.is_file() and ".before-" not in f.name:
+                t = dst / f.relative_to(MOD)
+                t.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, t)
+                n += 1
+    log(f"  {n} files")
+
+
+STEPS = [("prereqs", s_prereqs), ("extract", s_extract), ("models", s_models), ("ui", s_ui), ("anims", s_anims),
+         ("skeleton", s_skeleton), ("link", s_link), ("navi", s_navi), ("items", s_items), ("cloth", s_cloth),
+         ("sounds", s_sounds), ("sprites", s_sprites), ("weapons", s_weapons), ("plugin", s_plugin),
+         ("safe_field", s_safe_field), ("install", s_install)]
+OPTIONAL = {"plugin"}   # only with --plugin (or --only plugin)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--game", help="the Longshot game folder (holds romfs\\)")
+    ap.add_argument("--skyrim-data", dest="skyrim_data", help="Skyrim Special Edition\\Data (weapon icons)")
+    ap.add_argument("--install", help="copy the result into this MO2 mod folder")
+    ap.add_argument("--child", choices=["vanilla", "1998"])
+    ap.add_argument("--child-1998-bfres", dest="child_1998_bfres")
+    ap.add_argument("--safe-field", dest="safe_field", help="build the Longshot safe-field mod into this folder")
+    ap.add_argument("--plugin", action="store_true", help="also build OoTBridgeSkyrim.dll")
+    ap.add_argument("--only", default="", help="comma list of steps to run")
+    ap.add_argument("--skip", default="", help="comma list of steps to leave out")
+    ap.add_argument("--force", action="store_true", help="redo exports even when up to date")
+    ap.add_argument("--list", action="store_true", help="list the steps")
+    a = ap.parse_args()
+    if a.list:
+        for name, fn in STEPS:
+            print(f"{name:11s} {(fn.__doc__ or '').strip()}")
+        return
+    names = [n for n, _ in STEPS]
+    only = [s for s in a.only.split(",") if s]
+    skip = {s for s in a.skip.split(",") if s}
+    for s in [*only, *skip]:
+        if s not in names:
+            raise SystemExit(f"unknown step {s!r}; steps: {', '.join(names)}")
+    cfg = load_config(a)
+    t0 = time.time()
+    for name, fn in STEPS:
+        if (only and name not in only) or name in skip:
+            continue
+        if name in OPTIONAL and not a.plugin and name not in only:
+            continue
+        fn(cfg, a)
+    log(f"\nDone in {time.time() - t0:.0f} s. Output: {MOD}")
+
+
+if __name__ == "__main__":
+    main()

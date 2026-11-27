@@ -36,11 +36,22 @@ SRC_SWIM = ROOT / "work" / "link_swim_anims.json"
 # The hookshot pull (user, 2026-11-26: "the pull effect and animation dont feel at all like oot"): the remake has no clip
 # for being pulled; it holds Link in Pose_Hook (hookshot raised, aiming), sampled with the pattern "(?i)hook".
 SRC_HOOK = ROOT / "work" / "link_hook_anims.json"
+SRC_AIR = ROOT / "work" / "link_air_anims.json"  # Jump: mid-air body under the hookshot pull's raised arm
+# Face_Blink (face bones only): its shut frame closes Link's eyes when the Skyrim character is dead. Bones a clip has no
+# track for are written at the skeleton's bind pose (the plugin only plays this one's eyelids).
+SRC_FACE = ROOT / "work" / "face_anims_adult.json"
+# Evt_Get: Link holding a found item up over his head (2026-11-27, played on key / quest item pickups: src/item_get.inl)
+SRC_GET = ROOT / "work" / "link_get_anims.json"
+# Wait_Hammer: Link standing with the Megaton Hammer (2026-11-27: OoT's own pose stream is back in plain Wait while the
+# Skyrim side keeps the hammer out, so the head pointed forward; held at frame 0 over the arms: src/item_models.inl).
+# Its first 30 frames, from Player_Adult_04_Animation.anim.bfres (the same sampling as the others).
+SRC_HAMMER = ROOT / "work" / "link_hammer_anims.json"
 SKEL = ROOT / "work" / "oot_skeleton.json"
 OUT = ROOT / "mod" / "SKSE" / "Plugins" / "OoTBridgeLinkAnims.bin"
 FPS = 30.0
 CLIPS = ["Stair_HandClimb_90cm", "Stair_HandClimb_90cm_Sword", "Stair_HandClimb_140cm", "Stair_HandClimb_140cm_Sword",
-         "Cliff_Hold_Jump", "Cliff_Climb_Ed", "Cliff_Climb_Ed_Sword", "Swim_Wait", "Swim_Move", "Pose_Hook"]
+         "Cliff_Hold_Jump", "Cliff_Climb_Ed", "Cliff_Climb_Ed_Sword", "Swim_Wait", "Swim_Move", "Pose_Hook", "Jump", "Face_Blink", "Evt_Get",
+         "Wait_Hammer"]
 
 
 def euler_xyz(rx: float, ry: float, rz: float) -> np.ndarray:
@@ -73,11 +84,12 @@ def mat_to_quat(R: np.ndarray) -> np.ndarray:
 
 def main() -> None:
     data = json.loads(SRC.read_text())
-    for extra in (SRC_SWIM, SRC_HOOK):
+    for extra in (SRC_SWIM, SRC_HOOK, SRC_AIR, SRC_FACE, SRC_GET, SRC_HAMMER):
         if extra.exists():
             data.update(json.loads(extra.read_text()))
     skel_names = {j["name"] for j in json.loads(SKEL.read_text())}
     bones = sorted({k.split("|")[0] for c in CLIPS for k in data[c]["bones"]})
+    skel = {j["name"]: np.array(j["local"], np.float64).reshape(4, 4) for j in json.loads(SKEL.read_text())}
     missing = [b for b in bones if b not in skel_names]
     if missing:
         raise SystemExit(f"animated bones not in Link's skeleton: {missing}")
@@ -93,7 +105,14 @@ def main() -> None:
         for bi, b in enumerate(bones):
             t = tracks.get(b)
             if t is None:
-                raise SystemExit(f"{name}: no track for {b}")
+                if not name.startswith("Face_"):
+                    raise SystemExit(f"{name}: no track for {b}")
+                L = skel[b]
+                q = mat_to_quat(L[:3, :3] / np.linalg.norm(L[:3, 0]))
+                block[:, bi, :3] = L[:3, 3]
+                block[:, bi, 3:7] = q
+                block[:, bi, 7] = np.linalg.norm(L[:3, 0])
+                continue
             is_quat = bool((t[:, 6] != 1.0).any())
             for f in range(frames):
                 fr = t[f]

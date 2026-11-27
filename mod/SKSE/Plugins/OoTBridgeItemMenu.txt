@@ -20,22 +20,27 @@ icon Item_Arrow_Light	128 256 128 128
 icon Item_NayruLove	256 256 128 128
 icon Item_Bottle	384 256 128 128
 icon Armor_Adult_HoverBoot	512 256 128 128
-icon Item_Bottle_RedPotion	640 256 128 128
-icon Item_Bottle_GreenPotion	768 256 128 128
-icon Item_Bottle_BluePotion	896 256 128 128
-icon Item_Bottle_BlueFire	0 384 128 128
-icon Item_Bottle_Fish	128 384 128 128
-icon Item_Bottle_Letter	256 384 128 128
-icon Item_Bottle_BigPoe	384 384 128 128
-icon Item_Bottle_Poe	512 384 128 128
-icon Item_Bottle_Bug	640 384 128 128
-icon Item_Bottle_Fairy	768 384 128 128
-icon Item_Bottle_Milk	896 384 128 128
-icon Item_Bottle_HalfMilk	0 512 128 128
-ui slot	128 512 128 128
-ui cursor	256 512 128 128
-ui equipped	384 512 128 128
-ui white	512 512 128 128
+icon Item_ScrubBusinessSeed	640 256 128 128
+icon Item_Ocarina_Fairy	768 256 128 128
+icon Item_Ocarina_Time	896 256 128 128
+icon Item_Bottle_RedPotion	0 384 128 128
+icon Item_Bottle_GreenPotion	128 384 128 128
+icon Item_Bottle_BluePotion	256 384 128 128
+icon Item_Bottle_BlueFire	384 384 128 128
+icon Item_Bottle_Fish	512 384 128 128
+icon Item_Bottle_Letter	640 384 128 128
+icon Item_Bottle_BigPoe	768 384 128 128
+icon Item_Bottle_Poe	896 384 128 128
+icon Item_Bottle_Bug	0 512 128 128
+icon Item_Bottle_Fairy	128 512 128 128
+icon Item_Bottle_Milk	256 512 128 128
+icon Item_Bottle_HalfMilk	384 512 128 128
+ui slot	512 512 128 128
+ui cursor	640 512 128 128
+ui equipped	768 512 128 128
+ui white	896 512 128 128
+icon #shout	0 640 128 128
+icon #power	128 640 128 128
 label Deku Sticks	0 0 196 52
 label Deku Nuts	196 0 180 52
 label Bombs	376 0 122 52
@@ -57,32 +62,41 @@ label Light Arrow	697 156 202 52
 label Nayru's Love	0 208 218 52
 label Bottle	218 208 109 52
 label Hover Boots	327 208 210 52
-label Empty Bottle	537 208 219 52
-label Red Potion	756 208 189 52
-label Green Potion	0 260 223 52
-label Blue Potion	223 260 199 52
-label Blue Fire	422 260 152 52
-label Fish	574 260 75 52
-label Ruto's Letter	649 260 216 52
-label Big Poe	865 260 134 52
-label Poe	0 312 72 52
-label Bug	72 312 76 52
-label Fairy	148 312 91 52
-label Lon Lon Milk	239 312 221 52
-label Lon Lon Milk (Half)	460 312 322 52
-label #title	782 312 126 62
-label #hint	0 374 340 46
-label #adult_only	340 374 328 46
-label #child_only	668 374 340 46
-label #not_owned	0 420 198 46
-label #rt	198 420 47 46
-digit 0	245 420 29 48
-digit 1	274 420 29 48
-digit 2	303 420 29 48
-digit 3	332 420 29 48
-digit 4	361 420 29 48
-digit 5	390 420 29 48
-digit 6	419 420 29 48
-digit 7	448 420 29 48
-digit 8	477 420 29 48
-digit 9	506 420 29 48
+label Scrub Seed	537 208 188 52
+label Fairy Ocarina	725 208 222 52
+label Ocarina of Time	0 260 266 52
+label Empty Bottle	266 260 219 52
+label Red Potion	485 260 189 52
+label Green Potion	674 260 223 52
+label Blue Potion	0 312 199 52
+label Blue Fire	199 312 152 52
+label Fish	351 312 75 52
+label Ruto's Letter	426 312 216 52
+label Big Poe	642 312 134 52
+label Poe	776 312 72 52
+label Bug	848 312 76 52
+label Fairy	924 312 91 52
+label Lon Lon Milk	0 364 221 52
+label Lon Lon Milk (Half)	221 364 322 52
+label #title	543 364 126 62
+label #hint	0 426 569 46
+label #title_thuum	569 426 171 62
+label #hint_thuum	0 488 541 46
+label #thuum_none	541 488 438 46
+label #adult_only	0 534 328 46
+label #child_only	328 534 340 46
+label #not_owned	668 534 198 46
+label #rt	866 534 47 46
+label #no_potions	0 580 322 46
+label #potion_health	322 580 394 52
+label #potion_magicka	0 632 424 52
+digit 0	424 632 29 48
+digit 1	453 632 29 48
+digit 2	482 632 29 48
+digit 3	511 632 29 48
+digit 4	540 632 29 48
+digit 5	569 632 29 48
+digit 6	598 632 29 48
+digit 7	627 632 29 48
+digit 8	656 632 29 48
+digit 9	685 632 29 48

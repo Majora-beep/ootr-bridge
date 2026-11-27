@@ -23,6 +23,9 @@ sys.argv = [sys.argv[0]]
 spec.loader.exec_module(E)
 
 CHAIN_LINKS = 20
+# User, 2026-11-26: "hookshot chain is way to thick": the segment is a 0.23 m tube (the game thins it by its bones);
+# drawn at this share of its width
+CHAIN_THICKNESS = 0.35
 FIRE_POS = {"hookshot": -0.335, "longshot": -0.496}   # metres along -X: the front of the barrel, where the claw sits
 SEG_FRONT, SEG_BACK = -0.189, -0.26                    # HookShot_Chain's extent along X (one link)
 
@@ -34,6 +37,7 @@ def part(m, name, origin=(0.0, 0.0, 0.0)):
 
 def chain_strip(m):
     seg = E.hand_parts(m, ["HookShot_Chain"], (SEG_FRONT, 0.0, 0.0))[0]
+    seg["pos"] = seg["pos"] * np.array([1.0, CHAIN_THICKNESS, CHAIN_THICKNESS])
     step = SEG_FRONT - SEG_BACK
     pos, nrm, uv, tris = [], [], [], []
     for k in range(CHAIN_LINKS):

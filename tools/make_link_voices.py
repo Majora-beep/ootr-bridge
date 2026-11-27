@@ -21,7 +21,9 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-STREAM = Path(r"X:\The Legend of Zelda Ocarina of Time ReCompiled\romfs\Sound\Resource\Stream")
+import os as _os  # noqa: E402
+_OOTR_GAME = Path(_os.environ.get("OOTR_GAME") or r"X:\The Legend of Zelda Ocarina of Time ReCompiled")  # the Longshot game folder; set by tools/build_assets.py
+STREAM = (_OOTR_GAME / r"romfs\Sound\Resource\Stream")
 OUT = ROOT / "mod" / "sound" / "oot" / "link"
 MANIFEST = ROOT / "mod" / "SKSE" / "Plugins" / "OoTBridgeVoices.txt"
 # plugin event -> the remake's voice groups for it

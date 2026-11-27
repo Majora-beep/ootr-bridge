@@ -38,7 +38,10 @@ struct ItemsBlock {
     std::uint8_t adult;                // Link's age now
     std::uint8_t columns;              // grid width
     std::uint8_t valid;                // 1 = the reader found OoT's tables and the data is live
-    std::uint8_t pad0[5];
+    std::uint8_t songsLo, songsHi;     // learned ocarina songs, bit = Ocarina_00.msbt order (0 Zelda's Lullaby ...
+    std::uint8_t songsValid;           // ... 11 Prelude of Light: IsGet.Item_Melody_*); 1 = songsLo/Hi are known
+    std::uint8_t boots;                // OoT Link's boots: 0 his own (Kokiri), 1 Iron Boots, 2 Hover Boots ...
+    std::uint8_t bootsValid;           // ... (PlayerStatus.IsActiveBoot + .EquipBoot); 1 = boots is known
     ItemSlot slots[kMaxItemSlots];
     // host -> reader
     std::atomic<std::uint32_t> requestSeq;

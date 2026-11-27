@@ -96,10 +96,16 @@ ADDR_CACHE = HERE.parent / "work" / "bridge" / ("pose_addr.txt" if SKELETON_FILE
                                                 else f"pose_addr_{Path(SKELETON_FILE).stem}.txt")
 
 
+USED = [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 20, 21, 22]
+
+
 def plausible(rec: np.ndarray) -> bool:
     """rec: (N, 24) floats. Bone lengths match the skeleton, scales near 1, rotations orthonormal."""
     tl = np.linalg.norm(rec[:, 12:15], axis=1)
-    if not np.isfinite(rec[:, :23]).all() or np.median(np.abs(tl - BIND_LEN)) > 0.005:
+    # only the fields a pose uses (rotation 0-2/4-6/8-10, translation 12-14, scale 20-22): after an age switch the
+    # remake leaves NaN in the padding (columns 17-19; seen 2026-11-26), and the array was rejected for it - Link's pose
+    # was never found again after switching ages
+    if not np.isfinite(rec[:, USED]).all() or np.median(np.abs(tl - BIND_LEN)) > 0.005:
         return False
     if np.percentile(np.abs(rec[:, 20:23] - 1), 90) > 0.2:
         return False
@@ -186,7 +192,7 @@ def check_live(c, addr: int) -> bool:
             b = read_records(c, addr)
             if not plausible(b):
                 return False
-            if np.abs(a - b).max() > 1e-6:
+            if np.abs(a[:, USED] - b[:, USED]).max() > 1e-6:  # not the NaN padding (NaN never compares)
                 return True
     except OSError:
         return False

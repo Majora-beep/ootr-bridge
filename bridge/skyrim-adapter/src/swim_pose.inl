@@ -6,9 +6,17 @@ namespace swim {
 std::vector<int> g_jointOf;  // clip bone -> model joint (-1 none)
 std::size_t g_mapFor = 0;
 
-// One clip at time t (looped) over the current pose, weight w. Root keeps its height (the surface offset) and loses
-// its forward motion (the player carries that).
-void Overlay(int ci, float t, float w) {
+// One clip at time t (looped) over the current pose, weight w. Root keeps its height (the surface offset) unless
+// keepRootHeight is false, and always loses its travel (the player carries that). upperOnly: only the spine above the
+// waist, arms, hands and what they hold (a pose for the arms over another clip's body).
+bool UpperBodyBone(std::string_view n) {
+    for (const char* k : {"Spine_2", "Clavicle", "Arm", "Elbow", "Wrist", "Hand", "Finger", "Thumb", "Weapon"}) {
+        if (n.find(k) != std::string_view::npos) return true;
+    }
+    return false;
+}
+
+void Overlay(int ci, float t, float w, bool keepRootHeight = true, bool upperOnly = false, bool eyelidsOnly = false) {
     const auto& a = g_mantleAnims;
     if (ci < 0 || w <= 0.0f) return;
     const auto nb = a.bones.size();
@@ -37,6 +45,8 @@ void Overlay(int ci, float t, float w) {
         const int ji = g_jointOf[b];
         auto* node = ji >= 0 ? g_link.joints[ji] : nullptr;
         if (!node) continue;
+        if (upperOnly && !UpperBodyBone(a.bones[b])) continue;
+        if (eyelidsOnly && a.bones[b].rfind("Eyelid_", 0) != 0) continue;
         const float* p0 = &c.data[(f0 * nb + b) * 8];
         const float* p1 = &c.data[(f1 * nb + b) * 8];
         const MQuat qc = Nlerp({p0[3], p0[4], p0[5], p0[6]}, {p1[3], p1[4], p1[5], p1[6]}, u);
@@ -45,6 +55,7 @@ void Overlay(int ci, float t, float w) {
         if (static_cast<int>(b) == a.rootBone) {
             pc.x = 0.0f;  // OoT axes: y up (kept: the body hangs below the surface), x/z the stroke's travel (dropped)
             pc.z = 0.0f;
+            if (!keepRootHeight) pc.y = 0.0f;
         }
         auto& lt = node->local;
         lt.rotate = QuatToMat(Nlerp(MatToQuat(lt.rotate), qc, w));

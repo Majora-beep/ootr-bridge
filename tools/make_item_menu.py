@@ -26,9 +26,13 @@ OUT_CFG = ROOT / "mod" / "SKSE" / "Plugins" / "OoTBridgeItemMenu.txt"
 TILE = 128
 COLS = 8
 FONT = Path(r"C:\Windows\Fonts\segoeuib.ttf")
-HINTS = {"title": "Items", "hint": "A  put on RT        B  close",
+HINTS = {"title": "Items", "hint": "A  put on RT     B  close     LB / RB  Thu'um",
+         "title_thuum": "Thu'um", "hint_thuum": "A  put on RT     B  close     LB / RB  Items",
+         "thuum_none": "No shouts or powers learned yet",
          "adult_only": "Adult Link can't use this", "child_only": "Young Link can't use this", "not_owned": "Not found yet",
-         "rt": "RT"}
+         "rt": "RT", "no_potions": "No potions of that kind"}
+# Skyrim's potions in the grid (user, 2026-11-27: "add skyrim health and magicka potions to that menu"): item-name size
+SKYRIM_NAMES = {"potion_health": "Health Potions (Skyrim)", "potion_magicka": "Magicka Potions (Skyrim)"}
 
 
 def write_dds_bgra(path: Path, rgba: np.ndarray) -> None:
@@ -85,6 +89,37 @@ def ui_tiles() -> dict[str, Image.Image]:
     return out
 
 
+def magic_tiles() -> dict[str, Image.Image]:
+    """Icons for the Thu'um page (Skyrim shouts and powers on RT, 2026-11-27): drawn here, in the item icons' style
+    (a dark disc with a gold rim): a shout = waves out of a dragon's mouth line, a power = a radiant star."""
+    s = 4
+    out = {}
+    for key in ("#shout", "#power"):
+        im = Image.new("RGBA", (TILE * s, TILE * s), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        c, r = TILE * s / 2, (TILE / 2 - 12) * s
+        d.ellipse([c - r, c - r, c + r, c + r], fill=(30, 26, 40, 235), outline=(214, 170, 72, 255), width=5 * s)
+        if key == "#shout":
+            x0 = c - r * 0.55
+            d.polygon([(x0 - 8 * s, c - 10 * s), (x0 + 6 * s, c), (x0 - 8 * s, c + 10 * s)], fill=(235, 220, 190, 255))
+            for k, rr in enumerate((0.45, 0.75, 1.05)):
+                rad = r * rr
+                a = 255 - 50 * k
+                d.arc([x0 - rad, c - rad, x0 + rad, c + rad], start=-40, end=40, fill=(150, 205, 255, a), width=6 * s)
+        else:
+            import math
+            pts = []
+            for i in range(16):
+                ang = math.pi * 2 * i / 16 - math.pi / 2
+                rad = r * (0.72 if i % 2 == 0 else 0.3)
+                pts.append((c + rad * math.cos(ang), c + rad * math.sin(ang)))
+            d.polygon(pts, fill=(255, 236, 160, 255), outline=(255, 250, 230, 255))
+            d.ellipse([c - r * 0.16, c - r * 0.16, c + r * 0.16, c + r * 0.16], fill=(255, 255, 255, 255))
+        glow = im.filter(ImageFilter.GaussianBlur(3 * s))
+        out[key] = Image.alpha_composite(glow, im).resize((TILE, TILE), Image.LANCZOS)
+    return out
+
+
 def text_image(text: str, size: int) -> Image.Image:
     font = ImageFont.truetype(str(FONT), size)
     x0, y0, x1, y1 = font.getbbox(text)
@@ -114,6 +149,8 @@ def main() -> None:
         tiles.append(("icon", n, t))
     for k, im in ui_tiles().items():
         tiles.append(("ui", k, im))
+    for k, im in magic_tiles().items():
+        tiles.append(("icon", k, im))
     rows = (len(tiles) + COLS - 1) // COLS
     atlas = Image.new("RGBA", (COLS * TILE, rows * TILE), (0, 0, 0, 0))
     for i, (kind, key, im) in enumerate(tiles):
@@ -132,7 +169,9 @@ def main() -> None:
     for _, nm in CATALOG["bottle_icons"].values():
         labels[nm] = text_image(nm, 34)
     for k, t in HINTS.items():
-        labels["#" + k] = text_image(t, 44 if k == "title" else 28)
+        labels["#" + k] = text_image(t, 44 if k.startswith("title") else 28)
+    for k, t in SKYRIM_NAMES.items():
+        labels["#" + k] = text_image(t, 34)
     digits = {str(d): text_image(str(d), 30) for d in range(10)}
     W = 1024
     placed = []

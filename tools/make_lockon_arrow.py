@@ -15,6 +15,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "mod" / "textures" / "oot" / "hud" / "lockon_arrow.dds"
+# User, 2026-11-27: "add a white trim along the arrows of the ztargetting feature, it will make it look closer to oot":
+# a white band along the triangle's edges with a hairline dark rim outside it, drawn untinted over the tinted arrow
+OUT_TRIM = ROOT / "mod" / "textures" / "oot" / "hud" / "lockon_arrow_trim.dds"
 S = 64
 SUPER = 4  # supersampling for smooth edges
 
@@ -44,6 +47,15 @@ def main() -> None:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     hh.write_dds_bgra(OUT, img.astype(np.float32))
     print("wrote", OUT)
+    # the trim: white from just inside the edge to 0.07 in, a hairline dark rim at the very edge
+    band = ((d > 0.012) & (d < 0.075)).astype(np.float32)
+    dark = ((d > 0.0) & (d <= 0.012)).astype(np.float32)
+    trim_rgb = band[..., None] * np.ones(3) + dark[..., None] * np.array([0.08, 0.02, 0.02])
+    trim_a = np.maximum(band, dark)
+    t = np.dstack([trim_rgb, trim_a]).reshape(S, SUPER, S, SUPER, 4).mean(axis=(1, 3))
+    t[..., :3] *= t[..., 3:4]
+    hh.write_dds_bgra(OUT_TRIM, t.astype(np.float32))
+    print("wrote", OUT_TRIM)
 
 
 if __name__ == "__main__":

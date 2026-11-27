@@ -20,7 +20,9 @@ sys.path.insert(0, str(HERE))
 import oot_banc  # noqa: E402
 from oot_enum_find import mm3  # noqa: E402
 
-ROMFS = Path(r"X:\The Legend of Zelda Ocarina of Time ReCompiled\romfs")
+import os as _os  # noqa: E402
+_OOTR_GAME = Path(_os.environ.get("OOTR_GAME") or r"X:\The Legend of Zelda Ocarina of Time ReCompiled")  # the Longshot game folder; set by tools/build_assets.py
+ROMFS = (_OOTR_GAME / r"romfs")
 SKIP = {"Model", "Tex", "Sound", "Movie", "TerrainArc", "Phive", "Bake", "Shader", "Foliage", "Voice", "Font2",
         "PreComputedCulling", "Layout2Shader", "Effect", "Env", "agl", "gsys"}
 OUT = HERE.parent / "work" / "items" / "gamedata_names.json"

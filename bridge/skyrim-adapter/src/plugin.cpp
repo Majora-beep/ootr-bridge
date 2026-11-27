@@ -181,7 +181,8 @@ constexpr GearMount kSheathMount{{{0.4679f, -0.8838f, 0.0f}, {0.0f, 0.0f, -1.0f}
 // 2026-11-23 in game (user screenshots): the first back mount showed the shield's inside. The fix then only rolled it
 // 180 degrees in its own plane (X and Y columns reversed): its +Z front still pointed into Link's back (Spine_2 +Y =
 // forward). 2026-11-24: front (+Z) now to Spine_2 -Y (out of his back), up (+Y) along the spine (+X).
-constexpr GearMount kShieldBackMount{{{0, 1, 0}, {0, 0, -1}, {-1, 0, 0}}, {2.16f, -16.8f, 1.4f}};
+// 2026-11-26 user: "shields could be a tiny bit lower on links back": 5 units further down the spine (Spine_2 +X up).
+constexpr GearMount kShieldBackMount{{{0, 1, 0}, {0, 0, -1}, {-1, 0, 0}}, {-2.84f, -16.8f, 1.4f}};
 
 
 // ---- Settings: Data\SKSE\Plugins\OoTBridgeSkyrim.ini (key=value; sections and ; comments ignored) ----------
@@ -264,6 +265,13 @@ struct Settings {
     bool ootHud = true;
     // User, 2026-11-26: "can you do something with the compass" -> "Restyle the compass bar" (src/compass_ui.inl).
     bool ootCompass = true;
+    // User, 2026-11-27: "can we get oot bow camera and UI into skyrim when the bow is drawn": while OoT's camera is
+    // in close (aiming), Skyrim's camera sits where OoT's does, with the remake's reticle (src/aim_camera.inl).
+    bool ootAimCamera = true;
+    float aimCameraRadius = 1.2f;  // OoT's camera within this many metres of Link (horizontally) = an aim view
+    // "i want the scrub to physically appear": the Business Scrub's size and distance in front of Link (metres)
+    float scrubHeight = 1.0f;
+    float scrubDistance = 1.6f;
     float dialogueTextSpeed = 45.0f;  // letters a second the NPC's line types out at
     // OoT's own sword hits (2026-11-24 user: hits landed "before the swing animation actually starts", and "the spin
     // attack doesnt hit in multiple directions"): when the reader sees OoT's sword hitbox go live, hostile actors the
@@ -303,6 +311,7 @@ struct Settings {
     std::uint32_t bowButton = 0xA;
     float bowDrawSpeed = 2.0f;
     float bowRestoreSeconds = 4.0f;
+    bool hammerTwoHand = true;   // INI HammerTwoHand: Link's right arm bent onto the hammer's handle (item_models.inl)
     std::uint32_t lockButton = 0x9;   // Skyrim gamepad code of OoT's Z button (0x9 = left trigger = Switch ZL)
     float lockRange = 1500.0f;        // a new target must be this close (~21 m)
     float lockKeepRange = 2200.0f;    // the lock breaks beyond this
@@ -441,6 +450,14 @@ void LoadSettings() {
                 g_settings.swordArcDeg = std::clamp(std::stof(value), 10.0f, 360.0f);
             } else if (key == "LinkVoices") {
                 g_settings.linkVoices = std::stoi(value) != 0;
+            } else if (key == "AimCamera") {
+                g_settings.ootAimCamera = std::stoi(value) != 0;
+            } else if (key == "AimCameraRadius") {
+                g_settings.aimCameraRadius = std::clamp(std::stof(value), 0.1f, 5.0f);
+            } else if (key == "ScrubHeight") {
+                g_settings.scrubHeight = std::clamp(std::stof(value), 0.2f, 4.0f);
+            } else if (key == "ScrubDistance") {
+                g_settings.scrubDistance = std::clamp(std::stof(value), 0.5f, 6.0f);
             } else if (key == "OoTCompass") {
                 g_settings.ootCompass = std::stoi(value) != 0;
             } else if (key == "OoTHud") {
@@ -488,6 +505,8 @@ void LoadSettings() {
                 g_settings.itemMenu = std::stoi(value) != 0;
             } else if (key == "ItemMenuHoldMs") {
                 g_settings.itemMenuHoldMs = static_cast<std::uint32_t>(std::clamp(std::stoi(value), 100, 2000));
+            } else if (key == "HammerTwoHand") {
+                g_settings.hammerTwoHand = std::stoi(value) != 0;
             } else if (key == "BowJoint") {
                 g_settings.bowJoint = value;
             } else if (key == "OoTBow") {
@@ -659,6 +678,10 @@ std::atomic<int> g_lockPresses{0};       // ...and how often it went down (handl
 namespace itemmenu {
 bool OnInput(RE::InputEvent* e);  // src/item_menu.inl: MenuButton tap/hold, and every pad input while the grid is up
 }
+namespace ootshop {               // src/scrub_shop.inl: the Business Scrub's shop (the seed on RT)
+bool OnInput(RE::InputEvent* e);  // every pad input while the shop is up
+bool WantsPad();                  // the shop is up: OoT's pad is held
+}
 namespace itemtools {             // src/item_tools.inl: OoT's bow -> the Skyrim bow
 void OnTrigger(float value);      // OoT's RT (BowButton) moved
 bool BowBusy();                   // a bow shot is under way, or the bow we equipped is still in hand
@@ -676,6 +699,17 @@ void OnOoTHitbox();               // ...and its attack hitbox went live (the ham
 void NoteOoTSword(int ootSword);  // OoT Link's sword out/away (the sword coming out puts the hammer away)
 void PutHammerAway(const char* why);  // Link puts the Megaton Hammer away (swimming...)
 void ReleaseStuns(const char* why);   // the hookshot's stunned (AI-off) actors get their AI back
+void OnPadA();                        // the pad's A went down (OoT puts a held item away)
+}
+namespace ootocarina {            // src/ocarina.inl: the ocarina played in Skyrim (Ocarina on RT)
+bool OnInput(RE::InputEvent* e);  // every pad input while it is out
+bool WantsPad();                  // out (or a song's cutscene): OoT's pad is held
+bool LookOverride(float& look);   // the Sun's Song's look up at the sky
+}
+namespace aimcam {                // src/aim_camera.inl: OoT's aim camera (bow, slingshot, hookshot)
+bool Aiming();                    // OoT is aiming (RT with a ranged tool, or its camera in close): the aim view
+void OnTrigger(float value);      // RT moved (InputSink)
+float YawGuest();                 // ...and faces this way (guest yaw)
 }
 namespace swim {                  // src/swim_core.inl: Link swims in Skyrim's water
 bool Active();                    // swimming now
@@ -684,6 +718,8 @@ void Reset();                     // follow mode stopped
 namespace itemmodels {
 void Update(RE::PlayerCharacter* player);  // src/item_models.inl: the remake's tool models on Link (after posing)
 void PoseOverlay();                         // ...and Pose_Hook on the model while the hookshot pulls Link
+void PoseOverlays();                        // ...all of the item code's pose overlays (hookshot pull, item get)
+void ClosedEyes();                          // ...and Link's eyes shut (the Skyrim character is dead)
 }
 
 class InputSink : public RE::BSTEventSink<RE::InputEvent*> {
@@ -694,7 +730,7 @@ public:
     }
     RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override {
         for (auto* e = a_event ? *a_event : nullptr; e; e = e->next) {
-            if (itemmenu::OnInput(e)) {
+            if (ootocarina::OnInput(e) || ootshop::OnInput(e) || itemmenu::OnInput(e)) {
                 continue;
             }
             if (e->GetEventType() != RE::INPUT_EVENT_TYPE::kButton) {
@@ -704,6 +740,7 @@ public:
                 const auto* pad = e->AsButtonEvent();
                 // OoT's Z button (a trigger: analog value, so pressed/released by its value, not just IsDown/IsUp)
                 if (pad && g_settings.bowButton && pad->GetIDCode() == g_settings.bowButton) {
+                    aimcam::OnTrigger(pad->Value());  // the aim view while a ranged tool is drawn
                     itemtools::OnTrigger(pad->Value());
                     continue;
                 }
@@ -725,6 +762,9 @@ public:
                 const bool byCode = pad->GetIDCode() == g_settings.activateButton;
                 if (byEvent || byCode) {
                     g_activatePressed = true;
+                }
+                if (byCode) {
+                    itemtools::OnPadA();  // also read from XInput in item_tools.inl; Skyrim saw presses XInput missed
                 }
                 const bool attack = pad->GetIDCode() == g_settings.attackButton;
                 if (attack) {
@@ -1312,7 +1352,9 @@ void FollowCamera(RE::PlayerCharacter* player, const ootbridge::GuestState& gues
                                  g_settings.cameraSmoothing);
     last = nowT;
     // Locked on: look at the target from behind Link (OoT's Z camera), whatever OoT's own camera is still doing.
-    camYaw = ootmap::WrapAngle(EaseAngle(camYaw, g_lock.active ? g_lock.bearing : g_map.Heading(guest.cameraYaw), k));
+    // aiming (aim_camera.inl): the way OoT's camera faces, not the camera->Link direction
+    const float ootYaw = aimcam::Aiming() ? aimcam::YawGuest() : guest.cameraYaw;
+    camYaw = ootmap::WrapAngle(EaseAngle(camYaw, g_lock.active ? g_lock.bearing : g_map.Heading(ootYaw), k));
     g_followCamYaw = camYaw;
     g_followCamYawValid = true;
     float rel = camYaw - player->GetAngleZ();
@@ -1334,10 +1376,26 @@ void FollowCamera(RE::PlayerCharacter* player, const ootbridge::GuestState& gues
         camPitch = first ? look : camPitch + (look - camPitch) * k;
         player->SetLooking(camPitch);
     }
+    if (float ov = 0.0f; ootocarina::LookOverride(ov)) {  // the Sun's Song pans up to the sky
+        camPitch = ov;
+        player->SetLooking(ov);
+    }
 }
 
 // The nearest useful thing in front of the player (people, doors, containers, items): what the action button
 // would use while playing in OoT. After TwilightBridge's approach.
+// Any geometry under o that is drawn (not app-culled, not hidden)?
+bool HasVisibleGeometry(RE::NiAVObject* o, int depth) {
+    if (!o || depth > 24 || o->GetAppCulled()) return false;
+    if (o->AsGeometry()) return true;
+    if (auto* n = o->AsNode()) {
+        for (auto& ch : n->GetChildren()) {
+            if (HasVisibleGeometry(ch.get(), depth + 1)) return true;
+        }
+    }
+    return false;
+}
+
 RE::TESObjectREFR* FindInFront(RE::PlayerCharacter* player, float* outDist = nullptr) {
     auto* tes = RE::TES::GetSingleton();
     if (!tes) {
@@ -1359,6 +1417,14 @@ RE::TESObjectREFR* FindInFront(RE::PlayerCharacter* player, float* outDist = nul
         }
         const auto* base = ref->GetBaseObject();
         if (!base) {
+            return RE::BSContainer::ForEachResult::kContinue;
+        }
+        if ((base->GetFormType() == RE::FormType::Activator || base->GetFormType() == RE::FormType::Furniture) &&
+            !(ref->GetDisplayFullName() && *ref->GetDisplayFullName())) {
+            return RE::BSContainer::ForEachResult::kContinue;  // nameless: a trigger or spawner, nothing to use
+        }
+        // nothing drawn (2026-11-27 screenshot: "Use - This should not be visible", an invisible helper activator)
+        if (base->GetFormType() == RE::FormType::Activator && !HasVisibleGeometry(ref->Get3D(), 0)) {
             return RE::BSContainer::ForEachResult::kContinue;
         }
         switch (base->GetFormType()) {
@@ -1969,7 +2035,21 @@ void SendCrosshairPrompt(RE::TESObjectREFR* ref) {
 RE::FormID g_promptRef = 0;
 
 void UpdatePrompt(RE::PlayerCharacter* player, const ootbridge::GuestState& guest) {
-    if (!g_quarterTick) {  // ~4 times a second; re-sent so Skyrim's own crosshair updates don't win
+    // User, 2026-11-26: "getting hud prompts for objects that were far off" - Skyrim's camera crosshair picked far
+    // things and its prompt showed until the next 4 Hz re-send. Now ours is also re-sent the frame Skyrim's pick changes.
+    static RE::ObjectRefHandle lastPick{};
+    bool pickChanged = false;
+    if (auto* pick = RE::CrosshairPickData::GetSingleton()) {
+        const auto now = pick->GetActiveTarget();
+        pickChanged = now != lastPick;
+        lastPick = now;
+    }
+    if (!g_quarterTick && !pickChanged) {  // ~4 times a second; re-sent so Skyrim's own crosshair updates don't win
+        return;
+    }
+    if (!g_quarterTick) {  // only Skyrim's pick moved: put ours back over it, same target
+        auto* ref = g_promptRef ? RE::TESForm::LookupByID<RE::TESObjectREFR>(g_promptRef) : nullptr;
+        SendCrosshairPrompt(ref);
         return;
     }
     RE::TESObjectREFR* ref = nullptr;
@@ -2037,6 +2117,92 @@ bool g_seated = false;
 float g_seatLinkX = 0.0f, g_seatLinkZ = 0.0f;
 int g_standTries = 0;
 Clock::time_point g_standAskedAt{};
+
+// ---- Skyrim horses (user, 2026-11-27: "link cannot ride skyrim horses") ------------------------------------------
+// Mounting is Skyrim's own (A on a horse: "Ride"). Mounted, follow mode used to pause like a chair, and Skyrim could
+// not steer because OoT has the controller. Now OoT Link rides it: his facing turns the horse (its heading eased
+// toward the way Link faces), his pace in OoT is the horse's forward input (walk / run), running at full pace for a
+// moment gallops (ActionSprintStart; stopping or slowing ends it). A gets off (the engine's dismount: Papyrus
+// Actor.Dismount's target, ID 37906 in SkyrimSE 1.7.104, its prologue checked; else Skyrim's own Activate).
+using DismountFn = bool (*)(RE::Actor* rider);
+DismountFn EngineDismount() {
+    static int state = 0;
+    static DismountFn fn = nullptr;
+    if (state != 0) return fn;
+    state = -1;
+    if (!REL::Module::IsAE()) return nullptr;
+    const auto a = REL::ID(37906).address();
+    const auto* b = reinterpret_cast<const std::uint8_t*>(a);
+    if (b[0] == 0x55 && b[1] == 0x53 && b[2] == 0x56 && b[3] == 0x57) {  // push rbp, rbx, rsi, rdi
+        fn = reinterpret_cast<DismountFn>(a);
+        state = 1;
+    }
+    spdlog::info("ride: engine dismount {}", fn ? "found" : "not as expected; A dismounts through Skyrim's Activate");
+    return fn;
+}
+
+bool g_riding = false, g_galloping = false;
+float g_rideLastX = 0.0f, g_rideLastZ = 0.0f, g_rideSpeed = 0.0f;
+double g_rideLastT = 0.0;
+Clock::time_point g_rideFastSince{};
+constexpr RE::FormID kActionSprintStart = 0x3B4A7, kActionSprintStop = 0x13219;  // Skyrim.esm AACT
+
+void RideStop(RE::PlayerCharacter* player, const char* why) {
+    if (!g_riding) return;
+    g_riding = false;
+    if (g_galloping && player) PerformAction(player, kActionSprintStop);
+    g_galloping = false;
+    SetMoveInput(0.0f);
+    spdlog::info("ride: off the horse ({})", why);
+}
+
+void RideTick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest, float gx, float gz) {
+    RE::NiPointer<RE::Actor> mount;
+    if (!player->GetMount(mount) || !mount) return;
+    if (!g_riding) {
+        g_riding = true;
+        g_galloping = false;
+        g_rideLastX = gx;
+        g_rideLastZ = gz;
+        g_rideLastT = guest.time;
+        g_rideSpeed = 0.0f;
+        spdlog::info("ride: Link rides {} - OoT steers it", mount->GetName());
+    }
+    if (guest.time != g_rideLastT) {
+        const float dt = static_cast<float>(std::max(1e-3, guest.time - g_rideLastT));
+        const float step = std::hypot(gx - g_rideLastX, gz - g_rideLastZ);
+        if (step < 10.0f) g_rideSpeed = 0.8f * g_rideSpeed + 0.2f * std::min(step / dt, 20.0f);
+        g_rideLastX = gx;
+        g_rideLastZ = gz;
+        g_rideLastT = guest.time;
+    }
+    const bool moving = g_rideSpeed > 0.4f;
+    // the horse turns toward the way OoT Link faces (eased; turning on the spot too)
+    const float want = g_map.Heading(guest.linkFacing);
+    float diff = std::fmod(want - mount->GetAngleZ(), kTwoPi);
+    if (diff > ootmap::kPi) diff -= kTwoPi;
+    if (diff < -ootmap::kPi) diff += kTwoPi;
+    if (std::abs(diff) > 0.02f) mount->SetHeading(mount->GetAngleZ() + std::clamp(diff, -0.06f, 0.06f));
+    float forward = moving ? std::clamp(g_rideSpeed / 4.0f, 0.35f, 1.0f) : 0.0f;
+    if (std::abs(diff) > 2.0f) forward *= 0.3f;  // turning round first
+    if (auto* pc = RE::PlayerControls::GetSingleton()) pc->data.moveInputVec = RE::NiPoint2{0.0f, forward};
+    // gallop: OoT Link at full run for 1.2 s
+    const auto now = Clock::now();
+    if (g_rideSpeed > 4.6f) {
+        if (g_rideFastSince.time_since_epoch().count() == 0) g_rideFastSince = now;
+        if (!g_galloping && now - g_rideFastSince > std::chrono::milliseconds(1200)) {
+            g_galloping = PerformAction(player, kActionSprintStart);
+            spdlog::info("ride: gallop {}", g_galloping ? "on" : "refused");
+        }
+    } else {
+        g_rideFastSince = {};
+        if (g_galloping && g_rideSpeed < 3.0f) {
+            PerformAction(player, kActionSprintStop);
+            g_galloping = false;
+            spdlog::info("ride: gallop off");
+        }
+    }
+}
 
 // OoT Link's height above his floor, in Skyrim units, shown by lifting the model (user, 2026-11-25: "links normal
 // jump doesnt seem to be getting very much height at all" - follow keeps the player on Skyrim's ground and only the
@@ -2162,6 +2328,12 @@ void FollowTick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest,
             spdlog::info("activate: ignored, OoT is in a cutscene/event");
         } else if (!(guest.status & ootbridge::guest_status::kPromptEmpty)) {
             spdlog::info("activate: OoT uses its action button here");
+        } else if (player->IsOnMount()) {
+            // A on horseback: get off
+            bool ok = false;
+            if (auto fn = EngineDismount()) ok = fn(player);
+            RideStop(player, "A pressed");
+            spdlog::info("ride: dismount {}", ok ? "started" : "asked of the engine; not confirmed");
         } else {
             ActivateInFront(player);
         }
@@ -2176,6 +2348,12 @@ void FollowTick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest,
     }
     // Seated (chair, bed, furniture, horse): Skyrim's animation owns the body, follow mode keeps its hands off. When
     // Link walks off in OoT, Skyrim's character gets up; follow mode then carries on from where Skyrim put it.
+    if (player->IsOnMount() && g_ootHasPad && !(guest.status & ootbridge::guest_status::kInEvent)) {
+        RideTick(player, guest, gx, gz);  // OoT steers the horse; Skyrim moves horse and rider
+        g_needAnchor = true;
+        return;
+    }
+    if (g_riding) RideStop(player, player->IsOnMount() ? "OoT busy" : "dismounted");
     if (IsSkyrimSeated(player)) {
         if (!g_seated) {
             g_seated = true;
@@ -2816,6 +2994,21 @@ void ApplyLinkPose(std::uint32_t count) {
         }
         const auto& j = g_poseJoints[i];
         auto& t = node->local;
+        // a joint with a NaN / absurd value keeps its bind: NaN in a node's transform (and so its bounds) can take the
+        // renderer down (2026-11-27: the child swap crashed one frame after the child model attached, no log after)
+        bool sane = true;
+        for (const float v : {j.rot[0][0], j.rot[0][1], j.rot[0][2], j.rot[1][0], j.rot[1][1], j.rot[1][2], j.rot[2][0],
+                              j.rot[2][1], j.rot[2][2], j.pos[0], j.pos[1], j.pos[2], j.scale[0], j.scale[1], j.scale[2]}) {
+            sane = sane && std::isfinite(v) && std::abs(v) < 1.0e4f;
+        }
+        if (!sane) {
+            static std::set<std::uint32_t> warned;
+            if (warned.size() < 64 && warned.insert(i).second) {
+                spdlog::warn("pose: joint {} ({}) has a non-finite or huge value; kept at its bind", i, JointName(i));
+            }
+            t = g_link.bind[i];
+            continue;
+        }
         for (int r = 0; r < 3; ++r) {
             for (int c = 0; c < 3; ++c) {
                 t.rotate.entry[r][c] = j.rot[r][c];
@@ -2827,7 +3020,7 @@ void ApplyLinkPose(std::uint32_t count) {
     }
     MantleOverlay();
     swim::PoseOverlay();
-    itemmodels::PoseOverlay();
+    itemmodels::PoseOverlays();
     const bool climbing = g_mantle.active || g_mantle.blend > 0.0f;  // the climb carries the height itself
     g_link.root->local.translate = {0.0f, 0.0f, g_engaged && !climbing && !swim::Active() ? g_jumpLift : 0.0f};  // OoT jump (UpdateJumpLift)
     RE::NiUpdateData update{};
@@ -3304,6 +3497,9 @@ void LinkModelFrame(RE::PlayerCharacter* player, float dt) {
     if (skyrimDrives) {
         ApplySkyrimPose(seated);
     }
+    if (player->IsDead()) {
+        itemmodels::ClosedEyes();
+    }
     if (!ootcloth::Simulate(dt, usePose)) {  // OoT's cloth setup; the old springs if it isn't there
         SimulateCloth(static_cast<std::uint32_t>(g_link.joints.size()), dt, usePose);
     }
@@ -3651,8 +3847,13 @@ void NaviFrame(RE::PlayerCharacter* player, float dt) {
 #include "item_tools.inl"  // OoT's tools in Skyrim: the bow on RT -> a Skyrim bow (follow mode)
 #include "item_models.inl"  // the remake's tool models on Link
 #include "dialogue_ui.inl"  // OoT-style dialogue window over Skyrim's dialogue menu (draws through hearts_hud.inl)
+#include "thuum_menu.inl"  // the item menu's Thu'um page: Skyrim shouts and powers on RT (2026-11-27)
+#include "item_get.inl"  // OoT's item get on key / quest item pickups: pose, held item, fanfare (2026-11-27)
+#include "aim_camera.inl"  // OoT's aim camera (bow...): Skyrim's camera where OoT's is; reticle in oot_hud.inl
 #include "oot_hud.inl"  // OoT-style HUD while following: buttons, magic meter, rupees (draws through hearts_hud.inl)
 #include "compass_ui.inl"  // Skyrim's compass bar restyled like the remake (draws through hearts_hud.inl)
+#include "scrub_shop.inl"  // the Business Scrub's shop in Skyrim (seed on RT; draws through the dialogue window)
+#include "ocarina.inl"  // the ocarina played in Skyrim: notes, songs and their effects (Ocarina on RT)
 
 // The hidden Skyrim body's faster swing (AttackSpeed): weaponSpeedMult is held every tick while following with a
 // melee weapon (or fists) out, so it is already in the graph when an attack starts. Not with a bow, crossbow, staff or
@@ -3758,7 +3959,7 @@ void MainThreadTick() {
         }
         host.ageRequest = ageRequest;
     }
-    host.hostFlags = static_cast<std::uint8_t>((g_menuHasPad || itemmenu::WantsPad() ? ootbridge::host_flags::kWantsPad : 0) |
+    host.hostFlags = static_cast<std::uint8_t>((g_menuHasPad || itemmenu::WantsPad() || ootshop::WantsPad() || itemget::WantsPad() || ootocarina::WantsPad() ? ootbridge::host_flags::kWantsPad : 0) |
                                                (g_followWanted && g_ootHasPad ? ootbridge::host_flags::kFollowing : 0));
     if (player) {
         const auto p = player->GetPosition();
@@ -3806,11 +4007,16 @@ void MainThreadTick() {
     if (!g_drawDialogue) g_drawDialogue = &ootdialogue::DrawCallback;
     ootdialogue::Tick();
     if (!g_drawHud) g_drawHud = &oothud::DrawCallback;
+    aimcam::Tick(player, guest, loaded);
     oothud::Tick(player, loaded, guest);
     if (!g_drawCompass) g_drawCompass = &ootcompass::DrawCallback;
     ootcompass::Tick();
+    ootshop::Tick(player, loaded);  // after ootdialogue::Tick: the shop uses the dialogue window
+    if (!g_drawOcarina) g_drawOcarina = &ootocarina::DrawCallback;
+    ootocarina::Tick(player, loaded);
     itemmenu::CheckAck();
     itemtools::Tick(player, loaded, (guest.status & ootbridge::guest_status::kInEvent) != 0);
+    itemget::Tick(player, loaded);
     if (g_lock.active && (!player || !g_engaged || g_seated)) {
         LockRelease(!g_engaged ? "follow off" : "seated");
     }
@@ -3849,6 +4055,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
         LoadSkyrimRig();
         InstallInputHooks();
         PlayerUpdateHook::Install();
+        aimcam::TpsHook::Install();
         InstallPresentHook();
         g_animMode = g_settings.animMode;
         if (auto* input = RE::BSInputDeviceManager::GetSingleton()) {

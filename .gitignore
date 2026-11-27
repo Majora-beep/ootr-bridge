@@ -39,6 +39,9 @@ __pycache__/
 !/mod/SKSE/
 /mod/SKSE/Plugins/*.bin
 /mod/SKSE/Plugins/OoTBridgeCloth_*.json
+/mod/SKSE/Plugins/OoTBridgeScrubShop.json
+/mod/SKSE/Plugins/OoTBridgeOcarina.json
+/mod/SKSE/Plugins/OoTBridgeWeaponIcons.txt
 !/mod/longshot/
 /mod/longshot/*/romfs/
 # the one texture drawn from scratch (tools/make_lockon_arrow.py, no game data)

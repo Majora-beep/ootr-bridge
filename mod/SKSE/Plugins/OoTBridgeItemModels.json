@@ -2,6 +2,78 @@
  "about": "OoT tool models for the bridge (tools/export_item_nifs.py). Each piece: NIF under meshes\\, the OoT joint of linkadult_oot.nif it attaches to, origin = attach point, axes = that joint's frame, lengths in Skyrim units (metres x 70). attach 'joint': parent the NIF to the joint with an identity local transform. attach 'lift': see notes (held overhead between both hands).",
  "units_per_metre": 70.0,
  "items": {
+  "slingshot": [
+   {
+    "nif": "oot\\items\\slingshot.nif",
+    "joint": "Weapon_R",
+    "attach": "joint",
+    "origin_in_model_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     0.311,
+     0.206,
+     0.303
+    ],
+    "notes": "Fairy Slingshot (child). Held in the bow hand like the adult's bow; model frame = joint frame."
+   }
+  ],
+  "boomerang": [
+   {
+    "nif": "oot\\items\\boomerang.nif",
+    "joint": "Weapon_L",
+    "attach": "joint",
+    "origin_in_model_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     0.327,
+     0.061,
+     0.381
+    ],
+    "notes": "Boomerang (child). In the sword hand; also drawn spinning in flight (item_models.inl)."
+   }
+  ],
+  "dekustick": [
+   {
+    "nif": "oot\\items\\dekustick.nif",
+    "joint": "Weapon_L",
+    "attach": "joint",
+    "origin_in_model_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     0.255,
+     0.417,
+     1.13
+    ],
+    "notes": "Deku Stick (child). Held like the sword in Weapon_L; model frame = joint frame."
+   }
+  ],
+  "dekuseed": [
+   {
+    "nif": "oot\\items\\dekuseed.nif",
+    "joint": "Weapon_R",
+    "attach": "world",
+    "origin_in_model_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     0.112,
+     0.083,
+     0.095
+    ],
+    "notes": "The slingshot's Deku Seed in flight (Item_Shootable_DekuSeed); placed in the world by item_models.inl."
+   }
+  ],
   "hammer": [
    {
     "nif": "oot\\items\\hammer.nif",
@@ -17,24 +89,7 @@
      0.551,
      1.783
     ],
-    "notes": "Megaton Hammer. Player_Adult EquipmentUserParam WeaponEquippedBoneName = Weapon_L and the equipped actor Weapon_Hammer is a Weapon_Lsword_Base weapon (held like the sword). Model frame = joint frame: handle +Z, grip at the origin, head at z 0.75-1.45 m, striking face -X (WeaponParam TopPosOffset (-0.45, 0, 1.05)). Other hand about 0.6 m up the handle (HandIK Player_GetUp_L_Hammer: Weapon_R target offset z 0.6). Equipped hammer has no pose anim (bind pose, scale 1).",
-    "local_rotate": [
-     [
-      1,
-      0,
-      0
-     ],
-     [
-      0,
-      -1,
-      0
-     ],
-     [
-      0,
-      0,
-      -1
-     ]
-    ]
+    "notes": "Megaton Hammer. Player_Adult EquipmentUserParam WeaponEquippedBoneName = Weapon_L and the equipped actor Weapon_Hammer is a Weapon_Lsword_Base weapon (held like the sword). Model frame = joint frame: handle +Z, grip at the origin, head at z 0.75-1.45 m, striking face -X (WeaponParam TopPosOffset (-0.45, 0, 1.05)). Other hand about 0.6 m up the handle (HandIK Player_GetUp_L_Hammer: Weapon_R target offset z 0.6). Equipped hammer has no pose anim (bind pose, scale 1)."
    }
   ],
   "hookshot": [

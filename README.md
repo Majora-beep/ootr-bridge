@@ -16,7 +16,7 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 
 ---
 
-## Features (as of 2026-11-26)
+## Features (as of 2026-11-27)
 
 ### The bridge
 - **Full-brain passthrough.** OoT's game logic owns Link's movement, animation, attacks and items. Skyrim owns the
@@ -37,12 +37,15 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 - **The remake's Link, posed live** from OoT's own skeleton stream: adult and **child Link**, eyes and blinking
   included. Child Link builds from the stock remake model, or optionally from the "1998 - Link" Longshot mod.
 - **Age switching.** Press F10, or *pray at a Shrine of Akatosh*. Time turns back or forward and OoT loads the other age.
-- **Cloth physics.** A solver in the plugin for hat, hood, skirt, hair and sleeves. *New:* it is driven by the remake's
-  own Havok Cloth setup, decoded from the game files.
+- **Cloth physics.** A solver in the plugin for hat, hood, skirt, hair and sleeves, driven by the remake's own Havok
+  Cloth setup, decoded from the game files.
 - **Skyrim animations when Link isn't driving.** Chairs, beds, furniture and Skyrim's idles play on Link's model.
 - **Ledge mantle** with OoT's climb clips, **jump lift**, death handling, and *new* **swimming** in Skyrim water
   (remake swim clips, stays on the surface).
 - **Link's voice.** OoT's combat and movement voice lines play on attacks, jumps, damage and items. Skyrim's grunts are muted.
+- *New:* **Riding Skyrim horses.** OoT Link's facing steers, his pace sets the speed (gallop when he runs), A dismounts.
+- *New:* **OoT's item get.** Picking up a key or quest item plays the remake's hold-it-overhead animation and fanfare,
+  with the item's own model above Link's hands.
 
 ### Combat
 - **OoT swings, Skyrim damage.** Hits land when OoT's sword hitbox goes live and go through Skyrim's own melee hit.
@@ -52,29 +55,44 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
   and the shield faces out. Design notes: [docs/WEAPONS.md](docs/WEAPONS.md).
 - **Z-targeting.** Hold ZL to lock onto the Skyrim actor nearest the screen centre. **Navi** flies to the target and
   glows red, with OoT-style red lock-on arrows on screen.
-- **OoT bow → Skyrim bow**, with fire, ice and light arrows cast as Skyrim spells.
+- **OoT bow → Skyrim bow**, with fire, ice and light arrows cast as Skyrim spells. *New:* the plugin fires the arrows
+  itself, straight at OoT's **aim camera and reticle**, which now come over to Skyrim while you aim.
+- *New:* Z-target arrows get OoT's **white trim**.
 
 ### Adult Link's tools, in Skyrim
 - **Hookshot / Longshot.** The claw flies out on a chain and pulls Link OoT-style to walls. It stuns enemies, pulls Link
   to giants, mammoths and dragons, grabs loose loot, and bosses can block it.
 - **Megaton Hammer** (dust ring, shake, area hit), **bombs** (lit in hand, thrown in an arc, red flash before the
   blast), **bombchus**, **Deku Nuts** (flash + stagger), **Din's Fire**, **Nayru's Love**.
-- **Iron Boots** (no stagger) and **Hover Boots** (walk on air for a moment).
+- **Iron Boots** (no stagger, and *new*: sink and walk on lake beds) and **Hover Boots** (walk on air for a moment).
+  The boots follow what OoT has on.
 - The remake's own item models, built from your game files, appear in Link's hands.
+
+### Child Link's tools *(new)*
+- **Slingshot** (seeds at the reticle), **Boomerang** (homes on the Z-target, stuns, brings loose items back),
+  **Deku Stick** (swung like a sword until it breaks) and **bombs**.
+
+### Ocarina and shop *(new)*
+- **Ocarina songs with Skyrim effects**: Zelda's Lullaby (calms enemies), Epona's Song (calls your horse), Saria's
+  Song (Clairvoyance), the **Sun Song** (a pan up to the sky while time passes to dawn or dusk), the Song of Time
+  (age), the Song of Storms (thunder rain), and the six warp songs, each to a Skyrim location. Played on OoT's note buttons, with the remake's own notes, songs and song screen.
+- **Business Scrub shop.** Use a Deku Seed from the item menu and a Business Scrub rises out of the ground to sell
+  refills (nuts, sticks, seeds, bombs, arrows, bombchus, potions) for Skyrim gold, with the remake's own lines.
 
 ### UI
 - **OoT hearts** replace Skyrim's health bar while following. Magicka shows as OoT's **magic meter** and gold as **rupees**.
-- **OoT HUD**: X (sword), A (current action), RT (selected item with its count).
+- **OoT HUD**: X (sword, *new*: with your Skyrim weapon's icon), A (current action), RT (selected item with its count).
 - **OoT item menu.** Hold Back while following for OoT's item grid, read live from OoT's save data
-  ([docs/ITEMS.md](docs/ITEMS.md)). A tap still opens Skyrim's menu.
+  ([docs/ITEMS.md](docs/ITEMS.md)). A tap still opens Skyrim's menu. *New:* more compact, with Skyrim **health and
+  magicka potions** (RT drinks the best fit), and a **Thu'um page** (LB/RB) that puts a Skyrim shout or power on RT.
 - **OoT dialogue window** over Skyrim's dialogue: the remake's message box and fonts, with typed-out lines and gold topic
   choices.
-- *New:* **Compass bar** restyled like the remake. Skyrim's quest markers stay on it.
+- **Compass bar** restyled like the remake. Skyrim's quest markers stay on it.
 
 ### OoT side: the "Safe Field"
-- A Longshot mod, generated from **your own** game files by `tools/make_safe_*.py`: Hyrule Field (adult and child)
-  stripped of exits, enemies, NPCs, events and walls, with a flat floor and a ~2 km edge. Link can run freely while you
-  play in Skyrim.
+- A Longshot mod, generated from **your own** game files by `tools/build_assets.py --safe-field`: Hyrule Field (adult
+  and child) stripped of exits, enemies, NPCs, events and walls, with a flat floor and a ~2 km edge. Link can run freely
+  while you play in Skyrim. *New:* every entrance is restored, so walking in from the Market or anywhere else works.
 
 ---
 
@@ -85,42 +103,64 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 | `bridge/protocol/` | Host-agnostic shared-memory protocol (`protocol.h`, `items.h`) |
 | `bridge/skyrim-adapter/` | The SKSE plugin (`OoTBridgeSkyrim.dll`), CommonLibSSE-NG, C++23 |
 | `tools/ootbridge_reader.py` | Brain side: reads OoT through Longshot's control pipe, streams state and pose, sends input |
-| `tools/` | Asset pipeline (bfres → Blender → NIF), safe-field builder, ESP patchers, RE helpers, autopilot |
+| `tools/build_assets.py` | One-click asset build: everything game-derived, from your own game files |
+| `tools/` | The generators it runs (bfres → NIF, textures, sounds, sprites, safe field), ESP patchers, RE helpers |
 | `mod/` | Plugin INI, joint/voice/item tables, Papyrus source, safe-field reports, and the lock-on arrow sprite |
 | `docs/` | Protocol contract, item and weapon research, and this project's web page |
 | `MODLOG.md` | The full development log: every finding, test and decision |
 
 **No game files are included.** Link's meshes, textures, animations, voices, cloth data and the safe-field romfs are all
-built from your own copy of the games by the scripts in `tools/` ([BUILD.md](BUILD.md)). Nothing from Nintendo's or
-Bethesda's games is redistributed here.
+built from your own copy of the games by one script, `tools/build_assets.py`. Nothing from Nintendo's or Bethesda's
+games is redistributed here.
 
-> **Reproducibility, honestly:** the asset pipeline currently records how the author's build was made. It is not yet
-> a one-click build. Some steps are manual (Blender runs, the xEdit step), several tools still assume the author's
-> folder layout. Child Link builds from the stock remake model by default (`export_child_nif.py --source vanilla`;
-> `--source 1998` uses the "1998 - Link" mod instead). A single `build_assets` script
-> that takes your game paths is planned. Matching versions are required: Longshot v3.0.0 and Skyrim 1.7.104.
+> **Reproducibility:** `build_assets.py` was checked in a clean copy of this repo with nothing but the game files. It
+> built every bridge asset, and each one came out byte-identical to the author's installed build. The exceptions are
+> the ones that are meant to differ: child Link, because the author uses the "1998 - Link" mod (`--child 1998` builds
+> that one too), and adult Link's tunic and cap, which use the author's "Link Overhaul" texture mods
+> (`tools/bake_overhaul_cap.py`, manual). The safe field matched as well. Matching versions are required: Longshot
+> v3.2.0 and Skyrim 1.7.104.
 
 ## Requirements
 - **Skyrim Special Edition 1.7.104** (AE runtime) + [SKSE64](https://skse.silverlock.org/) +
   [Address Library](https://www.nexusmods.com/skyrimspecialedition/mods/32444). Mod Organizer 2 recommended.
   `bAlwaysActive=1` in `skyrim.ini` so Skyrim keeps running unfocused.
-- **Longshot v3.0.0**, the static recompilation of the Switch 2 *Ocarina of Time* remake, built from your own dump.
+- **Longshot v3.2.0**, the static recompilation of the Switch 2 *Ocarina of Time* remake, built from your own dump.
   Control bridge on in `longshot_env.txt`: `HOS_CONTROL=ootbridge`, `HOS_CONTROL_MEM=rw`.
-- **Python 3.11+** for the reader and tools; **Blender 5.0** (+ 3.6 for Collada import) and **SSEEdit** to build the
-  assets; **Visual Studio (Community 18 in `build.ps1`; edit `$vs` for another version) with its bundled CMake and
-  vcpkg** to build the plugin.
+- **Python 3.11+** with `pip install numpy pillow zstandard oead`, for the reader and the asset build. The build
+  downloads Switch Toolbox and PyNifly itself and compiles three small helpers with the .NET compiler that ships with
+  Windows. No Blender or xEdit is needed.
+- **Visual Studio** (Community 18 in `build.ps1`; edit `$vs` for another version) with its bundled CMake and vcpkg,
+  to build the plugin.
 - Optional: Open Animation Replacer, Precision (combat works with and without it).
 
 ## Building
 
 ```powershell
 git clone --recurse-submodules -b skyrim https://github.com/Majora-beep/ootr-bridge.git
-cd ootr-bridge\bridge\skyrim-adapter
-.\build.ps1
 ```
 
-Then build Link's assets from your own game files as described in [BUILD.md](BUILD.md), copy `mod/` and the DLL
-into a Mod Organizer 2 mod, and start the brain side:
+```powershell
+cd ootr-bridge
+```
+
+```powershell
+python tools\build_assets.py --game "D:\Games\The Legend of Zelda Ocarina of Time ReCompiled" --skyrim-data "D:\Steam\steamapps\common\Skyrim Special Edition\Data" --install "D:\MO2\mods\OoT Bridge" --safe-field "D:\Games\The Legend of Zelda Ocarina of Time ReCompiled\mods\OoTBridge Safe Field" --plugin
+```
+
+That one command does everything. It decompresses what it needs from the remake's romfs and exports Link, Navi, the
+items and the Business Scrub with Switch Toolbox. Then it bakes the animations, converts the textures and sounds, draws
+the HUD sprites, builds the plugin DLL (`--plugin`) and the safe field (`--safe-field`), and copies the finished mod into
+Mod Organizer 2 (`--install`). Use your own paths. They are remembered in `ootr_paths.json`, so later runs are just
+`python tools\build_assets.py`.
+
+| Option | What |
+|---|---|
+| `--child 1998 --child-1998-bfres <file>` | Child Link from the "1998 - Link" Longshot mod instead of the remake's own |
+| `--only items,sounds` / `--skip safe_field` | Run some steps only (`--list` shows them) |
+| `--force` | Redo the exports even when they are up to date |
+
+The first run takes a while: the model exports and animation bakes are slow. [BUILD.md](BUILD.md) explains each step.
+Enable the mod in MO2, then start the brain side:
 
 ```powershell
 python -I tools\ootbridge_reader.py

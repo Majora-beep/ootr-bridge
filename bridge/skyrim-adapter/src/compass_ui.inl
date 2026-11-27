@@ -17,8 +17,13 @@ namespace ootcompass {
 constexpr const char* kHolder = "_root.HUDMovieBaseInstance.CompassShoutMeterHolder";
 constexpr const char* kCompass = "_root.HUDMovieBaseInstance.CompassShoutMeterHolder.Compass";
 constexpr const char* kStrip = "_root.HUDMovieBaseInstance.CompassShoutMeterHolder.Compass.DirectionRect";
+// 2026-11-26 first run: "strip true, 360 false, frame false, window true" - ThreeSixty and hCompassFrame are not where
+// the SWF's string order suggested. Now: the 0/360 marks are looked for beside the strip (Compass.Zero/ThreeSixty) and in
+// it; the frame is any child of the compass with "frame" in its name; without 0/360 marks the camera's heading is used.
 constexpr const char* kThreeSixty = "_root.HUDMovieBaseInstance.CompassShoutMeterHolder.Compass.DirectionRect.ThreeSixty";
-constexpr const char* kFrame = "_root.HUDMovieBaseInstance.CompassShoutMeterHolder.Compass.hCompassFrame";
+constexpr const char* kZeroC = "_root.HUDMovieBaseInstance.CompassShoutMeterHolder.Compass.Zero";
+constexpr const char* kThreeSixtyC = "_root.HUDMovieBaseInstance.CompassShoutMeterHolder.Compass.ThreeSixty";
+std::vector<std::string> g_framePaths;  // children of the compass hidden with the strip
 constexpr const char* kMask = "_root.HUDMovieBaseInstance.CompassShoutMeterHolder.Compass.CompassMask_mc";
 
 struct Snapshot {
@@ -44,7 +49,28 @@ bool Bool(const RE::GFxValue& obj, const char* member, bool fallback = true) {
 
 void SetStyledHidden(RE::GFxMovieView* movie, bool hide) {
     movie->SetVariable((std::string(kStrip) + "._visible").c_str(), RE::GFxValue(!hide));
-    movie->SetVariable((std::string(kFrame) + "._visible").c_str(), RE::GFxValue(!hide));
+    for (const auto& f : g_framePaths) movie->SetVariable((f + "._visible").c_str(), RE::GFxValue(!hide));
+}
+
+std::string Members(RE::GFxMovieView* movie, const char* path) {
+    RE::GFxValue v;
+    if (!movie->GetVariable(&v, path) || !(v.IsObject() || v.IsDisplayObject())) return "(not there)";
+    std::string names;
+    v.VisitMembers([&](const char* name, const RE::GFxValue& m) {
+        if (names.size() < 1200) {
+            names += name;
+            names += m.IsDisplayObject() ? "* " : " ";
+        }
+    });
+    return names;
+}
+
+float CameraHeadingDeg() {
+    auto* cam = RE::Main::WorldRootCamera();
+    if (!cam) return 0.0f;
+    const auto& r = cam->world.rotate;  // the camera looks down its own X axis
+    const float fx = r.entry[0][0], fy = r.entry[1][0];
+    return std::fmod(std::atan2(fx, fy) * 57.29578f + 720.0f, 360.0f);
 }
 
 // Main thread, every frame.
@@ -66,21 +92,35 @@ void Tick() {
     }
     if (!logged) {
         logged = true;
-        const bool ok = movie->IsAvailable(kStrip) && movie->IsAvailable(kThreeSixty) && movie->IsAvailable(kFrame) &&
-                        movie->IsAvailable(kMask);
-        spdlog::info("compass: Skyrim's compass parts {} (strip {}, 360 {}, frame {}, window {})", ok ? "found" : "NOT all found",
-                     movie->IsAvailable(kStrip), movie->IsAvailable(kThreeSixty), movie->IsAvailable(kFrame),
-                     movie->IsAvailable(kMask));
+        const bool ok = movie->IsAvailable(kStrip) && movie->IsAvailable(kMask);
+        spdlog::info("compass: Skyrim's compass parts {} (strip {}, window {}; 0/360 marks: beside the strip {}/{}, in it {})",
+                     ok ? "found" : "NOT found", movie->IsAvailable(kStrip), movie->IsAvailable(kMask),
+                     movie->IsAvailable(kZeroC), movie->IsAvailable(kThreeSixtyC), movie->IsAvailable(kThreeSixty));
+        spdlog::info("compass: compass children: {}", Members(movie, kCompass));
+        spdlog::info("compass: strip children: {}", Members(movie, kStrip));
+        RE::GFxValue comp;
+        if (movie->GetVariable(&comp, kCompass)) {
+            comp.VisitMembers([&](const char* name, const RE::GFxValue& m) {
+                std::string n = name;
+                std::string low = n;
+                for (auto& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (m.IsDisplayObject() && low.find("frame") != std::string::npos) {
+                    g_framePaths.push_back(std::string(kCompass) + "." + n);
+                }
+            });
+        }
+        std::string frames;
+        for (const auto& f : g_framePaths) frames += f + " ";
+        spdlog::info("compass: frame parts hidden: {}", frames.empty() ? std::string("none found") : frames);
         if (!ok) {
             broken = true;  // a replaced HUD: leave Skyrim's compass alone
             off();
             return;
         }
     }
-    RE::GFxValue holder, compass, strip, three, mask, root;
+    RE::GFxValue holder, compass, strip, mask, root;
     if (!movie->GetVariable(&holder, kHolder) || !movie->GetVariable(&compass, kCompass) ||
-        !movie->GetVariable(&strip, kStrip) || !movie->GetVariable(&three, kThreeSixty) ||
-        !movie->GetVariable(&mask, kMask) || !movie->GetVariable(&root, "_root")) {
+        !movie->GetVariable(&strip, kStrip) || !movie->GetVariable(&mask, kMask) || !movie->GetVariable(&root, "_root")) {
         off();
         return;
     }
@@ -105,16 +145,42 @@ void Tick() {
     }
     const double bx0 = Num(bounds, "xMin"), bx1 = Num(bounds, "xMax"), by0 = Num(bounds, "yMin"), by1 = Num(bounds, "yMax");
     // the strip's 0 and 360 degrees, in stage coordinates
-    auto toGlobal = [&](double x) {
+    auto toGlobal = [&](RE::GFxValue& clip, double x) {
         RE::GFxValue pt;
         movie->CreateObject(&pt);
         pt.SetMember("x", RE::GFxValue(x));
         pt.SetMember("y", RE::GFxValue(0.0));
-        strip.Invoke("localToGlobal", nullptr, &pt, 1);
+        clip.Invoke("localToGlobal", nullptr, &pt, 1);
         return Num(pt, "x", x);
     };
-    const double threeX = Num(three, "_x");
-    const double g0 = toGlobal(0.0), g360 = toGlobal(threeX);
+    double g0 = 0.0, g360 = 0.0;
+    const char* how = "";
+    RE::GFxValue zeroC, threeC, three;
+    if (movie->GetVariable(&zeroC, kZeroC) && movie->GetVariable(&threeC, kThreeSixtyC) && zeroC.IsDisplayObject() &&
+        threeC.IsDisplayObject()) {
+        // marks beside the strip: Skyrim moves the strip between them as the angle goes 0..360, so 360 degrees on the
+        // strip is their distance; north is the strip's own 0
+        const double span = std::abs(toGlobal(compass, Num(zeroC, "_x")) - toGlobal(compass, Num(threeC, "_x")));
+        g0 = toGlobal(strip, 0.0);
+        g360 = g0 + span;
+        how = "0/360 marks beside the strip";
+    } else if (movie->GetVariable(&three, kThreeSixty) && three.IsDisplayObject()) {
+        g0 = toGlobal(strip, 0.0);
+        g360 = toGlobal(strip, Num(three, "_x"));
+        how = "360 mark in the strip";
+    } else {
+        // no marks: the camera's heading, half a turn across the window
+        const double w = bx1 - bx0;
+        const double cx = (bx0 + bx1) * 0.5;
+        g0 = cx - CameraHeadingDeg() / 360.0 * (2.0 * w);
+        g360 = g0 + 2.0 * w;
+        how = "camera heading";
+    }
+    static const char* lastHow = nullptr;
+    if (lastHow != how) {
+        lastHow = how;
+        spdlog::info("compass: directions placed from the {}", how);
+    }
     // stage -> screen
     const RE::GRectF vr = movie->GetVisibleFrameRect();
     RE::GViewport vp;
@@ -142,9 +208,7 @@ void Tick() {
         spdlog::info("compass: window {:.0f}-{:.0f} x {:.0f}-{:.0f} px, shows {:.0f} degrees, centre {:.0f} deg "
                      "(camera heading {:.0f})",
                      s.x0, s.x1, s.y0, s.y1, span, centreDeg,
-                     RE::PlayerCharacter::GetSingleton()
-                         ? std::fmod(RE::PlayerCharacter::GetSingleton()->GetAngleZ() * 57.29578f + 720.0f, 360.0f)
-                         : 0.0f);
+                     CameraHeadingDeg());
     }
     {
         std::lock_guard lock(g_mutex);

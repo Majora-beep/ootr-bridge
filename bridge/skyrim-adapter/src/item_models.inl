@@ -7,6 +7,11 @@
 // keeps a lifted object level between the hands). Thrown bombs and running bombchus are drawn where item_tools.inl
 // has them. Boots hide Link's own boot shapes (Link_Boots_*). Child Link uses none of these (adult items).
 
+namespace itemget {  // src/item_get.inl (included later): OoT's item get on key / quest item pickups
+void PoseOverlay();
+void UpdateHeld();
+}
+
 namespace itemmodels {
 
 struct Piece {
@@ -166,7 +171,7 @@ struct BombVisual {
     RE::NiPointer<RE::NiNode> node, plain, flash;
 };
 std::vector<BombVisual> g_bombVisuals;
-RE::NiNode* g_bombHost = nullptr;
+RE::NiPointer<RE::NiNode> g_bombHost;  // kept alive: the old root may go when the model is rebuilt (age switch)
 
 void DropBombVisual(BombVisual& v) {
     if (v.node && g_bombHost) g_bombHost->DetachChild(v.node.get());
@@ -199,10 +204,10 @@ bool MakeBombVisual(BombVisual& v) {
 }
 
 void UpdateBombs(RE::PlayerCharacter* player, bool adult) {
-    if (g_bombHost != g_link.root.get()) {
+    if (g_bombHost.get() != g_link.root.get()) {
         for (auto& v : g_bombVisuals) DropBombVisual(v);
         g_bombVisuals.clear();
-        g_bombHost = g_link.root.get();
+        g_bombHost = g_link.root;
     }
     if (!g_bombHost) return;
     // visuals whose bomb is gone (exploded) go
@@ -256,7 +261,7 @@ void UpdateBombs(RE::PlayerCharacter* player, bool adult) {
 Piece g_hookFired[2];
 RE::NiPointer<RE::NiNode> g_hookTip[2];
 std::vector<RE::NiPointer<RE::NiNode>> g_chainNodes;
-RE::NiNode* g_hookHost = nullptr;
+RE::NiPointer<RE::NiNode> g_hookHost;  // kept alive: the old root may go when the model is rebuilt (age switch)
 
 void DropHookNodes() {
     for (auto& t : g_hookTip) {
@@ -296,9 +301,9 @@ void PlaceNode(RE::NiNode* n, const RE::NiPoint3& worldPos, const RE::NiMatrix3&
 // Returns true while the claw is out (the held model then shows its body without the claw).
 bool UpdateHook(bool adult) {
     auto& hp = g_hookParts;
-    if (g_hookHost != g_link.root.get()) {
+    if (g_hookHost.get() != g_link.root.get()) {
         DropHookNodes();
-        g_hookHost = g_link.root.get();
+        g_hookHost = g_link.root;
     }
     const int phase = adult && hp.ok ? itemtools::HookPhase() : 0;
     const int k = itemtools::HookLongshot() ? 1 : 0;
@@ -366,12 +371,316 @@ bool UpdateHook(bool adult) {
 void PoseOverlay() {
     const float w = itemtools::PullPoseWeight();
     if (w <= 0.0f || g_linkChild || !LoadMantleAnims()) return;
-    static int clip = -2;
+    // 2026-11-26 test: Pose_Hook alone stood Link upright ("hookshot pull animation link still stands still"): the
+    // remake's Jump in mid-air (legs drawn up) for the body, Pose_Hook's raised hookshot arm over it
+    static int clip = -2, jump = -2;
     if (clip == -2) {
         clip = g_mantleAnims.Find("Pose_Hook");
-        if (clip < 0) spdlog::warn("item models: Pose_Hook missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+        jump = g_mantleAnims.Find("Jump");
+        if (clip < 0 || jump < 0) spdlog::warn("item models: Pose_Hook/Jump missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
     }
-    swim::Overlay(clip, 0.5f, w);
+    swim::Overlay(jump, 0.6f, w, false, false);
+    swim::Overlay(clip, 0.5f, w, false, true);
+}
+
+// The Megaton Hammer held between swings: the remake's Wait_Hammer (frame 0) over the upper body (2026-11-27: the
+// head pointed forward out of OoT's plain Wait; the remake's FK has it low behind Link, as the user's OoT reference).
+void HammerHoldOverlay() {
+    const float w = itemtools::HammerHoldWeight();
+    if (w <= 0.0f || !LoadMantleAnims()) return;
+    static int clip = -2;
+    if (clip == -2) {
+        clip = g_mantleAnims.Find("Wait_Hammer");
+        if (clip < 0) spdlog::warn("item models: Wait_Hammer missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+    }
+    swim::Overlay(clip, 0.0f, w, false, true);
+}
+
+// every pose overlay of the item code, after the live pose
+void PoseOverlays() {
+    HammerHoldOverlay();
+    PoseOverlay();
+    itemget::PoseOverlay();
+}
+
+// The hammer in both hands (user, 2026-11-26/27: "its not in both links hands"). The remake grips it in the left hand
+// (Weapon_L = the model's origin, handle +Z) and moves the right hand onto the handle with its own hand IK (HandIK
+// Player_GetUp_L_Hammer: Weapon_R 0.6 m up the handle), which the pose stream does not carry. Here: the hammer stays in
+// the joint's frame and Link's right arm is bent onto that point - a two-bone IK on Arm_1_R / Arm_2_R (shoulder,
+// elbow) keeping the arm's own bend plane. (Turning the handle toward the right hand instead, 2026-11-26 evening,
+// pointed it wherever that idle hand hung.)
+void RotateJointWorld(RE::NiAVObject* node, const RE::NiMatrix3& delta) {
+    const RE::NiMatrix3 pw = node->parent ? node->parent->world.rotate : RE::NiMatrix3{};
+    node->local.rotate = pw.Transpose() * (delta * node->world.rotate);
+    RE::NiUpdateData u{};
+    node->Update(u);
+}
+
+bool ReachRightHand(const RE::NiPoint3& target, const RE::NiPoint3& pole) {
+    auto* sh = LinkJoint("Arm_1_R");
+    auto* el = LinkJoint("Arm_2_R");
+    auto* hand = LinkJoint("Weapon_R");
+    if (!sh || !el || !hand) return false;
+    const RE::NiPoint3 S = sh->world.translate, E = el->world.translate, W = hand->world.translate;
+    const float a = (E - S).Length(), b = (W - E).Length();
+    if (a < 1e-3f || b < 1e-3f) return false;
+    RE::NiPoint3 st = target - S;
+    const float d = std::clamp(st.Length(), std::abs(a - b) + 0.01f, a + b - 0.01f);
+    st.Unitize();
+    // the elbow's new place: toward `pole` (down and out, as a two-handed grip bends it), at the triangle's angle
+    // from the shoulder-target line (2026-11-27: keeping the arm's own bend plane twisted it backwards in game)
+    RE::NiPoint3 perp = pole - st * pole.Dot(st);
+    if (perp.Unitize() < 1e-4f) {
+        perp = (E - S) - st * (E - S).Dot(st);
+        if (perp.Unitize() < 1e-4f) return false;
+    }
+    const float cosA = std::clamp((a * a + d * d - b * b) / (2.0f * a * d), -1.0f, 1.0f);
+    const RE::NiPoint3 E2 = S + (st * cosA + perp * std::sqrt(1.0f - cosA * cosA)) * a;
+    RE::NiPoint3 from = E - S, to = E2 - S;
+    from.Unitize();
+    to.Unitize();
+    RotateJointWorld(sh, FromTo(from, to));
+    // then the forearm (wrist and hand ride on it) onto the target
+    RE::NiPoint3 f2 = hand->world.translate - el->world.translate, t2 = target - el->world.translate;
+    if (f2.Unitize() > 1e-4f && t2.Unitize() > 1e-4f) RotateJointWorld(el, FromTo(f2, t2));
+    return true;
+}
+
+void AimHammer() {
+    auto it = g_table.find("hammer");
+    if (it == g_table.end()) return;
+    auto* l = LinkJoint("Weapon_L");
+    for (auto& p : it->second) {
+        if (!p.node || !l) continue;
+        p.node->local.rotate = p.rot;  // the joint's frame (the model notes)
+        const RE::NiPoint3 handle{l->world.rotate.entry[0][2], l->world.rotate.entry[1][2], l->world.rotate.entry[2][2]};
+        // the right hand's place: 0.35 m up the handle from the left hand (the user's OoT reference screenshot,
+        // 2026-11-27: left hand by the pommel in front, right hand mid-handle by the hip, the head low behind him)
+        const RE::NiPoint3 grip2 = l->world.translate + handle * (0.35f * kModelUnits * l->world.scale);
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        const float h = player ? player->GetAngleZ() : 0.0f;
+        RE::NiPoint3 pole{std::cos(h) * 0.6f, -std::sin(h) * 0.6f, -1.0f};  // down, and out to Link's right
+        pole.Unitize();
+        static bool logged = false;
+        // 2026-11-27: the right-arm IK onto this point made the grip worse in game ("hammer position is even worse
+        // now"): off until OoT's own standing hold is known (a reference screenshot of the remake)
+        const bool ok = g_settings.hammerTwoHand && ReachRightHand(grip2, pole);
+        if (!logged) {
+            logged = true;
+            spdlog::info("item models: hammer two-handed: right hand {} onto the handle", ok ? "bent" : "NOT bent (arm joints missing)");
+        }
+        RE::NiUpdateData u{};
+        p.node->Update(u);
+    }
+}
+
+// The arrow on the string while aiming: the ammo NIF's single "Arrow" node (its quiver hidden), nock at the drawing
+// hand (Weapon_L: Link draws with his left), shaft (+Y, 58 units) toward the bow hand and past it.
+RE::NiPointer<RE::NiNode> g_nockNode;
+std::string g_nockModel;
+
+// A Skyrim model for attaching under Link: the gear's copy (MakeGearCopy: no collision, and the "skinned" shader flag
+// cleared on unskinned pieces - vanilla ground models carry it and then draw nowhere; 2026-11-27: the nocked arrow
+// was attached but "still invisible", while Skyrim's gear on Link, made this way, shows), its BSFadeNode root swapped
+// for a plain NiNode as well.
+RE::NiNode* LoadSkyrimModelCopy(const char* path) {
+    auto* m = MakeGearCopy(path, 4);
+    if (!m || !m->AsFadeNode()) return m;
+    auto* plain = RE::NiNode::Create(static_cast<std::uint16_t>(m->GetChildren().size()));
+    if (!plain) return m;
+    plain->name = m->name;
+    plain->local = m->local;
+    RE::NiPointer<RE::NiNode> hold(m);  // the old root goes when the last child has moved
+    for (std::uint32_t i = 0; i < m->GetChildren().size(); ++i) {
+        RE::NiPointer<RE::NiAVObject> ch;
+        m->DetachChildAt(i, ch);
+        if (ch) plain->AttachChild(ch.get(), true);
+    }
+    return plain;
+}
+RE::NiPointer<RE::NiNode> g_nockHost;  // kept alive: the old root may go when the model is rebuilt (age switch)
+
+void UpdateNockedArrow(RE::PlayerCharacter* player, bool adult) {
+    const char* model = adult ? itemtools::NockedArrowModel(player) : nullptr;
+    if (g_nockHost.get() != g_link.root.get() || (g_nockNode && (!model || g_nockModel != model))) {
+        if (g_nockNode && g_nockHost) g_nockHost->DetachChild(g_nockNode.get());
+        g_nockNode.reset();
+        g_nockHost = g_link.root;
+    }
+    auto* l = LinkJoint("Weapon_L");
+    auto* r = LinkJoint("Weapon_R");
+    if (!model || !g_nockHost || !l || !r) return;
+    if (!g_nockNode) {
+        // only the arrow itself: Skyrim's ammo model's root is named "Arrow" (2026-11-27: looking it up found the
+        // root, quiver and all); its single arrow is the shape "Arrow:0", the quiver of five is under "ArrowQuiver"
+        auto* m = LoadSkyrimModelCopy(model);
+        if (!m) return;
+        int hidden = 0;
+        for (auto& ch : m->GetChildren()) {
+            if (ch && std::string_view(ch->name.c_str()).find("Quiver") != std::string_view::npos) {
+                ch->SetAppCulled(true);
+                ++hidden;
+            }
+        }
+        g_nockHost->AttachChild(m, true);
+        g_nockNode.reset(m);
+        g_nockModel = model;
+        spdlog::info("item models: nocked arrow from {} ({} quiver branch hidden)", model, hidden);
+    }
+    // the arrow shape lies along -Y in the model (its node is turned half round): -Y toward the bow hand and past it
+    RE::NiPoint3 y = l->world.translate - r->world.translate;
+    if (y.Unitize() < 1.0f) return;
+    RE::NiPoint3 up{0.0f, 0.0f, 1.0f};
+    if (std::abs(y.z) > 0.95f) up = {1.0f, 0.0f, 0.0f};
+    RE::NiPoint3 x = y.Cross(up);
+    x.Unitize();
+    const RE::NiPoint3 z = x.Cross(y);
+    RE::NiMatrix3 w;
+    w.entry[0][0] = x.x; w.entry[1][0] = x.y; w.entry[2][0] = x.z;
+    w.entry[0][1] = y.x; w.entry[1][1] = y.y; w.entry[2][1] = y.z;
+    w.entry[0][2] = z.x; w.entry[1][2] = z.y; w.entry[2][2] = z.z;
+    g_nockNode->local.translate = WorldToRoot(l->world.translate);
+    g_nockNode->local.rotate = g_link.root->world.rotate.Transpose() * w;
+    g_nockNode->local.scale = 1.0f / (g_link.root->world.scale > 1e-4f ? g_link.root->world.scale : 1.0f);  // Skyrim size
+    RE::NiUpdateData u{};
+    g_nockNode->Update(u);
+}
+
+// A copy of the ammo's model on each of our arrows in flight (itemtools::ArrowsInFlight), under Link's root like the
+// bombs; tip along the flight. Copies are kept per model path and culled when unused.
+struct FlightArrow {
+    RE::NiPointer<RE::NiNode> node;
+    std::string model;
+};
+std::vector<FlightArrow> g_flightArrows;
+RE::NiPointer<RE::NiNode> g_flightHost;
+
+void UpdateFlyingArrows() {
+    if (g_flightHost.get() != g_link.root.get()) {
+        for (auto& f : g_flightArrows) {
+            if (f.node && g_flightHost) g_flightHost->DetachChild(f.node.get());
+        }
+        g_flightArrows.clear();
+        g_flightHost = g_link.root;
+    }
+    if (!g_flightHost) return;
+    const auto arrows = itemtools::ArrowsInFlight();
+    std::vector<bool> used(g_flightArrows.size(), false);
+    const float inv = 1.0f / (g_link.root->world.scale > 1e-4f ? g_link.root->world.scale : 1.0f);
+    for (const auto& a : arrows) {
+        int k = -1;
+        for (std::size_t i = 0; i < g_flightArrows.size(); ++i) {
+            if (!used[i] && g_flightArrows[i].model == a.model) {
+                k = static_cast<int>(i);
+                break;
+            }
+        }
+        if (k < 0) {
+            auto* m = LoadSkyrimModelCopy(a.model.c_str());
+            if (!m) continue;
+            for (auto& ch : m->GetChildren()) {
+                if (ch && std::string_view(ch->name.c_str()).find("Quiver") != std::string_view::npos) ch->SetAppCulled(true);
+            }
+            g_flightHost->AttachChild(m, true);
+            g_flightArrows.push_back({RE::NiPointer<RE::NiNode>(m), a.model});
+            used.push_back(false);
+            k = static_cast<int>(g_flightArrows.size()) - 1;
+        }
+        used[k] = true;
+        // the model's shaft runs along -Y from its nock (see UpdateNockedArrow): +Y against the flight
+        const RE::NiPoint3 y{-a.dir.x, -a.dir.y, -a.dir.z};
+        RE::NiPoint3 up{0.0f, 0.0f, 1.0f};
+        if (std::abs(y.z) > 0.95f) up = {1.0f, 0.0f, 0.0f};
+        RE::NiPoint3 x = y.Cross(up);
+        x.Unitize();
+        const RE::NiPoint3 z = x.Cross(y);
+        RE::NiMatrix3 w;
+        w.entry[0][0] = x.x; w.entry[1][0] = x.y; w.entry[2][0] = x.z;
+        w.entry[0][1] = y.x; w.entry[1][1] = y.y; w.entry[2][1] = y.z;
+        w.entry[0][2] = z.x; w.entry[1][2] = z.y; w.entry[2][2] = z.z;
+        auto* n = g_flightArrows[k].node.get();
+        n->local.translate = WorldToRoot(a.pos);
+        n->local.rotate = g_link.root->world.rotate.Transpose() * w;
+        n->local.scale = inv;
+        n->SetAppCulled(false);
+        RE::NiUpdateData u{};
+        n->Update(u);
+    }
+    for (std::size_t i = 0; i < g_flightArrows.size(); ++i) {
+        if (!used[i] && g_flightArrows[i].node) g_flightArrows[i].node->SetAppCulled(true);
+    }
+}
+
+// The Skyrim character is dead: Link's eyes closed (user, 2026-11-26: "when link is defated, his eyes should be
+// closed"). The remake's Face_Blink at its shut frame (4 of 15), eyelids only, over whatever poses the body.
+void ClosedEyes() {
+    if (!LoadMantleAnims()) return;
+    static int clip = -2;
+    if (clip == -2) {
+        clip = g_mantleAnims.Find("Face_Blink");
+        if (clip < 0) spdlog::warn("item models: Face_Blink missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+    }
+    if (clip < 0) return;
+    swim::Overlay(clip, 4.0f / 30.0f, 1.0f, false, false, true);
+    RE::NiUpdateData u{};
+    g_link.root->Update(u);
+}
+
+// Models placed in the world each frame (child Link's flying boomerang, slingshot seeds): a pool of copies of one NIF
+// under Link's root, the unused ones culled.
+struct WorldPool {
+    std::vector<RE::NiPointer<RE::NiNode>> nodes;
+    RE::NiPointer<RE::NiNode> host;  // kept alive (see g_bombHost)
+};
+WorldPool g_boomPool, g_seedPool;
+
+void ShowWorld(WorldPool& pool, const char* table, const std::vector<std::pair<RE::NiPoint3, RE::NiMatrix3>>& at) {
+    if (pool.host.get() != g_link.root.get()) {
+        for (auto& n : pool.nodes) {
+            if (n && pool.host) pool.host->DetachChild(n.get());
+        }
+        pool.nodes.clear();
+        pool.host = g_link.root;
+    }
+    auto it = g_table.find(table);
+    if (!pool.host || it == g_table.end() || it->second.empty()) return;
+    while (pool.nodes.size() < at.size()) {
+        auto* m = LoadModelCopy(it->second.front().nif.c_str());
+        if (!m) return;
+        pool.host->AttachChild(m, true);
+        pool.nodes.emplace_back(m);
+    }
+    for (std::size_t i = 0; i < pool.nodes.size(); ++i) {
+        auto* n = pool.nodes[i].get();
+        if (i >= at.size()) {
+            n->SetAppCulled(true);
+            continue;
+        }
+        n->local.translate = WorldToRoot(at[i].first);
+        n->local.rotate = g_link.root->world.rotate.Transpose() * at[i].second;
+        n->local.scale = 1.0f;
+        n->SetAppCulled(false);
+        RE::NiUpdateData u{};
+        n->Update(u);
+    }
+}
+
+void UpdateChildFlight() {
+    std::vector<std::pair<RE::NiPoint3, RE::NiMatrix3>> boom, seeds;
+    const auto& b = itemtools::BoomerangState();
+    if (b.phase != 0) {
+        // flat (its thin axis, model Y) to the world's up, spinning about it
+        RE::NiMatrix3 flat;  // model Y -> world Z: a quarter turn about X
+        flat.entry[0][0] = 1; flat.entry[0][1] = 0;  flat.entry[0][2] = 0;
+        flat.entry[1][0] = 0; flat.entry[1][1] = 0;  flat.entry[1][2] = -1;
+        flat.entry[2][0] = 0; flat.entry[2][1] = 1;  flat.entry[2][2] = 0;
+        RE::NiMatrix3 spin;
+        spin.SetEulerAnglesXYZ(0.0f, 0.0f, b.spin);
+        boom.emplace_back(b.pos, spin * flat);
+    }
+    for (const auto& sd : itemtools::Seeds()) seeds.emplace_back(sd.pos, RE::NiMatrix3{});
+    ShowWorld(g_boomPool, "boomerang", boom);
+    ShowWorld(g_seedPool, "dekuseed", seeds);
 }
 
 void Update(RE::PlayerCharacter* player) {
@@ -380,6 +689,9 @@ void Update(RE::PlayerCharacter* player) {
     const bool adult = !g_linkChild;
     const int hook = adult ? itemtools::HookShown() : 0;
     ShowSet("hammer", adult && itemtools::HammerActive());
+    AimHammer();
+    UpdateNockedArrow(player, adult);
+    UpdateFlyingArrows();
     const bool flying = UpdateHook(adult);  // claw out: the held model without its claw
     ShowSet("hookshot", hook == 1 && !flying);
     ShowSet("longshot", hook == 2 && !flying);
@@ -387,7 +699,14 @@ void Update(RE::PlayerCharacter* player) {
     ShowSet("ironboots", boots == 1);
     ShowSet("hoverboots", boots == 2);
     HideLinkBoots(boots != 0 && g_table.count(boots == 1 ? "ironboots" : "hoverboots"));
-    UpdateBombs(player, adult);
+    UpdateBombs(player, true);  // both ages carry bombs and bombchus
+    // child Link's tools (2026-11-27)
+    const bool child = g_linkChild;
+    ShowSet("slingshot", child && itemtools::SlingShown());
+    ShowSet("boomerang", child && itemtools::BoomerangInHand());
+    ShowSet("dekustick", child && itemtools::StickHeld());
+    UpdateChildFlight();
+    itemget::UpdateHeld();
 }
 
 }  // namespace itemmodels

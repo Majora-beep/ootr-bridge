@@ -30,7 +30,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import havok_tag as H  # noqa: E402
 
-ROMFS = Path(r"X:\The Legend of Zelda Ocarina of Time ReCompiled\romfs")
+import os as _os  # noqa: E402
+_OOTR_GAME = Path(_os.environ.get("OOTR_GAME") or r"X:\The Legend of Zelda Ocarina of Time ReCompiled")  # the Longshot game folder; set by tools/build_assets.py
+ROMFS = (_OOTR_GAME / r"romfs")
 OUT = HERE.parent / "mod" / "SKSE" / "Plugins"
 SKELETONS = {"Adult": HERE.parent / "work" / "oot_skeleton.json", "Child": HERE.parent / "work" / "oot_skeleton_child.json"}
 BLEND = {0: 4, 1: 3, 2: 2, 3: 1}  # control byte -> influences per vertex

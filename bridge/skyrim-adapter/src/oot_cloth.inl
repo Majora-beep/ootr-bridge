@@ -76,6 +76,8 @@ struct State {
     std::vector<int> parent;
     double acc = 0.0;
     std::uint64_t steps = 0;
+    int settle = 0;           // frames since loading
+    bool firstStepLogged = false;
 } g;
 
 int JointIndex(const std::string& name) {
@@ -362,7 +364,17 @@ void ApplyBones(Cloth& c, const RE::NiTransform& rootInv) {
         m.rotate = Orthonormal(m.rotate);
         m.translate = RE::NiPoint3{G[0][3], G[1][3], G[2][3]} * kModelUnits;
         m.scale = 1.0f;
-        if (!std::isfinite(m.translate.x) || !std::isfinite(m.rotate.entry[0][0])) {
+        // every entry finite and a real rotation (a degenerate triangle gives garbage): else keep the pose, start over
+        bool sane = std::isfinite(m.translate.x) && std::isfinite(m.translate.y) && std::isfinite(m.translate.z);
+        for (int r = 0; r < 3 && sane; ++r)
+            for (int col = 0; col < 3 && sane; ++col) sane = std::isfinite(m.rotate.entry[r][col]);
+        if (sane) {
+            const auto& e = m.rotate.entry;
+            const float det = e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) - e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0]) +
+                              e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0]);
+            sane = det > 0.5f && det < 1.5f;
+        }
+        if (!sane) {
             c.live = false;  // something blew up: start over next step
             continue;
         }
@@ -381,6 +393,11 @@ bool Simulate(float dt, bool poseValid) {
         Load(g_linkChild);
     }
     if (!g.ok) return false;
+    // a fresh model (age switch, reload): let its pose settle a few frames before the cloth starts
+    if (g.settle < 10) {
+        ++g.settle;
+        return true;
+    }
     const RE::NiTransform rootW = g_link.root->world;
     const RE::NiTransform rootInv = rootW.Invert();
     const float u = kModelUnits * rootW.scale;  // world units per OoT metre
@@ -393,16 +410,22 @@ bool Simulate(float dt, bool poseValid) {
         ++steps;
     }
     for (auto& c : g.cloths) {
+        if (!g.firstStepLogged && steps > 0) spdlog::info("cloth: first step: {}", c.name);  // a crash names the piece
         for (int s = 0; s < steps; ++s) StepCloth(c, rootW, kStep, u);
         if (c.live) {
             ApplyBones(c, rootInv);
             RebuildModel();  // later pieces (the skirt after the belt) and their skin see this piece's bones
         }
     }
+    if (steps > 0 && !g.firstStepLogged) {
+        g.firstStepLogged = true;
+        spdlog::info("cloth: first step done ({} pieces)", g.cloths.size());
+    }
     g.steps += static_cast<std::uint64_t>(steps);
     RE::NiUpdateData update{};
     g_link.root->Update(update);
     static std::uint64_t lastLog = 0;
+    if (g.steps < lastLog) lastLog = 0;  // reloaded: the count started over
     if (g.steps - lastLog >= 3600) {
         lastLog = g.steps;
         spdlog::info("cloth: {} steps of OoT's cloth ({} pieces)", g.steps, g.cloths.size());

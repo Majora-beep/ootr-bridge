@@ -67,6 +67,11 @@ MODELS = {
     "bombchu": "Item_Bombchu.Item_Bombchu",
     "ironboots": "Armor_Adult_HeavyBoot.Armor_Adult_HeavyBoot",
     "hoverboots": "Armor_Adult_HoverBoot.Armor_Adult_HoverBoot",
+    # child Link's tools (user, 2026-11-27: "can you also get child links gear functioning in game too")
+    "slingshot": "Weapon_Range_SlingShot.Weapon_Range_SlingShot",
+    "boomerang": "Item_Boomerang.Item_Boomerang",
+    "dekustick": "Item_DekuStick.Item_DekuStick",
+    "dekuseed": "Item_DekuSeed.Item_Shootable_DekuSeed",
 }
 SHADER_FILES = ["ExternalBinaryString.bfres"]
 
@@ -313,6 +318,18 @@ def material_mode(mat: str, m: dict) -> str:
 
 # Hand items: the remake's own data names the bone (romfs Pack/Actor/*.pack.zs, see the notes).
 HAND_ITEMS = [
+    # child Link (309-joint skeleton: Weapon_L / Weapon_R as the adult's). Player_Child's equipment params name
+    # Weapon_L / Weapon_R for tools and the bow-type weapon (the strings are in Pack/Actor/Player_Child.pack.zs; the BYML
+    # values are not decoded here): slingshot in the bow hand (Weapon_R, as the adult's bow), boomerang and Deku Stick in
+    # the sword hand (Weapon_L). Model frame = joint frame, as for the adult tools.
+    dict(name="slingshot", model="slingshot", parts=None, joint="Weapon_R", origin=(0.0, 0.0, 0.0), attach="joint",
+         notes="Fairy Slingshot (child). Held in the bow hand like the adult's bow; model frame = joint frame."),
+    dict(name="boomerang", model="boomerang", parts=None, joint="Weapon_L", origin=(0.0, 0.0, 0.0), attach="joint",
+         notes="Boomerang (child). In the sword hand; also drawn spinning in flight (item_models.inl)."),
+    dict(name="dekustick", model="dekustick", parts=None, joint="Weapon_L", origin=(0.0, 0.0, 0.0), attach="joint",
+         notes="Deku Stick (child). Held like the sword in Weapon_L; model frame = joint frame."),
+    dict(name="dekuseed", model="dekuseed", parts=None, joint="Weapon_R", origin=(0.0, 0.0, 0.0), attach="world",
+         notes="The slingshot's Deku Seed in flight (Item_Shootable_DekuSeed); placed in the world by item_models.inl."),
     dict(name="hammer", model="hammer", parts=None, joint="Weapon_L", origin=(0.0, 0.0, 0.0), attach="joint",
          notes="Megaton Hammer. Player_Adult EquipmentUserParam WeaponEquippedBoneName = Weapon_L and the equipped "
                "actor Weapon_Hammer is a Weapon_Lsword_Base weapon (held like the sword). Model frame = joint frame: "
@@ -688,11 +705,9 @@ def main() -> None:
         report[it["name"]] = {"nif": str(path.relative_to(ROOT)), "joint": it["joint"], "check": chk, "shapes": shapes}
         items[it["name"]] = [{"nif": MESH_PREFIX + path.name, "joint": it["joint"], "attach": it["attach"],
                               "origin_in_model_m": list(it["origin"]), "size_m": chk["size_m"], "notes": it["notes"]}]
-        if it["name"] == "hammer":
-            # 2026-11-26 user screenshot: the head lay on the ground behind Link. The remake's Wait_Hammer (forward
-            # kinematics of Player_Adult anims) has Weapon_R 0.61 m along Weapon_L's -Z: the handle runs to -Z, so the
-            # model is turned half a turn about the joint's X (striking face -X kept, toward the swing)
-            items["hammer"][0]["local_rotate"] = [[1, 0, 0], [0, -1, 0], [0, 0, -1]]
+        # 2026-11-26: a half turn about X (from a forward-kinematics reading of Wait_Hammer) made the hammer
+        # upside down in game (user photo: head on the ground, pommel above the hands): the model frame is the joint
+        # frame as the notes say, no "local_rotate"
         print(f"{path.name}: {chk['verts']} verts, {chk['tris']} tris, size {chk['size_m']} m, joint {it['joint']}")
         if it["name"] == "bomb":
             # OoT's bomb flashes red, faster and faster, as the fuse runs down: a self-lit red copy the bridge
@@ -747,7 +762,7 @@ def main() -> None:
     # drop DDS files of ours that this run no longer writes (other files in the folder, e.g. the menu icons, stay)
     written = {n for t in _TEX_CACHE.values() for n in (t["diffuse"], t["normal"])}
     for f in TEX_DIR.glob("*.dds"):
-        if f.name.startswith(tuple(f"{k}_" for k in MODELS)) and f.name not in written:
+        if f.name.startswith(tuple(f"{k}_" for k in MODELS)) and f.name not in written and "chain" not in f.name:  # chain: export_hook_parts.py
             f.unlink()
             print("removed stale", f.name)
 

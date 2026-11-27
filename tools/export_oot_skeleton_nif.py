@@ -13,6 +13,7 @@ default out: mod/meshes/oot/link/bridge/linkadult_oot.nif
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -30,6 +31,11 @@ DAE = ROOT / "exported" / "Player_Adult.Player_Adult" / "Player_Adult.dae"
 SKEL = json.loads((ROOT / "work" / "oot_skeleton.json").read_text())
 TEX = json.loads((ROOT / "mod" / "textures" / "oot" / "link" / "adult" / "materials.json").read_text())
 TEMPLATE = ROOT / "mod" / "meshes" / "oot" / "link" / "adult" / "linkadult_body.nif"
+# Without the race body NIF (bridge-only builds), the shipped shader template (tools/make_nif_template.py) stands in.
+if os.environ.get("OOTR_NIF_TEMPLATE"):
+    TEMPLATE = Path(os.environ["OOTR_NIF_TEMPLATE"])
+elif not TEMPLATE.exists():
+    TEMPLATE = ROOT / "tools" / "nif_template.nif"
 TEX_PREFIX = "textures\\oot\\link\\adult\\"
 UNITS = 70.0  # Skyrim units per metre (bridge Scale default)
 NS = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
