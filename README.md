@@ -148,3 +148,8 @@ All keys and tunables are in `mod/SKSE/Plugins/OoTBridgeSkyrim.ini`.
   unofficial fan project with no affiliation to either. You need your own legal copies of both games.
 - **AI disclosure:** this project was built together with Claude Code (Anthropic's Claude), which wrote most of the
   code and tools under the author's direction and in-game testing.
+
+## License
+The code, tools and docs in this repository are [MIT licensed](LICENSE). Reuse them freely in your own bridges, hosts
+and mods, and keep the copyright notice. The license covers only what is in this repo. It grants nothing for
+Nintendo's or Bethesda's games or for assets built from them.
