@@ -57,7 +57,8 @@ LINK_MODELS = ["Player_Adult.Player_Adult", "Player_Child.Player_Child", "Npc_Na
 # up), sampled from every adult animation file below (each clip lives in exactly one of them).
 LINK_ANIM_FILES = ["Player_Adult_01_Animation.anim.bfres", "Player_Adult_02_Animation.anim.bfres",
                    "Player_Adult_03_Animation.anim.bfres", "Player_Adult_04_Animation.anim.bfres",
-                   "Player_Adult_Cba_Animation.anim.bfres"]
+                   "Player_Adult_Cba_Animation.anim.bfres",
+                   "Player_Adult_02_H_Animation.anim.bfres"]  # riding: Link's Horse_* set
 # young Link's own clips (bake_link_anims.py CHILD_CLIPS: his shield, slingshot, boomerang, stick, bombs)
 CHILD_ANIM_FILES = ["Player_Child_01_Animation.anim.bfres", "Player_Child_02_Animation.anim.bfres",
                     "Player_Child_03_Animation.anim.bfres", "Player_Child_04_Animation.anim.bfres",
@@ -512,6 +513,7 @@ def s_safe_field(cfg: dict, a) -> None:
     py("make_flat_collision.py", "150.4", out)
     py("make_safe_volumes.py", out)
     py("make_safe_bounds.py", out)
+    py("make_safe_autoplacement.py", out)  # no Stalchildren / Guay flocks from the scene's auto-placement manager
     # OoT's songs and Farore's Wind only play while the bridge follows (their effects happen in Skyrim)
     py("make_song_lock.py", str(Path(out).parent / "OoTBridge Song Lock"))
 

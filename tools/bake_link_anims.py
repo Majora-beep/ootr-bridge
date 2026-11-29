@@ -52,6 +52,12 @@ SRC_HAMMER = ROOT / "work" / "link_hammer_anims.json"
 # so with a Skyrim two-hander in hand the plugin plays these over adult Link's OoT swings): three LSword slashes, a wide
 # one for the spin, the jump attack's landing and Pose_LSword (held). From Player_Adult_02 / 01_Animation.
 SRC_LSWORD = ROOT / "work" / "link_lsword_anims.json"
+# The hookshot flight (2026-11-29: "link only ever plays the forward animation when being moved by the hookshot ... like
+# the one in oot"): the remake's own pull set lives in Player_Adult_02_H_Animation (not the *_Hook clips above) -
+# Hook_Move at five angles (D90 D45 level U45 U90, blended by the pull's slope), Hook_Move_Ed landing on his feet at
+# those angles, Hook_Move_Cliff_Ed_U90 pulled up onto a ledge from below (the wall lift's end). Sampled with
+#     AnimSample.exe extracted work\link_hookmove_anims.json "^Hook_.*$" Model\Player_Adult_02_H_Animation.anim.bfres
+SRC_HOOKMOVE = ROOT / "work" / "link_hookmove_anims.json"
 SKEL = ROOT / "work" / "oot_skeleton.json"
 # Child Link's own clips (2026-11-28: "child link cannot raise shield" - his crouch behind the shield), sampled from
 # Player_Child_0*_Animation.anim.bfres the same way: written as "Child_<name>", bones he has no track for at the child
@@ -73,7 +79,10 @@ CHILD_CLIPS = ["Guard_Crouch", "Boomerang_Charge_ShieldGuard",
                # (2026-11-29) the Deku Stick's overhead slam on RT (stored as "Child_DekuStick_Attack_Vertical", 31
                # characters); bombs lifted, thrown and set down; the bombchu held and set down; the boomerang held
                "DekuStick_Attack_Vertical1_AdvanceZero", "Lift_Up_Bomb", "Lift_Throw_Bomb", "Lift_Put_Bomb",
-               "Pose_BombChu", "Lift_Put_BombChu", "Pose_Boomerang"]
+               "Pose_BombChu", "Lift_Put_BombChu", "Pose_Boomerang",
+               # young Link holding a found item up (2026-11-29: "the animation when link finds something new isnt
+               # playing correctly" - child Link had no item-get pose)
+               "Evt_Get"]
 OUT = ROOT / "mod" / "SKSE" / "Plugins" / "OoTBridgeLinkAnims.bin"
 FPS = 30.0
 CLIPS = ["Stair_HandClimb_90cm", "Stair_HandClimb_90cm_Sword", "Stair_HandClimb_140cm", "Stair_HandClimb_140cm_Sword",
@@ -81,7 +90,16 @@ CLIPS = ["Stair_HandClimb_90cm", "Stair_HandClimb_90cm_Sword", "Stair_HandClimb_
          "Wait_Hammer",
          # the Biggoron Sword (SRC_LSWORD); the Horizontal ones are stored cut to 31 characters
          "LSword_Attack_Horizontal1_From_L", "LSword_Attack_Horizontal2_From_R", "LSword_Attack_Vertical1_From_L",
-         "LSword_Attack_Horizontal6_From_R", "LSword_Attack_Jump_Land", "Pose_LSword"]
+         "LSword_Attack_Horizontal6_From_R", "LSword_Attack_Jump_Land", "Pose_LSword",
+         # riding (2026-11-29: "links riding animation doesnt fit the horse"): the remake's rider set from
+         # Player_Adult_02_H_Animation, the same lengths as Epona's gaits so they keep in step (src/rider_pose.inl)
+         "Horse_Wait", "Horse_Move_Gear_1", "Horse_Move_Gear_2", "Horse_Move_Gear_3", "Horse_Move_Gear_Top",
+         "Horse_Move_Back", "Horse_Wait_Curve_L_Loop", "Horse_Wait_Curve_R_Loop", "Horse_Jump_Gear_Top",
+         "Horse_Free_Fall_Ed",
+         # the hookshot flight (SRC_HOOKMOVE)
+         "Hook_Move_D90", "Hook_Move_D45", "Hook_Move", "Hook_Move_U45", "Hook_Move_U90",
+         "Hook_Move_Ed_D90", "Hook_Move_Ed_D45", "Hook_Move_Ed", "Hook_Move_Ed_U45", "Hook_Move_Ed_U90",
+         "Hook_Move_Cliff_Ed_U90"]
 
 
 def euler_xyz(rx: float, ry: float, rz: float) -> np.ndarray:
@@ -114,7 +132,7 @@ def mat_to_quat(R: np.ndarray) -> np.ndarray:
 
 def main() -> None:
     data = json.loads(SRC.read_text())
-    for extra in (SRC_SWIM, SRC_HOOK, SRC_AIR, SRC_FACE, SRC_GET, SRC_HAMMER, SRC_LSWORD):
+    for extra in (SRC_SWIM, SRC_HOOK, SRC_AIR, SRC_FACE, SRC_GET, SRC_HAMMER, SRC_LSWORD, SRC_HOOKMOVE):
         if extra.exists():
             data.update(json.loads(extra.read_text()))
     clips = list(CLIPS)

@@ -112,7 +112,9 @@ bool LoadMantleAnims() {
                 // young Link's clavicles always (2026-11-29: "the jerking motion was just passed on the the opposite arm
                 // now that holds the slingshot" - Child_Sling_Attack_Charge's Clavicle_R jitters ~2-5 deg a frame, under
                 // the ratio test, and the arm probe put 64-83 deg of travel per 0.5 s on it from the overlays alone)
-                const bool childClavicle = clip.name.starts_with("Child_") && a.bones[b].starts_with("Clavicle_");
+                // (only the slingshot's clips: dropping them from all of young Link's clips splayed his arms out over
+                // the boomerang's throw / catch / hold - user screenshot 2026-11-29 - the arms' own tracks expect them)
+                const bool childClavicle = clip.name.starts_with("Child_Sling_") && a.bones[b].starts_with("Clavicle_");
                 if (childClavicle || (mean > 2.0f && fine > 3.0f * std::max(coarse, 1e-3f)) || mean > 20.0f) {
                     for (std::size_t fr = 0; fr < F; ++fr) clip.data[(fr * nb + b) * 8 + 7] = -1.0f;
                     dropped += std::format("{}{} ({:.0f} deg/frame)", dropped.empty() ? "" : ", ", a.bones[b], mean);

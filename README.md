@@ -50,9 +50,10 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
   into first person, with a walk under the crouch.
 - **Link's voice.** OoT's combat and movement voice lines play on attacks, jumps, damage and items. Skyrim's grunts are muted.
 - **Riding Skyrim horses.** *New:* ridden like Epona: the left stick steers and sets her pace, with Epona's carrot
-  gauge for dashes. Young Link can't ride horses or hold two-handed weapons, as in OoT.
+  gauge for dashes, Link in the saddle with the remake's own rider clips, and Skyrim's horse camera on the right
+  stick. Young Link can't ride horses or hold two-handed weapons, as in OoT.
 - **OoT's item get.** Picking up a key or quest item plays the remake's hold-it-overhead animation and fanfare, with
-  the item's own model above Link's hands.
+  the item's own model above Link's hands, for adult and young Link (and for a new alchemy ingredient).
 
 ### Combat
 - **OoT swings, Skyrim damage.** Hits land when OoT's sword hitbox goes live and go through Skyrim's own melee hit.
@@ -69,7 +70,9 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
   `[DoubleDefense]` in the INI sets the factor.
 - **Skyrim gear on Link.** The equipped Skyrim weapon and shield sit in Link's hands, sheathe on his back as OoT does,
   and the shield faces out. *New:* a two-handed Skyrim weapon makes adult Link fight with the Biggoron Sword's moves.
-  Design notes: [docs/WEAPONS.md](docs/WEAPONS.md).
+  Design notes: [docs/WEAPONS.md](docs/WEAPONS.md). *Experimental:* the **OoTBridge Equip** code mod for Longshot
+  (`bridge/hsml-equip/`, needs the HSML loader) swaps OoT's own sword with the game's equip routine, so the
+  Biggoron Sword is really in OoT Link's hands; without it the bridge falls back to a save-data write.
 - *New:* **OoT's shield blocks in Skyrim.** It stops arrows, bolts and thrown missiles for stamina. Spells and dragon
   breath get through (that's for the Mirror Shield later).
 - **Z-targeting.** Hold ZL to lock onto the Skyrim actor nearest the screen centre. **Navi** flies to the target and
@@ -84,7 +87,9 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 ### Adult Link's tools, in Skyrim
 - **Hookshot / Longshot.** The claw flies out on a chain and pulls Link OoT-style to walls, now with the remake's own
   pull clips. It stuns enemies, pulls Link to giants, mammoths and dragons, grabs loose loot, and bosses can block it.
-  *New:* hooked on an upright wall, it reels Link up the face and onto the top (a house wall puts him on the roof).
+  *New:* hooked on an upright wall, it reels Link up the face and onto the top (a house wall puts him on the roof),
+  flying with the remake's own hookshot-flight clips for the slope. The hookshot and the boomerang also bring back
+  OoT pickups.
 - **Megaton Hammer** (dust ring, shake, area hit), **bombs** (lit in hand, thrown in an arc, red flash before the
   blast), **bombchus** and **Deku Nuts** (flash + stagger).
 - **Iron Boots** (no stagger, sink and walk on lake beds) and **Hover Boots** (walk on air for a moment). The boots
@@ -98,9 +103,10 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 
 ### Ocarina, Navi and the shop
 - **Ocarina songs with Skyrim effects**: Zelda's Lullaby (calms enemies), Epona's Song (calls **Epona herself**: the remake's model and animations on a horse of your own), Saria's
-  Song (Clairvoyance), the **Sun Song** (a pan up to the sky while time passes to dawn or dusk), the Song of Time
+  Song (Clairvoyance), the **Sun Song** (a pan up to the sky while Skyrim's clock races to dawn or dusk), the Song of Time
   (age), the Song of Storms (thunder rain), and the six warp songs, each to a Skyrim location. *New:* played on OoT's
-  own ocarina (d-pad left), with its note staff and Link's ocarina animation. The **Song Lock** Longshot mod, built by
+  own ocarina (d-pad left), with its note staff and Link's ocarina animation; the notes sound as the remake plays
+  them, and the song is played back before its effect, as in OoT. The **Song Lock** Longshot mod, built by
   the asset build, keeps the songs and Farore's Wind from acting in OoT, so their effect happens only in Skyrim.
 - *New:* **Navi's hints.** Press D-pad right while following and Navi flies up, says "Hey! Listen!" in her remake voice
   and gives a hint for where Link is, or for the quest you're tracking, stage by stage, in the remake's talk window.
@@ -132,6 +138,8 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
   shape and position on its carved wood, gold for the item on RT, the remake's cursor, and an info panel with the big
   item picture, its name and the remake's description. Skyrim **health and magicka potions** have their own cells, and
   the **Thu'um** tab (LB/RB) puts a Skyrim shout or power on RT.
+- *New:* **quick select** (hold RB): the remake's item carousel. Slide to an item and let go to put it on RT; OoT
+  takes the pick at once.
 - **OoT dialogue window** over Skyrim's dialogue: the remake's message box and fonts, with typed-out lines and gold topic
   choices.
 - **Compass bar** restyled like the remake. Skyrim's quest markers stay on it.
@@ -139,8 +147,8 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 ### OoT side: the "Safe Field"
 - A Longshot mod, generated from **your own** game files by `tools/build_assets.py --safe-field`: Hyrule Field (adult
   and child) stripped of exits, enemies, NPCs, events and walls, with a flat floor and a ~2 km edge. Link can run freely
-  while you play in Skyrim. Every entrance is restored, so walking in from the Market or anywhere else works. The Song
-  Lock mod is built next to it.
+  while you play in Skyrim. Every entrance is restored, so walking in from the Market or anywhere else works. *New:*
+  no Stalchildren or Guay flocks spawn there either. The Song Lock mod is built next to it.
 
 ---
 
@@ -150,6 +158,7 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 |---|---|
 | `bridge/protocol/` | Host-agnostic shared-memory protocol (`protocol.h`, `items.h`) |
 | `bridge/skyrim-adapter/` | The SKSE plugin (`OoTBridgeSkyrim.dll`), CommonLibSSE-NG, C++23 |
+| `bridge/hsml-equip/` | OoTBridge Equip, an optional HSML code mod for Longshot (OoT's own sword swap), experimental |
 | `tools/ootbridge_reader.py` | Brain side: reads OoT through Longshot's control pipe, streams state and pose, sends input |
 | `tools/build_assets.py` | One-click asset build: everything game-derived, from your own game files |
 | `tools/` | The generators it runs (bfres → NIF, textures, sounds, sprites, safe field), ESP patchers, RE helpers |
@@ -229,6 +238,7 @@ Start Longshot and Skyrim, load a save, and press **F7** in Skyrim to follow Lin
 | F10 | Switch Link's age (or pray at a Shrine of Akatosh) |
 | ZL (hold) | Z-target |
 | Back (hold) | OoT item menu (tap: Skyrim's menu) |
+| RB (hold) | Quick select: slide to an item, let go to put it on OoT's item button (RT uses it) |
 | LS (ocarina out) | Song list: every song Link knows, with its notes as Xbox buttons |
 | D-pad left | OoT's ocarina |
 | D-pad right | Navi's hint |

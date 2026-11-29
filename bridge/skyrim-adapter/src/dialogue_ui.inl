@@ -33,6 +33,27 @@ struct Snapshot {
 };
 std::mutex g_mutex;
 Snapshot g_snap;
+bool g_systemLine = false;  // the window shows a line of ours (item get), not Skyrim's dialogue
+
+// A line of ours in the talk window (2026-11-29, the item get: "the camera doesnt pan infront of him with text say
+// 'you found x' like it should"), when no Skyrim dialogue has the window.
+void ShowSystemLine(const std::wstring& text) {
+    std::lock_guard lock(g_mutex);
+    if (g_snap.open && !g_systemLine) return;  // a conversation has it
+    g_snap = {};
+    g_snap.open = true;
+    g_snap.line = text;
+    g_snap.lineSerial = 0x5157E000u + static_cast<std::uint64_t>(NowNs() & 0xFFF);
+    g_snap.lineStartNs = NowNs();
+    g_snap.openNs = NowNs();
+    g_systemLine = true;
+}
+void HideSystemLine() {
+    std::lock_guard lock(g_mutex);
+    if (!g_systemLine) return;
+    g_snap = {};
+    g_systemLine = false;
+}
 
 std::wstring Widen(const char* s) {
     if (!s || !*s) return {};

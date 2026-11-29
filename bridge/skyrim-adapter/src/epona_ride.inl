@@ -15,8 +15,8 @@
 //   - A from a stand gets off (the engine's dismount, as before).
 //   - galloping at a low obstacle (a fence, a rail, a log: 40-140 units high with ground behind it), she jumps it by
 //     herself (Skyrim's jump action, AACT ActionJump looked up by its editor ID).
-//   - the right stick (also read from XInput) pans and tilts Skyrim's horse camera; let go, it swings in behind her
-//     while she moves (OoT's riding camera).
+//   - the right stick turns Skyrim's own horse camera (its look handler gets the pad's look input while riding).
+//   - Link's model plays the remake's rider clips on the saddle (src/rider_pose.inl), in step with Epona's model.
 //   - turning goes through Skyrim's own rider input (moveInputVec.x) unless that doesn't turn her, then horse and rider
 //     are turned directly (2026-11-29 test: turning the horse's heading alone didn't steer).
 // Without an XInput pad (or EponaRide=0) the old steering stays: OoT Link's facing and pace in OoT steer the horse.
@@ -37,6 +37,8 @@ struct Cfg {
     bool on = true;              // EponaRide
     int carrots = 6;             // EponaCarrots (0 = no spurring)
     float spurSeconds = 1.6f;    // EponaSpurSeconds: one carrot's gallop
+    float canterSpeed = 600.0f;  // EponaCanterSpeed: her speed at full stick, Skyrim units a second (Link runs ~380)
+    float gallopSpeed = 950.0f;  // EponaGallopSpeed: ... while a spur lasts
     float refillSeconds = 2.5f;  // EponaCarrotRefill: one carrot growing back
     float refillDelay = 1.0f;    // EponaRefillDelay: after the last spur, before they grow back
     float turnDeg = 140.0f;      // EponaTurnDeg: full-stick turn, degrees a second (less at a gallop)
@@ -49,6 +51,9 @@ struct Cfg {
     bool camInvertY = false;     // EponaCameraInvertY
     float camRecenter = 1.5f;    // EponaCameraRecenter: seconds after the right stick lets go before it swings behind
     bool voices = true;          // EponaVoices
+    bool riderClips = true;      // EponaRiderClips: Link's model plays the remake's rider clips on the saddle
+    float riderHeight = 0.0f;    // EponaRiderHeight: Link raised / lowered on the saddle, Skyrim units
+    float riderForward = 0.0f;   // EponaRiderForward: ... moved forward / back
     float carrotSize = 0.05f;    // EponaCarrotSize: share of the screen height
     float carrotsY = 0.94f;      // EponaCarrotsY: centre line, share of the screen height (user 2026-11-29: bottom)
 } g_cfg;
@@ -75,6 +80,8 @@ void LoadSettings() {
             flag("EponaRide", g_cfg.on);
             if (key == "EponaCarrots") g_cfg.carrots = std::clamp(std::stoi(value), 0, 12);
             num("EponaSpurSeconds", g_cfg.spurSeconds, 0.2f, 10.0f);
+            num("EponaCanterSpeed", g_cfg.canterSpeed, 0.0f, 3000.0f);
+            num("EponaGallopSpeed", g_cfg.gallopSpeed, 0.0f, 4000.0f);
             num("EponaCarrotRefill", g_cfg.refillSeconds, 0.1f, 60.0f);
             num("EponaRefillDelay", g_cfg.refillDelay, 0.0f, 30.0f);
             num("EponaTurnDeg", g_cfg.turnDeg, 10.0f, 720.0f);
@@ -87,6 +94,9 @@ void LoadSettings() {
             flag("EponaCameraInvertY", g_cfg.camInvertY);
             num("EponaCameraRecenter", g_cfg.camRecenter, 0.0f, 60.0f);
             flag("EponaVoices", g_cfg.voices);
+            flag("EponaRiderClips", g_cfg.riderClips);
+            num("EponaRiderHeight", g_cfg.riderHeight, -100.0f, 100.0f);
+            num("EponaRiderForward", g_cfg.riderForward, -100.0f, 100.0f);
             num("EponaCarrotSize", g_cfg.carrotSize, 0.005f, 0.3f);
             num("EponaCarrotsY", g_cfg.carrotsY, 0.0f, 1.0f);
         } catch (...) {
@@ -168,7 +178,15 @@ struct State {
     int nativeTurn = -1;
     float probeTime = 0.0f, probeTurn = 0.0f, lastHeading = 0.0f;
     bool spurTried = false;
-    Clock::time_point camTouched{}, nextGallopTry{}, nextDiag{};
+    Clock::time_point camTouched{}, nextGallopTry{}, nextDiag{}, spurLogAt{};
+    // the spur's speed boost (2026-11-29 test: "the faster function isnt working" - Skyrim's sprint action alone):
+    // SpeedMult raised on the horse while a spur lasts, taken back off the same horse after
+    RE::FormID boostOn = 0;
+    float boostAdded = 0.0f, carryNet = 0.0f, target = 0.0f;
+    Clock::time_point nextBoost{};
+    RE::NiPoint3 lastPos{};
+    float speed = 0.0f;
+    bool posValid = false;
     RE::FormID jumpAction = 0;
     bool jumpLooked = false;
     int spurs = 0, jumps = 0;
@@ -217,6 +235,52 @@ void HoldStamina(RE::Actor* mount) {
     }
 }
 
+// Her speed held at Epona's (2026-11-29, user: "base non galloping movement feels slow, even galloping feels slower than
+// it should be" - at full stick Skyrim gave 205..445 u/s depending on the moment, under Link's own run, and 669
+// spurred). The horse's SpeedMult is steered with a temporary modifier, 4 times a second, so her real speed meets the
+// target: EponaCanterSpeed x pace, EponaGallopSpeed while a spur lasts. Skyrim only re-reads SpeedMult for movement when
+// the carry weight changes, so each change nudges it (+0.1 / -0.1 by turns). All of it comes back off the same horse
+// when the target goes (stopped, backing up) or the ride ends. target <= 0 or on = false: take it all off.
+void Boost(RE::Actor* mount, bool on, float target = 0.0f) {
+    auto takeOff = [] {
+        if (!g_st.boostOn) return;
+        if (auto* m = RE::TESForm::LookupByID<RE::Actor>(g_st.boostOn)) {
+            if (auto* av = m->AsActorValueOwner()) {
+                av->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kSpeedMult, -g_st.boostAdded);
+                av->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kCarryWeight,
+                                  g_st.carryNet != 0.0f ? -g_st.carryNet : 0.1f);
+                if (g_st.carryNet == 0.0f)
+                    av->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kCarryWeight, -0.1f);
+            }
+        }
+        g_st.boostOn = 0;
+        g_st.boostAdded = g_st.carryNet = 0.0f;
+    };
+    g_st.target = on ? target : 0.0f;
+    if (!on || !mount || target <= 0.0f) {
+        takeOff();
+        return;
+    }
+    if (g_st.boostOn && g_st.boostOn != mount->GetFormID()) takeOff();
+    const auto now = Clock::now();
+    if (now < g_st.nextBoost || g_st.speed < 40.0f) return;  // from a stand: Skyrim's own start first
+    g_st.nextBoost = now + std::chrono::milliseconds(250);
+    auto* av = mount->AsActorValueOwner();
+    if (!av) return;
+    const float cur = av->GetActorValue(RE::ActorValue::kSpeedMult);
+    const float ratio = std::clamp(target / g_st.speed, 0.5f, 2.0f);
+    const float want = std::clamp(cur * std::sqrt(ratio), 40.0f, 800.0f);  // half the gap a step: no overshoot
+    const float delta = want - cur;
+    if (std::abs(delta) < 2.0f) return;
+    av->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kSpeedMult, delta);
+    const float nudge = g_st.carryNet > 0.0f ? -0.1f : 0.1f;
+    av->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kCarryWeight, nudge);
+    g_st.carryNet += nudge;
+    if (!g_st.boostOn) spdlog::info("epona: holding her speed at {:.0f} u/s (SpeedMult {:.0f} -> {:.0f})", target, cur, want);
+    g_st.boostOn = mount->GetFormID();
+    g_st.boostAdded += delta;
+}
+
 void StartRide(RE::Actor* mount) {
     g_st.riding = true;
     g_st.galloping = g_st.backing = false;
@@ -235,6 +299,8 @@ void StartRide(RE::Actor* mount) {
 void Stop(RE::PlayerCharacter* player, const char* why) {
     if (!g_st.riding) return;
     g_st.riding = false;
+    g_padLookWhileRiding = false;
+    Boost(nullptr, false);
     if (g_st.galloping && player) PerformAction(player, kActionSprintStop);
     g_st.galloping = g_st.backing = false;
     g_st.pace = 0.0f;
@@ -268,6 +334,7 @@ bool OnA(RE::PlayerCharacter* player) {
     g_st.spurUntil = (g_st.spurUntil > now ? g_st.spurUntil : now) + len;
     if (g_st.spurUntil - now > len * 2) g_st.spurUntil = now + len * 2;  // spurring on carries it, but not forever
     g_st.spurTried = false;
+    g_st.spurLogAt = now + std::chrono::milliseconds(700);
     g_hudSpentNs = NowNs();
     if (C().voices) {
         PlayLinkVoice("horse_spur");
@@ -310,36 +377,16 @@ bool ObstacleAhead(RE::Actor* mount, float reach) {
     return landH < topH - 30.0f;
 }
 
-// Skyrim's horse camera: the right stick (OoT has the pad, so Skyrim never sees it) pans it round her and tilts it;
-// let go for EponaCameraRecenter seconds while she moves and it swings in behind her (OoT's riding camera).
-void UpdateCamera(float dt, float rx, float ry) {
-    if (!C().camera) return;
+// Skyrim's horse camera turns with the right stick itself: while riding, plugin.cpp's LookHandler hook lets the pad's
+// look input through (g_padLookWhileRiding). 2026-11-29 test: writing freeRotation did nothing to the horse camera.
+void UpdateCamera() {
+    g_padLookWhileRiding = C().camera;
+    if (g_st.camLogged) return;
     auto* cam = RE::PlayerCamera::GetSingleton();
-    if (!cam || !cam->currentState || cam->currentState->id != RE::CameraStates::kMount) return;
-    auto* tps = static_cast<RE::ThirdPersonState*>(cam->currentState.get());
-    if (!g_st.camLogged) {
-        g_st.camLogged = true;
-        spdlog::info("epona: horse camera, free rotation {} ({:.2f}, {:.2f})", tps->freeRotationEnabled,
-                     tps->freeRotation.x, tps->freeRotation.y);
-    }
-    const auto now = Clock::now();
-    tps->freeRotationEnabled = true;
-    float rel = ootmap::WrapAngle(tps->freeRotation.x);
-    if (rel > ootmap::kPi) rel -= 2.0f * ootmap::kPi;
-    if (rx != 0.0f || ry != 0.0f) {
-        g_st.camTouched = now;
-        const float k = C().camTurnDeg * ootmap::kPi / 180.0f * dt;
-        rel += rx * k;
-        if (rel > ootmap::kPi) rel -= 2.0f * ootmap::kPi;
-        if (rel < -ootmap::kPi) rel += 2.0f * ootmap::kPi;
-        const float tilt = (C().camInvertY ? -ry : ry) * k * 0.6f;
-        tps->freeRotation.y = std::clamp(tps->freeRotation.y - tilt, -0.9f, 0.9f);
-    } else if (std::abs(g_st.pace) >= 0.1f &&
-               now - g_st.camTouched > std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(C().camRecenter))) {
-        rel *= 1.0f - Ease(dt, 0.7f);
-        tps->freeRotation.y *= 1.0f - Ease(dt, 1.2f);
-    }
-    tps->freeRotation.x = rel;
+    if (!cam || !cam->currentState) return;
+    g_st.camLogged = true;
+    spdlog::info("epona: camera state {} - the right stick goes to Skyrim's look handler{}",
+                 static_cast<int>(cam->currentState->id), C().camera ? "" : " (EponaCamera=0: not)");
 }
 
 // Every frame while following on horseback with OoT driving. Returns false when Epona's steering doesn't apply (no
@@ -355,6 +402,17 @@ bool Tick(RE::PlayerCharacter* player, RE::Actor* mount) {
     const auto now = Clock::now();
     const float dt = std::clamp(std::chrono::duration<float>(now - g_st.lastTick).count(), 0.0f, 0.1f);
     g_st.lastTick = now;
+
+    // how fast she really goes (for the log)
+    {
+        const auto p = mount->GetPosition();
+        if (g_st.posValid && dt > 1e-4f) {
+            float v = std::hypot(p.x - g_st.lastPos.x, p.y - g_st.lastPos.y) / dt;
+            if (v < 3000.0f) g_st.speed += (v - g_st.speed) * Ease(dt, 0.15f);
+        }
+        g_st.lastPos = p;
+        g_st.posValid = true;
+    }
 
     // the pad belongs to a window (item menu, ocarina, magic, a Skyrim menu): the reins go slack
     const bool padElsewhere = SkyrimMenuWantsPad() || itemmenu::WantsPad() || ootocarina::WantsPad() || ootmagic::WantsPad();
@@ -418,12 +476,20 @@ bool Tick(RE::PlayerCharacter* player, RE::Actor* mount) {
     if (auto* pc = RE::PlayerControls::GetSingleton()) pc->data.moveInputVec = RE::NiPoint2{inX, g_st.pace};
     if (now >= g_st.nextDiag && (std::abs(sx) > 0.05f || std::abs(sy) > 0.05f || stick.rx != 0.0f)) {
         g_st.nextDiag = now + std::chrono::milliseconds(1000);
-        spdlog::info("epona: stick ({:.2f}, {:.2f}) right ({:.2f}, {:.2f}) pace {:.2f}; horse heading {:.2f}, rider {:.2f}, "
-                     "turn {}", sx, sy, stick.rx, stick.ry, g_st.pace, mount->GetAngleZ(), player->GetAngleZ(),
-                     g_st.nativeTurn == 1 ? "Skyrim's" : g_st.nativeTurn == 0 ? "direct" : "probing");
+        spdlog::info("epona: stick ({:.2f}, {:.2f}) right ({:.2f}, {:.2f}) pace {:.2f}; {:.0f} u/s (target {:.0f}, SpeedMult "
+                     "{:.0f}); horse heading {:.2f}, rider {:.2f}, turn {}", sx, sy, stick.rx, stick.ry, g_st.pace, g_st.speed,
+                     g_st.target, mount->AsActorValueOwner()->GetActorValue(RE::ActorValue::kSpeedMult), mount->GetAngleZ(),
+                     player->GetAngleZ(), g_st.nativeTurn == 1 ? "Skyrim's" : g_st.nativeTurn == 0 ? "direct" : "probing");
     }
 
     // the gallop: while a spur lasts (the horse's stamina held up meanwhile)
+    Boost(mount, true, spurring ? C().gallopSpeed : g_st.pace > 0.12f ? C().canterSpeed * std::min(g_st.pace, 1.0f) : 0.0f);
+    if (g_st.spurLogAt.time_since_epoch().count() != 0 && now >= g_st.spurLogAt) {
+        g_st.spurLogAt = {};
+        const auto* hs0 = mount->AsActorState();
+        spdlog::info("epona: spurred: {:.0f} u/s, horse sprinting {}, SpeedMult {:.0f}", g_st.speed,
+                     hs0 && hs0->IsSprinting(), mount->AsActorValueOwner()->GetActorValue(RE::ActorValue::kSpeedMult));
+    }
     if (spurring) {
         HoldStamina(mount);
         const auto* hs = mount->AsActorState();
@@ -484,7 +550,7 @@ bool Tick(RE::PlayerCharacter* player, RE::Actor* mount) {
         }
     }
 
-    UpdateCamera(dt, padElsewhere ? 0.0f : stick.rx, padElsewhere ? 0.0f : stick.ry);
+    UpdateCamera();
 
     g_hudMax = C().carrots;
     g_hudCarrots = g_st.carrots;

@@ -10,10 +10,12 @@
 // remake's own note sounds, song recordings and screen art (tools/export_ocarina.py -> Data\Sound\oot\ocarina,
 // textures\oot\hud\ocarina.dds, SKSE\Plugins\OoTBridgeOcarina.json with the remake's song titles and captions). A song
 // counts when the last notes played are its notes and Link knows it (itemmenu::LearnedSongs, the save's
-// IsGet.Item_Melody_* flags); then its crest, title and caption show, the melody plays and its effect follows - the
-// 2026-11-21 song plan (pre-passthrough chat):
+// IsGet.Item_Melody_* flags); then its crest, title and caption show, the success chime rings, the whole song is played
+// back (the remake's replay with its accompaniment) and its effect follows when the replay ends (StartSong, 2026-11-29).
+// Each note sounds while its button is held, one at a time, with the remake's 3-frame release (NoteOn / NoteRelease),
+// and the left stick bends it (OcarinaBend). The 2026-11-21 song plan (pre-passthrough chat):
 //   Zelda's Lullaby -> Skyrim's Calm on hostile actors nearby      Epona's Song -> Epona to Link (child: calms animals)
-//   Saria's Song    -> Clairvoyance                                Sun's Song   -> dawn/dusk through Skyrim's own wait;
+//   Saria's Song    -> Clairvoyance                                Sun's Song   -> dawn/dusk, a time-lapse on Skyrim's clock;
 //   Song of Time    -> the age switch (as F10 / the shrine)          outdoors behind a pan up to the sky; undead stagger
 //   Song of Storms  -> thunderstorm, or clear skies if it rains    warp songs   -> map markers (JSON), not in combat
 //
@@ -21,8 +23,9 @@
 // actual ocarina with animations"): the Longshot mod "OoTBridge Song Lock" (tools/make_song_lock.py) and the reader
 // keep the song's effect out of OoT while following and tell us the song (items.h ootSong / ootSongSeq).
 // PollOoTSong then runs the same song phases from kSong on, with OoT's tune, staff and animation as the show: no notes
-// taken here, OoT's pad not held while the song plays (only for the Sun's Song's wait and a warp's fade), and our own
-// recording only with OoTSongSound=1. INI [Ocarina] OoTSongs / OoTSongSound / OoTSongBanner.
+// taken here, OoT's pad not held while the song plays (only for the Sun's Song's time-lapse and a warp's fade). The replay
+// always plays here (the song lock cuts OoT's); our success chime too only with OoTSongSound=1 (OoT rings its own).
+// INI [Ocarina] OoTSongs / OoTSongSound / OoTSongBanner / OcarinaBend.
 
 namespace ootocarina {
 
@@ -31,16 +34,19 @@ struct Song {
     std::string id, notes, sound, effect, warp;
     std::wstring title, caption;
     float seconds = 3.0f;  // the recording's length
+    float replay = 0.0f;   // the effect this far into the replay (JSON "replay", tools/export_ocarina.py); 0 = guess
 };
 std::vector<Song> g_songs;
 bool g_loaded = false, g_loadOk = false;
 
-enum class Phase { kClosed, kPlaying, kSong, kSunPanUp, kSunWaitOpen, kSunWaiting, kSunPanDown, kWarpOut, kWarpIn, kDone };
+enum class Phase { kClosed, kPlaying, kSong, kSunPanUp, kSunLapse, kSunPanDown, kWarpOut, kWarpIn, kDone };
 std::atomic<bool> g_openRequest{false};
 std::mutex g_inputMutex;
 std::string g_pendingNotes;
 std::atomic<int> g_closes{0};
 std::atomic<float> g_rsX{0.0f}, g_rsY{0.0f};
+std::atomic<float> g_lsY{0.0f};  // the left stick's tilt: the held note's pitch bend (OcarinaBend)
+std::string g_pendingReleases;   // notes whose button came up (g_inputMutex)
 // The song list (user, 2026-11-29: "like in oot when the song sheet menu is open i can pull up a sub menu to see the
 // inputs for all the songs"): LS while the ocarina is out shows / hides every learned song with its notes as Xbox
 // buttons. LS: the remake gives the left stick's click nothing to do, so OoT (which sees the pad too) ignores it.
@@ -54,10 +60,16 @@ struct State {
     std::int64_t since = 0;  // phase start
     std::int64_t openNs = 0;
     bool stickHeld = false;
+    char stickNote = 0;          // the note the right stick holds (Skyrim-side ocarina)
+    bool replayStarted = false;  // kSong: the song's replay has started
+    bool songSound = false;      // kSong: play the replay here (StartSong: always)
     float lookFrom = 0.0f;
     bool outdoors = true;
-    int waitHours = 0;
-    bool waitAsked = false;  // the wait menu was asked for
+    float sunTarget = 6.0f;  // the Sun's Song's hour: 6 (dawn) or 18 (dusk)
+    float lapseHours = 0.0f; // the Sun's Song's time-lapse: game hours to pass
+    float lapseSecs = 3.0f;  //   over this many real seconds
+    float lastRemain = 0.0f; //   hours left last frame (a jump up = past the target)
+    bool lapseOn = false;    //   timeScale raised
     std::string message;     // shown under the staff (refusals)
     std::int64_t messageUntil = 0;
     bool fromOoT = false;    // played on OoT's ocarina (PollOoTSong), not here
@@ -114,6 +126,7 @@ bool Load() {
             sg.title = ootdialogue::Widen(sj.value("title", sg.id).c_str());
             sg.caption = ootdialogue::Widen(sj.value("caption", std::string()).c_str());
             sg.seconds = WavSeconds(sg.sound);
+            sg.replay = sj.value("replay", 0.0f);
             g_songs.push_back(std::move(sg));
         }
     } catch (const std::exception& e) {
@@ -127,7 +140,8 @@ bool Load() {
 
 // ---- sounds (Skyrim's audio, the voices' path form; Windows PlaySound if none works) ----
 RE::BSSoundHandle g_melody;
-void Sound(const std::string& name, bool melody) {
+// Returns the playing handle (invalid when only the PlaySound fallback played it).
+RE::BSSoundHandle Sound(const std::string& name, bool melody) {
     auto* player = RE::PlayerCharacter::GetSingleton();
     auto* audio = RE::BSAudioManager::GetSingleton();
     const std::string forms[3] = {"Sound\\oot\\ocarina\\" + name + ".wav", "oot\\ocarina\\" + name + ".wav",
@@ -146,13 +160,53 @@ void Sound(const std::string& name, bool melody) {
                     if (g_melody.IsValid()) g_melody.Stop();
                     g_melody = h;
                 }
-                return;
+                return h;
             }
             if (g_voicePathForm < 3) break;  // the known-good form failed: don't wander
         }
     }
     const std::wstring file = L"Data\\Sound\\oot\\ocarina\\" + std::wstring(name.begin(), name.end()) + L".wav";
     ::PlaySoundW(file.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+    return {};
+}
+
+// ---- the note voice: one note at a time, held while its button is held, as the remake plays it ----
+// The remake (SLink2, asset "Ocarina_<note>", tools/export_ocarina.py): the note's own 7.2 s recording at default volume
+// and pitch, cut by the next note, and stopped with StopFrame 3 - a 3-frame fade (30 fps: 100 ms) - when its button
+// comes up. The attack is the recording's own. A held note over 7.2 s ends with its recording, there as here.
+constexpr std::uint16_t kNoteReleaseMs = 100;
+RE::BSSoundHandle g_note;
+char g_noteKey = 0;   // the sounding note, 0 = none
+float g_noteBend = 1.0f;
+
+void NoteOff() {
+    if (g_note.IsValid()) g_note.FadeOutAndRelease(kNoteReleaseMs);
+    g_note = {};
+    g_noteKey = 0;
+}
+
+void NoteOn(char n, const char* sound) {
+    NoteOff();
+    g_note = Sound(sound, false);
+    g_noteKey = n;
+    g_noteBend = 1.0f;
+}
+
+void NoteRelease(char n) {
+    if (g_noteKey == n) NoteOff();
+}
+
+// The left stick bends the held note (OcarinaBend): OoT's AudioOcarina_BendPitchTwoSemitones - the N64 stick's 64 of
+// ~80 is a full bend of two semitones, up or down; here 0.8 of the stick's tilt, 0.1 dead zone. The remake ships the
+// chromatic notes from B below the low D to F above the high D (that range exactly), but its own bend isn't confirmed.
+void NoteBend() {
+    if (!g_note.IsValid() || !g_noteKey) return;
+    float t = g_settings.ocarinaBend ? g_lsY.load() : 0.0f;
+    t = std::abs(t) < 0.1f ? 0.0f : std::clamp(t / 0.8f, -1.0f, 1.0f);
+    const float ratio = std::exp2(t * 2.0f / 12.0f);
+    if (std::abs(ratio - g_noteBend) < 0.002f) return;
+    g_noteBend = ratio;
+    g_note.SetFrequency(ratio);
 }
 
 const char* NoteSound(char n) {
@@ -183,7 +237,9 @@ bool WantsPad() {
     return !s.fromOoT || (s.phase != Phase::kPlaying && s.phase != Phase::kSong && s.phase != Phase::kDone);
 }
 
-// the Sun's Song's look up at the sky (FollowCamera asks; plugin.cpp)
+// the Sun's Song's look up at the sky (FollowCamera asks; plugin.cpp). kSkyLook: Skyrim's look angle, negative = up;
+// -1.25 (72 deg) left the third-person view on the hills (user, 2026-11-29: "pans up but not to the sky")
+constexpr float kSkyLook = -1.45f;
 float g_look = 0.0f;
 bool g_lookActive = false;
 bool LookOverride(float& look) {
@@ -197,8 +253,18 @@ void QueueNote(char n) {
     if (g_pendingNotes.size() < 8) g_pendingNotes.push_back(n);
 }
 
+void QueueRelease(char n) {
+    std::lock_guard lock(g_inputMutex);
+    if (g_pendingReleases.size() < 8) g_pendingReleases.push_back(n);
+}
+
 // From InputSink: every pad event while the ocarina is out is the ocarina's.
 bool OnInput(RE::InputEvent* e) {
+    // the left stick: a held note's bend (seen, not taken: OoT gets the pad as before)
+    if ((g_ootOut.load() || s.phase != Phase::kClosed) && e->GetDevice() == RE::INPUT_DEVICE::kGamepad &&
+        e->GetEventType() == RE::INPUT_EVENT_TYPE::kThumbstick) {
+        if (auto* t = static_cast<RE::ThumbstickEvent*>(e); t->IsLeft()) g_lsY = t->yValue;
+    }
     // OoT's own ocarina out: its note buttons (A/X/Y/L/R, set in Longshot 2026-11-28) are OoT's, so the bridge's own pad
     // handlers (lock-on, Navi's hint, the tools) don't see them meanwhile
     if (g_ootOut.load() && e->GetDevice() == RE::INPUT_DEVICE::kGamepad &&
@@ -209,8 +275,9 @@ bool OnInput(RE::InputEvent* e) {
             spdlog::info("ocarina: song list {}", g_songList.load() ? "shown" : "hidden");
             return true;
         }
-        if (b && b->IsDown()) {
-            // the note this button plays in OoT (OoTNoteButtons: low D, F, A, B, high D) -> our staff
+        if (b && (b->IsDown() || b->IsUp())) {
+            // the note this button plays in OoT (OoTNoteButtons: low D, F, A, B, high D) -> our staff; its button
+            // coming up ends the note's sound
             static std::array<std::uint32_t, 5> codes{};
             static bool parsed = false;
             if (!parsed) {
@@ -236,7 +303,13 @@ bool OnInput(RE::InputEvent* e) {
             }
             constexpr char kNotes[5] = {'A', 'v', '>', '<', '^'};  // low D, F, A, B, high D (N64: A, C-down/right/left/up)
             for (std::size_t k = 0; k < codes.size(); ++k) {
-                if (codes[k] && b->GetIDCode() == codes[k]) QueueNote(kNotes[k]);
+                if (codes[k] && b->GetIDCode() == codes[k]) {
+                    if (b->IsDown()) {
+                        QueueNote(kNotes[k]);
+                    } else {
+                        QueueRelease(kNotes[k]);
+                    }
+                }
             }
         }
         return true;
@@ -252,6 +325,17 @@ bool OnInput(RE::InputEvent* e) {
     }
     if (e->GetEventType() != RE::INPUT_EVENT_TYPE::kButton) return true;
     const auto* b = e->AsButtonEvent();
+    if (b && b->IsUp()) {  // a note's button up: its sound ends
+        switch (b->GetIDCode()) {
+            case 0x1000: QueueRelease('A'); break;
+            case 0x1: QueueRelease('^'); break;
+            case 0x2: QueueRelease('v'); break;
+            case 0x4: QueueRelease('<'); break;
+            case 0x8: QueueRelease('>'); break;
+            default: break;
+        }
+        return true;
+    }
     if (!b || !b->IsDown()) return true;
     switch (b->GetIDCode()) {
         case 0x1000: QueueNote('A'); break;  // A
@@ -278,11 +362,41 @@ void SetPhase(Phase p) {
 
 float PhaseT() { return static_cast<float>(NowNs() - s.since) / 1e9f; }
 
+// A correct song, as OoT does it: the success chime at once (the held last note cut), then the whole song played back -
+// the remake's "Melody_<song>" asset, Ocarina_<song>: the melody again with its accompaniment, a warp song's running
+// on into the warp music - and the effect when that replay is over (Song::replay, measured from the recording by
+// tools/export_ocarina.py; a warp starts with its music). kReplayDelay: the replay starts once the chime has rung
+// (its level is above 10% of its peak for its first 0.7 s); the remake's own gap isn't measured.
+// The replay always plays here: on OoT's ocarina the song lock swaps OoT's replay (Dm_SY_Ocarina E46) for a silent
+// wait, so OoT only rings its chime (user, 2026-11-29: "the full song playback after completing the chime isnt
+// working" - the replay was tied to OoTSongSound, 0 in the deployed INI). chime: also ring our chime (the Skyrim-side
+// ocarina always; OoT's ocarina with OoTSongSound=1 only, OoT ringing its own).
+constexpr float kReplayDelay = 0.7f;
+void StartSong(int k, bool chime) {
+    s.song = k;
+    s.songSound = true;
+    s.replayStarted = false;
+    NoteOff();
+    if (chime) Sound("ui_success", false);
+    SetPhase(Phase::kSong);
+}
+
+float EffectAt(const Song& sg) {
+    const float replay = sg.replay > 0.0f ? sg.replay : (sg.effect == "warp" ? 4.0f : std::min(sg.seconds, 6.5f) + 0.3f);
+    return kReplayDelay + replay;
+}
+
+void RestoreTimescale();  // below: the Sun's Song's time-lapse
+
+// A finished song ("song done") leaves its recording playing out (a warp song's music runs on through the warp, as in
+// OoT); any other close stops it.
 void Close(const char* why) {
     if (s.phase == Phase::kClosed) return;
     g_lookActive = false;
     SetPhase(Phase::kClosed);
-    if (g_melody.IsValid()) g_melody.Stop();
+    RestoreTimescale();  // a Sun's Song cut short must not leave the clock racing
+    NoteOff();
+    if (g_melody.IsValid() && std::string_view(why) != "song done") g_melody.Stop();
     {
         std::lock_guard lock(g_mutex);
         g_snap = {};
@@ -359,6 +473,34 @@ RE::TESObjectREFR* FindMapMarker(const std::string& name) {
     return found;
 }
 
+// The Sun's Song's time passing: a time-lapse on Skyrim's own clock. Skyrim's timeScale (game seconds per real second,
+// 20 by default) is raised for a few seconds so the engine's clock itself runs the hours to dawn / dusk - the sun and
+// the sky moving, days rolling over as they always do - and put back after. (Until 2026-11-29 ~05:30 it went through
+// Skyrim's wait menu, hidden: that menu's "OK" ignored the hours handed to it and its wait ended ~0.9 s in, 0.3-1 h
+// passed - user: "sun song time still not advancing like it should". No instant jump: the 2026-11-27 ask.)
+float g_savedTimescale = -1.0f;  // timeScale before the lapse, < 0 = not raised
+
+void SetTimescale(float v) {
+    auto* cal = RE::Calendar::GetSingleton();
+    if (!cal || !cal->timeScale) return;
+    if (g_savedTimescale < 0.0f) g_savedTimescale = cal->timeScale->value;
+    cal->timeScale->value = v;
+}
+
+void RestoreTimescale() {
+    auto* cal = RE::Calendar::GetSingleton();
+    if (g_savedTimescale < 0.0f || !cal || !cal->timeScale) return;
+    cal->timeScale->value = g_savedTimescale;
+    spdlog::info("ocarina: Sun's Song: timeScale back to {:.0f}", g_savedTimescale);
+    g_savedTimescale = -1.0f;
+}
+
+// hours from now to the Sun's Song's hour
+float SunHoursLeft() {
+    auto* cal = RE::Calendar::GetSingleton();
+    return cal ? std::fmod(s.sunTarget - cal->GetHour() + 48.0f, 24.0f) : 0.0f;
+}
+
 void Stagger(RE::Actor* a, float magnitude) {
     a->SetGraphVariableFloat("staggerMagnitude", magnitude);
     a->NotifyAnimationGraph("staggerStart");
@@ -413,13 +555,18 @@ void Effect(RE::PlayerCharacter* player, const Song& sg) {
         s.outdoors = cell && !cell->IsInteriorCell();
         const float hour = RE::Calendar::GetSingleton() ? RE::Calendar::GetSingleton()->GetHour() : 12.0f;
         const float target = (hour >= 6.0f && hour < 18.0f) ? 18.0f : 6.0f;  // day -> dusk, night -> dawn
-        s.waitHours = std::clamp(static_cast<int>(std::ceil(std::fmod(target - hour + 24.0f, 24.0f))), 1, 24);
+        s.sunTarget = target;
+        s.lapseHours = std::fmod(target - hour + 48.0f, 24.0f);
+        s.lapseSecs = std::clamp(2.0f + 0.25f * s.lapseHours, 2.5f, 5.0f);  // 2.5 s for an hour or two, 5 s for 12
+        s.lastRemain = s.lapseHours;
+        s.lapseOn = false;
         for (auto* a : ActorsNear(player, 1500.0f)) {  // the sun stuns the undead
             if (a->HasKeywordString("ActorTypeUndead")) Stagger(a, 1.0f);
         }
-        spdlog::info("ocarina: Sun's Song: {:.1f} h -> wait {} h ({})", hour, s.waitHours, s.outdoors ? "outdoors: sky pan" : "indoors");
+        spdlog::info("ocarina: Sun's Song: {:.2f} h -> {:.0f}:00, {:.2f} h over {:.1f} s ({})", hour, target, s.lapseHours,
+                     s.lapseSecs, s.outdoors ? "outdoors: sky pan" : "indoors");
         s.lookFrom = 0.0f;
-        SetPhase(s.outdoors ? Phase::kSunPanUp : Phase::kSunWaitOpen);
+        SetPhase(s.outdoors ? Phase::kSunPanUp : Phase::kSunLapse);
     } else if (sg.effect == "warp") {
         if (player->IsInCombat()) {
             Say("Warp songs don't work in combat.");
@@ -511,11 +658,7 @@ void PollOoTSong(RE::PlayerCharacter* player, bool loaded) {
     s.song = k;
     s.played = sg.notes.size() > 8 ? sg.notes.substr(sg.notes.size() - 8) : sg.notes;
     s.openNs = NowNs();
-    SetPhase(Phase::kSong);
-    if (g_settings.ootSongSound) {
-        Sound("ui_success", false);
-        Sound(sg.sound, true);
-    }
+    StartSong(k, g_settings.ootSongSound);
     spdlog::info("ocarina: OoT played {} (song lock) -> {} here", sg.id, sg.effect);
 }
 
@@ -537,6 +680,7 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
                 {
                     std::lock_guard lock(g_inputMutex);
                     g_pendingNotes.clear();
+                    g_pendingReleases.clear();
                 }
                 spdlog::info("ocarina: OoT's ocarina out (d-pad left): our screen up");
             }
@@ -561,6 +705,7 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
             {
                 std::lock_guard lock(g_inputMutex);
                 g_pendingNotes.clear();
+                g_pendingReleases.clear();
             }
             g_closes = 0;
             Sound("ui_open", false);
@@ -572,8 +717,8 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         return;
     }
     if (!player || !loaded) {
-        // the wait menu pauses the game: the Sun's Song keeps waiting through it
-        if (s.phase != Phase::kSunWaiting && s.phase != Phase::kSunWaitOpen) {
+        // a menu pauses the game: the Sun's Song's time-lapse goes on after it
+        if (s.phase != Phase::kSunLapse) {
             Close("not loaded");
             return;
         }
@@ -586,15 +731,17 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
                 // OoT's ocarina: OoT plays the notes (its own sound); they are mirrored onto the staff here, and a
                 // learned song on them goes on here at once (OoT's song lock report then finds this song going and
                 // is skipped; it is the only route when OoT doesn't get the notes)
-                std::string notes;
+                std::string notes, releases;
                 {
                     std::lock_guard lock(g_inputMutex);
                     notes.swap(g_pendingNotes);
+                    releases.swap(g_pendingReleases);
                 }
                 const std::uint32_t known = itemmenu::LearnedSongs();
                 for (char n : notes) {
-                    // its note here too (2026-11-29: "ocarina inputs track but there is no audio in skyrim for it")
-                    if (const char* snd = NoteSound(n)) Sound(snd, false);
+                    // its note here too (2026-11-29: "ocarina inputs track but there is no audio in skyrim for it"),
+                    // held while its button is
+                    if (const char* snd = NoteSound(n)) NoteOn(n, snd);
                     s.played.push_back(n);
                     if (s.played.size() > 8) s.played.erase(0, s.played.size() - 8);
                     for (std::size_t k = 0; k < g_songs.size(); ++k) {
@@ -602,16 +749,15 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
                         if (sg.notes.empty() || s.played.size() < sg.notes.size() || !((known >> sg.bit) & 1)) continue;
                         if (s.played.compare(s.played.size() - sg.notes.size(), sg.notes.size(), sg.notes) != 0) continue;
                         if (!g_settings.ootSongs || sg.effect.empty()) continue;
-                        s.song = static_cast<int>(k);
-                        if (g_settings.ootSongSound) {
-                            Sound("ui_success", false);
-                            Sound(sg.sound, true);
-                        }
-                        SetPhase(Phase::kSong);
+                        StartSong(static_cast<int>(k), g_settings.ootSongSound);
                         spdlog::info("ocarina: {} played on OoT's ocarina (its note buttons, seen here) -> {}", sg.id, sg.effect);
                         break;
                     }
                     if (s.phase == Phase::kSong) break;
+                }
+                if (s.phase == Phase::kPlaying) {
+                    for (char n : releases) NoteRelease(n);
+                    NoteBend();
                 }
                 break;
             }
@@ -625,18 +771,22 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
             const float mag = std::hypot(rx, ry);
             if (mag > 0.7f && !s.stickHeld) {
                 s.stickHeld = true;
-                QueueNote(std::abs(rx) > std::abs(ry) ? (rx > 0 ? '>' : '<') : (ry > 0 ? '^' : 'v'));
+                s.stickNote = std::abs(rx) > std::abs(ry) ? (rx > 0 ? '>' : '<') : (ry > 0 ? '^' : 'v');
+                QueueNote(s.stickNote);
             } else if (mag < 0.35f) {
+                if (s.stickHeld && s.stickNote) QueueRelease(s.stickNote);  // stick back: the note ends
                 s.stickHeld = false;
+                s.stickNote = 0;
             }
-            std::string notes;
+            std::string notes, releases;
             {
                 std::lock_guard lock(g_inputMutex);
                 notes.swap(g_pendingNotes);
+                releases.swap(g_pendingReleases);
             }
             const std::uint32_t known = itemmenu::LearnedSongs();
             for (char n : notes) {
-                if (const char* snd = NoteSound(n)) Sound(snd, false);
+                if (const char* snd = NoteSound(n)) NoteOn(n, snd);
                 s.played.push_back(n);
                 if (s.played.size() > 8) s.played.erase(0, s.played.size() - 8);
                 for (std::size_t k = 0; k < g_songs.size(); ++k) {
@@ -647,70 +797,72 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
                         spdlog::info("ocarina: {} played, but Link hasn't learned it", sg.id);
                         continue;
                     }
-                    s.song = static_cast<int>(k);
-                    Sound("ui_success", false);
-                    Sound(sg.sound, true);
-                    SetPhase(Phase::kSong);
+                    StartSong(static_cast<int>(k), true);
                     spdlog::info("ocarina: {} recognised", sg.id);
                     break;
                 }
                 if (s.phase == Phase::kSong) break;
             }
+            if (s.phase == Phase::kPlaying) {
+                for (char n : releases) NoteRelease(n);
+                NoteBend();
+            }
             break;
         }
         case Phase::kSong: {
             const auto& sg = g_songs[s.song];
-            // the melody plays first; warp songs (17-21 s, orchestrated) warp a few seconds in, the music going on
-            const float wait = sg.effect == "warp" ? 4.0f : std::min(sg.seconds, 6.5f) + 0.3f;
-            if (PhaseT() >= wait) Effect(player, sg);
+            // the chime, then the whole song played back, then its effect (StartSong); warp songs (17-21 s, the
+            // replay running on into the warp music) warp as that music starts, the music going on
+            if (!s.replayStarted && PhaseT() >= kReplayDelay) {
+                s.replayStarted = true;
+                if (s.songSound) {
+                    const bool skyrim = Sound(sg.sound, true).IsValid();
+                    spdlog::info("ocarina: {} replay {} ({:.1f} s; effect at {:.1f} s{})", sg.id, sg.sound, sg.seconds,
+                                 EffectAt(sg), skyrim ? "" : "; Skyrim's audio didn't take it, PlaySound fallback");
+                }
+            }
+            if (PhaseT() >= EffectAt(sg)) Effect(player, sg);
             break;
         }
         case Phase::kSunPanUp: {
             const float t = std::clamp(PhaseT() / 1.6f, 0.0f, 1.0f);
             const float e = t * t * (3.0f - 2.0f * t);
             g_lookActive = true;
-            g_look = s.lookFrom + (-1.25f - s.lookFrom) * e;  // Skyrim look angle: negative = up
-            if (t >= 1.0f) SetPhase(Phase::kSunWaitOpen);
+            g_look = s.lookFrom + (kSkyLook - s.lookFrom) * e;  // Skyrim look angle: negative = up
+            if (t >= 1.0f) SetPhase(Phase::kSunLapse);
             break;
         }
-        case Phase::kSunWaitOpen: {
-            auto* ui = RE::UI::GetSingleton();
-            if (ui && !ui->IsMenuOpen(RE::SleepWaitMenu::MENU_NAME)) {
-                if (!s.waitAsked) {
-                    s.waitAsked = true;
-                    RE::SleepWaitMenu::ToggleOpenMenu(false);  // Skyrim's own wait menu (not sleeping)
-                }
-                if (PhaseT() > 1.5f) {  // refused (enemies nearby, ...)
-                    Say("You can't wait right now.");
-                    spdlog::info("ocarina: Sun's Song: Skyrim wouldn't open its wait menu");
-                    SetPhase(s.outdoors ? Phase::kSunPanDown : Phase::kDone);
-                }
+        case Phase::kSunLapse: {
+            if (s.outdoors) {  // the camera stays on the sky while the sun runs
+                g_lookActive = true;
+                g_look = kSkyLook;
+            }
+            const float remain = SunHoursLeft();
+            const bool passed = remain > s.lastRemain + 1.0f;  // wrapped past the target hour
+            s.lastRemain = remain;
+            if (passed || remain < 0.01f || PhaseT() > s.lapseSecs + 20.0f) {  // there (or a 20 s cap: paused?)
+                RestoreTimescale();
+                s.lapseOn = false;
+                const float now = RE::Calendar::GetSingleton() ? RE::Calendar::GetSingleton()->GetHour() : -1.0f;
+                spdlog::info("ocarina: Sun's Song: {:.2f} h after {:.1f} s (wanted {:.0f}:00){}", now, PhaseT(), s.sunTarget,
+                             PhaseT() > s.lapseSecs + 20.0f ? "; 20 s cap" : "");
+                SetPhase(s.outdoors ? Phase::kSunPanDown : Phase::kDone);
                 break;
             }
-            auto menu = ui ? ui->GetMenu(RE::SleepWaitMenu::MENU_NAME) : nullptr;
-            if (menu && menu->uiMovie && menu->fxDelegate) {
-                menu->uiMovie->SetVisible(false);  // the sky is the show
-                RE::GFxValue hours(static_cast<double>(s.waitHours));
-                menu->fxDelegate->Callback(menu->uiMovie.get(), "OK", &hours, 1);  // what the menu's OK does
-                spdlog::info("ocarina: Sun's Song: waiting {} h", s.waitHours);
-                SetPhase(Phase::kSunWaiting);
-            }
-            break;
-        }
-        case Phase::kSunWaiting: {
-            auto* ui = RE::UI::GetSingleton();
-            if (!ui || !ui->IsMenuOpen(RE::SleepWaitMenu::MENU_NAME) || PhaseT() > 40.0f) {
-                if (ui && ui->IsMenuOpen(RE::SleepWaitMenu::MENU_NAME)) RE::SleepWaitMenu::ToggleOpenMenu(false);
-                spdlog::info("ocarina: Sun's Song: wait over");
-                SetPhase(s.outdoors ? Phase::kSunPanDown : Phase::kDone);
-            }
+            // the rest of the hours over the rest of the time: game seconds per real second, eased off near the end so
+            // it stops on the hour (at least Skyrim's own 20 left)
+            const float left = std::max(s.lapseSecs - PhaseT(), 0.3f);
+            const float scale = std::max(remain * 3600.0f / left, 20.0f);
+            if (!s.lapseOn) spdlog::info("ocarina: Sun's Song: time-lapse, timeScale {:.0f}", scale);
+            s.lapseOn = true;
+            SetTimescale(scale);
             break;
         }
         case Phase::kSunPanDown: {
             const float t = std::clamp(PhaseT() / 1.4f, 0.0f, 1.0f);
             const float e = t * t * (3.0f - 2.0f * t);
             g_lookActive = true;
-            g_look = -1.25f + (0.0f + 1.25f) * e;
+            g_look = kSkyLook * (1.0f - e);
             if (t >= 1.0f) {
                 g_lookActive = false;
                 SetPhase(Phase::kDone);

@@ -3128,3 +3128,484 @@ lake), falls to y -60, and the game's void-out puts him back on the saved spot e
   work/yl30/old_1998). build_assets.py: --child 1998 now also dumps the mod's romfs/Tex textures over the export.
 - Deployed (Skyrim and Longshot closed) into mod/ and OoT Bridge (test): linkchild_oot.nif 984746df + .json, the 5
   textures (backups *.before-yl30). Not seen in game.
+
+## 2026-11-29 - Navi brighter outdoors again; only indoors smaller
+- User after the dimmer build (night, outdoors): "now navi isnt bright enough she looks flat again" - a uniformly white
+  body disc with a thin fur ring, barely any halo.
+- navi.nif back to big outdoor sprites (core 0.065 m x2.2, glow 0.22 x1.4, aura 0.55 x0.5, glint 0.32 x0.9); her body
+  emissive 2.0 -> 1.1 and 30% white (was 55%), so it sits below the core and the core's falloff reads as depth.
+- Plugin: the halo shrinks only indoors (new NaviIndoorSize=0.7, eased with the indoor factor). Defaults
+  NaviLightRadius 250, NaviLightStrength 1.4, NaviGlow 1.0, NaviIndoorGlow 0.5, NaviIndoorLight 0.5, NaviIndoorRadius
+  0.7 (indoors: light 175 units at 0.7 strength).
+- Deployed (Skyrim closed): DLL md5 bc11a57fffa5 (.before-navibright; DLL+PDB in work/crash_builds/bc11a57fffa5), navi.nif
+  (.before-navibright) + textures, INI values in the deployed INI. Not tested in game.
+
+## 2026-11-29 ~02:55 - Young Link's arms splayed (my clavicle drop); OoT's live item vs the bridge's RT pick
+- User (screenshot: young Link, arms out sideways): "young link now doing this weird pose and then raises his hands over
+  his head when using the boomerang"; "the only time young link plays the proper animations is when that item is also
+  equipped in oot"; "consider making a quick menu like in oot using RB, whatever gear item is selected in the skyrim
+  side should be auto equipped on the oot side".
+- Round 16 dropped the clavicle tracks of every Child_ clip; the arm tracks expect them, so the boomerang's throw /
+  catch / hold splayed his arms. Now only the Child_Sling_ clips lose them (where the jerk was).
+- The second point matches the Biggoron finding: the reader writes OoT's RT item (GameData Enum, read back) and OoT's
+  HUD data follows, but OoT Link's live tool apparently stays what OoT's own menu last equipped, so OoT plays that
+  tool's moves. Not fixed: needs finding what OoT's own equip does beyond GameData.
+- Deployed (Skyrim closed): DLL f95cba623dda. Not tested.
+
+## 2026-11-29 ~03:10 - Item get for a new ingredient; crop pickups made visible
+- User: "make link do his discover animation and play the song like its configured for key items the first time link
+  picks up a new ingredient".
+- item_get.inl: an INGR added to the player while following that isn't in this save's found list gets the key item
+  get (Evt_Get pose, the item over his head, BGM_ItemGet_Medium; child Link no pose) - any route: crop pickups,
+  harvesting by hand, looting. Marked found in the event sink (MarkSeen), so it's once per ingredient per save. Several
+  new ones within 1.5 s (a chest after its menu closes) play one item get, the rest only marked found. Queue cap 8 -> 32.
+- Found list in the co-save: record 'INGS' v1 (count + FormIDs, resolved on load; a removed plugin's drop out),
+  through epona_horse.inl's callbacks (the plugin's one co-save, unique ID 'OOTB': OnSave/OnLoad/OnRevert now also call
+  itemget::SaveSeen/LoadSeen/RevertSeen; Epona's own record untouched). A save without the record is seeded once
+  loaded from ingredients in the inventory and ones with a known effect (IngredientItem::gamedata.knownEffectFlags), so
+  old saves don't fanfare things Link already had. Nothing counts as new before the seed.
+- oot_drops.inl SpawnItem: the crop's model now through itemmodels::LoadSkyrimModelCopy (Skyrim models' fade root ->
+  plain node; with LoadModelCopy they may have been invisible on Link's root, as the nocked arrow was 2026-11-28).
+- plugin.cpp: #include <unordered_set>.
+- Deployed (Skyrim closed): DLL 791EBE2E10D013290C345AFE6A071E94 (DLL+PDB in work/crash_builds). Not tested in game.
+
+## 2026-11-29 ~04:30 - Riding: the remake's rider clips, Skyrim's horse camera on the right stick
+- User (03:52 ride): "links riding animation doesnt fit the horse looks messed up and moves side to side on the horse";
+  "still cannot control camera when on horse". Log: steering now works (Skyrim's own stick turn), gallop, A dismount
+  ("engine dismount found") and an auto jump too; the right stick was read (rx up to -0.71) but freeRotation writes did
+  nothing to HorseCameraState.
+- Camera: plugin.cpp's input hooks refused every pad event to Skyrim's LookHandler while OoT has the pad. New
+  g_padLookWhileRiding (set by epona_ride.inl while Epona's steering rides, EponaCamera=1): the LookHandler hook lets
+  gamepad events through, so Skyrim's horse camera turns with the right stick itself (LookHandler::ProcessThumbstick in
+  1.7.104 copies the raw stick into PlayerControlsData.lookInputVec - disassembled vtable 208710[4]). The freeRotation
+  pan / recentre code is gone; INI EponaCameraTurnDeg / InvertY / Recenter removed.
+- Rider: the model copied Skyrim's riding animation bone by bone (ApplySkyrimPose). The remake's rider set is in
+  romfs Model/Player_Adult_02_H_Animation.anim.bfres.zs (not extracted before; now in build_assets LINK_ANIM_FILES):
+  Horse_Wait, Horse_Move_Gear_1/2/3/Top, Horse_Move_Back, Horse_Wait_Curve_L/R_Loop, Horse_Jump_Gear_Top,
+  Horse_Free_Fall_Ed - the same frame counts as Epona's gaits (68/48/34/30/80/48/100), Root ~1.77-1.82 m above the
+  horse's ground point. Sampled (AnimSample -> work/link_horse_anims.json, merged into link_climb_anims.json), added
+  to bake_link_anims.py CLIPS: OoTBridgeLinkAnims.bin 41 -> 51 clips, same 348 bones.
+- New src/rider_pose.inl (rider::Pose, called instead of ApplySkyrimPose once the sit state is kRidingMount; getting
+  on / off stay Skyrim's): bind pose + the rider clip on every tracked bone (0.25 s crossfade). On Epona with her
+  model (epona_horse.inl, another session's; read through a small eponahorse::RiderSync added after its include in
+  plugin.cpp) Link plays the rider clip matching hers at her phase and size; on other horses the clip from the horse's
+  speed (< 170 / 330 / 560 u/s gears, back, turn on the spot, air). Placement: model turned to the horse's heading; the
+  rest Root (Horse_Wait frame 0) measured through the node chain and put on the saddle - Epona's rest Root at her size,
+  or the Skyrim horse's SaddleBone measured once per horse in its own frame (no double bob). INI EponaRiderClips,
+  EponaRiderHeight, EponaRiderForward. Log lines "rider:".
+- Deployed (Skyrim closed): DLL 82db37929aa6 (work/crash_builds), OoTBridgeLinkAnims.bin (51 clips), INI keys edited
+  in place in both INIs (the Epona-model keys left alone); backups *.before-rider. Built clean; not tested.
+
+## 2026-11-29 ~04:10 - Safe field: no Stalchildren / Guay flocks from the scene's auto-placement manager
+User: "child link enemies are still appearing in the safe field, specifically skull enemies".
+- Cause: make_safe_field.py strips placed actors only (StalchildAutoPlacementArea, GuaySpawnPosAnchor and every
+  ForbidAutoPlacementArea* went with them), but the remake also spawns enemies around Link from a per-scene manager:
+  romfs/Banc/GameBancParam/HyruleField_<Age>.game__banc__GameBancParam.bgyml, key EnemyAutoPlacementParams (child:
+  Enemy_Stalchild = up to 3 at once 6 m away, a Big one after 10 kills; adult: Enemy_Stalchild_Adult,
+  Enemy_Stalchild_Big_Adult, Enemy_Guey_HyruleField_Adult, Enemy_Guey_LakeHylia_Adult). Params live in
+  romfs/Scene/Component/AutoPlacementMgrParam.
+- tools/make_safe_autoplacement.py writes both ages' GameBancParam with that list empty (adult inherits from child via
+  $parent, so both get an explicit []); untouched round trip checked equal first. The AutoPlacementMgrParam files stay
+  vanilla, so other scenes keep their enemies. Added to build_assets.py s_safe_field.
+- Installed into <game>/mods/OoTBridge Safe Field/romfs/Banc/GameBancParam (OoT was running: needs a Longshot restart).
+  Not tested in game; Stalchildren only spawn at night, so the check is a night in the child field.
+
+## 2026-11-29 ~04:20 - OoT now takes the bridge's item picks: a pause nudge after each write
+- User: OoT's own RT icon doesn't change when an item is picked in the Skyrim menu; in OoT the item button is RB.
+- tools/gamedata_watch.py (new, read-only): prints every Bool / Int / Enum / String64 record that changes, by name. Its
+  first run read Enums at +0x34 (the next record: Enum records are 0x38 bytes, value hash at +0x1C, copy +0x20 - the
+  reader's own write offsets were right); fixed. Names found by hashing: PlayerStatus.EquipArmor / EquipOcarina /
+  EquipBoot (String64); the RT Enum (#59, hash 3157446180) still unnamed.
+- Live, read-only: after the user equipped Light Arrow then Megaton Hammer in OoT's menu, RT #59 read Hammer - OoT's
+  menu saves Link's live item to the same record the reader writes. Targeted writes (tag + value count checked, read
+  back): RT := Bow -> OoT's RB stayed Hammer until its pause menu was opened and closed, then showed Bow (user). RT :=
+  Hammer, then Sequence_GamePauseRequestCount 0 -> 1 -> 0 (0.4 s, read back) with no menu -> RB showed Hammer (user).
+- Reader: ItemWatch._apply_live pulses the pause request counter 0 -> 1 -> 0 (0.3 s; only from 0; value + copy, tag
+  checked, read back; put back to 0 on any failure) after a successful RT item write, EquipWeapon write (the Biggoron
+  swap: whether OoT takes the sword this way too is untested) and EquipBoot write. Reader restarted (tab c16; the one
+  running since 03:32, started outside this session, was stopped first).
+- The overlays added for "the bow animation" (child stick / bombs / boomerang) came from OoT playing its old item's
+  moves; with OoT now holding the picked item they may be redundant. Not tested in game.
+
+## 2026-11-29 - Hookshot flight: the remake's Hook_Move set, by slope (up a wall: Hook_Move_U90)
+
+User: "link only ever plays the forward animation when being moved by the hookshot i need link to play a better animation
+when going upward like the one in oot". The 2026-11-28 note "the remake has no clip for being pulled" was wrong: the
+*_Hook clips sampled then are only the suffix ones; the remake's own pull set is Hook_* in
+Player_Adult_02_H_Animation.anim.bfres - Hook_Move (+_U45 _U90 _D45 _D90), Hook_Move_St, Hook_Move_Ed / _Air_Ed /
+_Cliff_Ed / _Climb_Ed / _Ladder_Ed at the same five angles, Hook_Aim, Hook_Shoot, Hook_Return, Hook_Catch.
+- Sampled into work/link_hookmove_anims.json (own file; bake_link_anims.py SRC_HOOKMOVE), baked 11 clips: Hook_Move x5,
+  Hook_Move_Ed x5, Hook_Move_Cliff_Ed_U90. OoTBridgeLinkAnims.bin 51 -> 62 clips (all old ones kept, checked).
+- FK of the clips (root x/z dropped as Overlay does): Hook_Move holds the hookshot ~0.8 m up and trails the body behind;
+  U90 has the hookshot 0.70 m up, body hanging under it (toes -1.26 m), 0.3-0.5 m toward the wall. Hook_Move_Ed ends
+  standing at the origin; Cliff_Ed_U90 ends standing with the soles 0.23 m over it.
+- item_tools.inl: g_pull.pitch (slope from -> to at the bite); PullPitch (90 deg while reeled up a wall);
+  PullAnim: stage 0 and 3 -> kPullClipMove, new stage 4 (after the lift) -> kPullClipCliffUp over 0.5 s (player rises to
+  topZ - 16 in the first 40 %, forward onto the top from 30 %), then its last frame fades 0.2 s. The lift -> stage 4
+  hand-off moves the player up kPullLiftBody (71 u) as the body raise drops, so the model doesn't jump. A plain pull now
+  lands with Hook_Move_Ed (was Wall_Hit_Hook 40-53). Hanging/dropping (Wall_Hit_Hook) and the old ledge climb
+  (Cliff_Climb_Ed_Hook) unchanged.
+- item_models.inl PoseOverlay: the two nearest of the five angles blended by the slope (eased 0.1 s); the body raised on
+  Root by 0 / 0 / 0 / 50 / 71 u (D90..U90) so the hookshot sits at Link's hands; the landing lowers it over the tail.
+- Built; DLL + anims deployed to "OoT Bridge (test)" (previous in %TEMP%\*.before-hookmove). Not tested in game.
+
+## 2026-11-29 - Ocarina: notes as the remake plays them, and the song replayed before its effect
+
+Asked (via the main session): the ocarina's notes in Skyrim should sound exactly as in OoT (samples, pitch per note,
+length/attack/release, the stick's bend, volume), and a correct song should be played back in full, as OoT does, before
+its effect.
+- What the remake does, read from the user's own romfs: the notes are Stream/Ocarina_{D,F,A,B,HighD}.bwav (48 kHz
+  mono, 7.2 s, no loop; f0 596 / 700 / 895 / 1001 / 1191 Hz - the same five pitches the plugin already used). The
+  SLink2 file (slink2.Product.111.bslnk, XLNK v0x22; decoded by hand: PDT at 0x3960, asset params at 0x42F8, direct
+  values at 0x80110) has the user with the 112 ocarina asset calls: "Ocarina_<note>" plays Ocarina_<note> in group
+  OcarinaPlaying on bone Performer_Head, Volume and Pitch unset (1.0), **StopFrame 3** (a 3-frame fade when the note
+  stops); "System_Ocarina_<note>" is the same sound in group SystemDefault. Each song is **"Melody_<song>" ->
+  Ocarina_<song>** (also default volume/pitch): that recording is OoT's replay, the melody with its accompaniment
+  (5-11 s; a warp song's runs on into its warp music, 17-21 s). The remake ships the chromatic notes Ocarina_LowB ...
+  Ocarina_HighF - exactly three semitones either side of the five notes, the room the N64's sharp/flat (+-1) and stick
+  bend (+-2) need - but no bend parameter was found in SLink2 and the remake's text never mentions one, so its own bend
+  isn't confirmed.
+- Before: notes were cut to 0.75 s with a 0.12 s fade at export, several could ring at once, and a button's release did
+  nothing. On OoT's ocarina (the main route) a correct song played nothing here (OoTSongSound=0), and where it did, the
+  replay started with the chime and the effect came at most 6.8 s in (Zelda's Lullaby's replay runs 9.3 s).
+- tools/export_ocarina.py: notes exported whole (7.2 s). OoTBridgeOcarina.json gets "replay" per song - when the effect
+  comes: where the recording's level last stands above 10% of its peak; for a warp song, where its warp music starts
+  (largest level jump 2.5-8 s in). Measured: Zelda 9.30, Epona 6.70, Saria 5.05, Sun 3.90, Time 9.20, Storms 4.00,
+  Minuet 3.60, Bolero 5.80, Serenade 4.00, Requiem 6.00, Nocturne 5.35, Prelude 4.00 s. Re-run on the user's files
+  (mod/, not in git).
+- src/ocarina.inl: one note voice (NoteOn / NoteRelease / NoteOff): a new note cuts the last, a note sounds while its
+  button is held (OoT's note buttons from OoTNoteButtons, or A / d-pad / right stick on the Skyrim-side ocarina) and
+  stops with FadeOutAndRelease(100 ms) = StopFrame 3 at 30 fps. Bend (NoteBend): the left stick's Y bends the held note
+  up to +-2 semitones at 0.8 tilt (0.1 dead zone) through BSSoundHandle::SetFrequency - OoT's N64
+  AudioOcarina_BendPitchTwoSemitones; the stick is only read, OoT still gets it. Songs (StartSong): the success chime at
+  once (held note cut), the replay 0.7 s later (kReplayDelay: the chime's loud part; the remake's own gap not measured),
+  the effect at kReplayDelay + replay. A finished song's recording now plays out after the screen closes (a warp song's
+  music used to be cut ~8 s in); other closes still stop it.
+- plugin.cpp / INI: OoTSongSound default 1 (OoT's own sound isn't heard in Skyrim), new [Ocarina] OcarinaBend=1. The INI
+  parser's else-if chain hit MSVC's nesting limit (C1061) with one more key: OcarinaBend is read before the chain.
+- Not done: sharps/flats (N64: R up / Z down a semitone) - the remake's buttons for them aren't known, and OoT's L/R are
+  notes under the Normal key assign.
+- Not tested in game.
+
+## 2026-11-29 ~04:20 - RB quick select (the remake's ShortCut carousel); no "Talk" prompt for enemies
+- Handed over by the "Passthrough method attempt" session: "can you make an RB menu for skyrim like in OOT so it works
+  better", "whatever gear item is selected in the skyrim side should be auto equipped on the oot side".
+- Remake reference: ShortCut_01 / PaShortCutSlideList_00 / PaItemBtn_00 (a horizontal slide list of item buttons,
+  the cursor fixed in the centre with arrows, the name below, the screen dimmed; ShortCutCursorLine/Glow).
+- item_menu.inl: RB (0x200) while following with the grid closed (Skyrim doesn't get it meanwhile) opens the quick
+  select; left stick / d-pad slides it (a carousel, wraps); letting go of RB or A chooses, B cancels. Choosing goes
+  through the new ChooseCell (the grid's choice code, shared): the reader's "put <value> on RT" request (which now
+  pulses OoT's pause so OoT swaps the live item), Skyrim-side potions / scrub seed as before. WantsPad() includes it,
+  so OoT's input is held while it is up. Grid choice unchanged in behaviour (plus: re-choosing the RT item while a
+  Thu'um is on RT takes RT back).
+- menu_ui.inl: QuickCount / QuickCell / QuickIndexOf (owned Items-page cells + the potion cells, in cell order),
+  DrawQuick (dimmed screen, item boxes 380 units every 480, centre 1.1x with the qs cursor, gold glow on the RT item,
+  counts, the Skyrim bow's icon via BowSwap, name / age note, "Quick Select", RB Select / B Back).
+- oot_hud.inl: the remake's RB tag over the RT box with two page dots each side (the box stays "RT": use = RT, select
+  = RB, as the remake's HUD).
+- make_oot_menu.py: "qs cursor" (ShortCutCursorGlow+Line), "page on/off" (SortPage), L hud.rb / qs.*.
+- plugin.cpp FindInFront (user: "dialogue showing a talk prompt for enemies it should not do that"): living actors
+  hostile to the player or in combat with him are skipped (no prompt, A doesn't talk to them); the dead still searchable.
+- Built clean; deployed with Skyrim closed: DLL, menu.dds, OoTBridgeMenuUI.txt (backups *.before-quickselect). NOT
+  tested in game. Unknown: whether OoT's own RB quick select reacts to the opening press before kWantsPad holds it
+  (OoT's stick is held, so its own cursor can't move; the reader's write lands after RB's release).
+
+## 2026-11-29 - Thighs through the vestless tunic: skirt lift for leg swings OoT didn't make
+- User (screenshot, adult Link walking up a slope, Simple Tunic): "links legs ... are clipping through the tunic when
+  moving" - the raised thigh comes out through the skirt front just below the belt.
+- Offline reproduction (work/simpletunic/clip_eval.py: OoT clip or a raised thigh on the bind skeleton, the plugin's
+  cloth solver via tools/cloth_sim_oot.py, LBS of pants + skirt, z-buffer renders): OoT's Move_Run/Move_Walk key the
+  skirt's top ring (Ph_SkirtAdult_1_*, up to ~70 deg) and the cloth's reference mesh follows them - with those keys the
+  front rides over the thigh; without them (or for a thigh swing beyond the clip) the thigh pokes through, as in the
+  screenshot. The cloth's thigh capsules alone can't push the 118-particle skirt out. The stock/overhaul Hood_B did
+  the same; the vest covered it.
+- Live check (autopilot run on the safe field + tools reading Local\OoTBridge_Pose_v1, work/simpletunic/read_pose.py):
+  the stream carries the keyed lift (Ph_SkirtAdult_1_Front up to 78 deg while running). So OoT's own steps are fine;
+  the gap is footplant's IK on slopes (and mantle/swim/item overlays) bending a thigh with no skirt keys.
+- plugin.cpp skirtlift: Capture() records each thigh's forward swing (model frame, from the locals) right after the
+  streamed pose is applied; Apply() after footplant turns the ring-1 bones (adult Ph_SkirtAdult_1_*, child
+  Ph_Skirt_1_*) about Link's side axis by gL*dL + gR*dR (extra swing beyond OoT's, forward part only; gains fitted to
+  OoT's run/walk keys, rms ~5 deg: front panels 0.9 own thigh / -0.2 other, centre 0.41 each, sides 0.12 / -0.4, back
+  -0.45 each; clamp -60..75 deg), before the cloth step. Offline with this lift: thigh raised 65 and 85 deg stays
+  under the skirt. INI SkirtLift=1 (repo + deployed). ClothOoT/SkirtLift/ClothExtraDamping parsing moved into
+  ParseClothKey (the settings else-if chain hit MSVC's C1061 nesting limit).
+- Deployed (Skyrim closed): DLL 06a83cf72e20 (.before-skirtlift; DLL+PDB in work/crash_builds/06a83cf72e20; built from
+  the shared tree, other sessions' current source included). Not tested in game.
+
+## 2026-11-29 ~05:00 - Two-hander shown twice; child switch black screen again
+- User (screenshot, adult with a greatsword): "when switching too a 2h weapon, it show a duplicate of that weapon in links
+  hand"; "switching to child link is giving oot a black screen again".
+- Duplicate: Skyrim reports a two-hander in both hands, so ShowGear also hung it as the "left-hand weapon" on Weapon_R
+  (log 04:45:59). The left-hand weapon is now skipped when it is the right hand's own weapon. Deployed (Skyrim closed):
+  DLL 26f6163135ec (backup .before-2hdup). Not tested.
+- Black screen: reader side normal (era fix done, toggle accepted, HyruleField_Child loaded, loading=False); no pause
+  pulse ran during it (the last was the sword swap before); Longshot kept presenting frames to the end of the run (log
+  ends 04:49) - a picture left dark (a fade?), as at 23:33. Cause still unknown; asked the user whether opening and
+  closing OoT's pause menu brings it back.
+
+## 2026-11-29 ~04:55 - Ocarina: the song's replay didn't play on OoT's ocarina
+
+User (tested, via the main session): "the full song playback after completing the chime isnt working".
+- Deployed DLL was the 04:23 build (has the replay code). SKSE log 04:44:35: "EponaSong played on OoT's ocarina ... ->
+  horse", effect 7.5 s later (0.7 + the old 6.8 s fallback: the deployed OoTBridgeOcarina.json was still the 11-27
+  one, no "replay"), and no "replay" line: s.songSound was false.
+- Cause: the replay was tied to OoTSongSound, and the deployed INI (a copy kept apart from the repo's, with keys the
+  repo's lacks) still has OoTSongSound=0, overriding the new default 1. The chime the user heard was OoT's own: the
+  song lock swaps OoT's success replay (Dm_SY_Ocarina E46) for a silent wait, so OoT only rings its chime.
+- Fix (ocarina.inl StartSong): the replay always plays here; OoTSongSound now means only "ring our chime too" (OoT
+  rings its own), default back to 0 in plugin.cpp and the repo INI. The replay log line says whether Skyrim's audio
+  took the sound.
+- Built 04:54 (the 04:52 DLL was another session's concurrent build, from before this fix; checked the new one has
+  the fix's log text); deployed to "OoT Bridge (test)": the DLL, OoTBridgeOcarina.json (with "replay") and the 22 ocarina WAVs
+  (full-length notes); the old ones in %TEMP%\ootbridge.before-ocarina-replay. Not tested in game.
+
+## 2026-11-29 ~05:05 - Riding: Link's sway, the spur's speed, Epona's slow gaits
+- User (04:44 ride): "epona's movement animations seems slower than they should be", "the faster function isnt working",
+  "link still moves side to side when mounted on horse". Log: rider clips ran in step with Epona's model (Horse_Wait,
+  Move_Gear_3 at 445 u/s, Move_Gear_2 at 148 u/s); one spur, "gallop on" then off after 1.6 s, no speed measured.
+- Sway (rider_pose.inl): the model hangs under the player's 3D, which Skyrim moves with its rider; it was placed from
+  horse->GetPosition() and the player's heading, mixed with the player node's world of another moment. Now its local
+  transform comes from the horse 3D node's world and the player node's world of the same moment: rotation
+  P^T * H * (OoT->Skyrim), the rest Root put on the saddle given in the horse frame (Epona's rest Root at her size, or
+  the SaddleBone as H^-1 * world). Unverified that both worlds are always from the same update.
+- Spur (epona_ride.inl): besides ActionSprintStart, the horse's SpeedMult is raised by EponaSpurBoost (0.5 = +50%,
+  of max(base, 100)) as a temporary modifier while the spur lasts (pace > 0.3), CarryWeight nudged +-0.1 so Skyrim
+  re-reads it, taken back off the same horse on spur end / Stop. 0.7 s after a spur the log says "epona: spurred:
+  <speed> u/s, horse sprinting <bool>, SpeedMult <n>".
+- Epona's gaits (epona_horse.inl, the Epona-model session's file, one number): the gear clip's rate floor 0.5 -> 0.85.
+  Her gait speeds from the bake: Gear_1 0.85 m/s (59 u/s), Gear_2 2.78 (194), Gear_3 5.6 (392), Top 8.33 (583) at
+  size 1; a Skyrim horse's in-between pace (148 u/s) played Gear_2 at ~0.7x.
+- Deployed (Skyrim closed): DLL with these (work/crash_builds), EponaSpurBoost=0.5 in both INIs; backups
+  *.before-spurboost. Built clean; not tested.
+
+## 2026-11-29 - Thighs still through the tunic on flat ground: pants slimmed under the skirt
+- User (screenshot after the skirt-lift build, flat road): "still clipping when walking and running" - a patch of the
+  thigh through the skirt's lower front near the hem.
+- Offline (clip_eval.py contact sheets, OoT's Move_Walk / Move_Run with the keyed Ph_SkirtAdult_1 lift streamed as in
+  game, the plugin's cloth): small patches near the hem in most walk frames, larger ones running - the cloth already
+  follows the remake's own motion; the thigh is simply a little fuller than the skirt's swing allows.
+- tools/export_oot_skeleton_nif.py shrink_thighs: the pants (Mt_Inner) pulled toward each Leg_1->Leg_2 axis by the
+  vertex's Leg_1 weight, 2.5 cm from y 0.64 m up, smoothstep to nothing at 0.50 m (the thigh under the hem keeps its
+  shape). Env OOTR_THIGH_SHRINK (metres, 0 = off). Sheets: 1.5 cm left specks running; 2.5 cm clean in every walk and
+  run frame. Side render: no visible change. Only Link_Inner_Shirt_Inner_Body2 changed (435 verts).
+- Deployed (Skyrim closed): linkadult_oot.nif 1cad2069 (.before-thighs; old mod/ copy work/simpletunic/backup_mod).
+  The skirt lift (DLL 06a83cf72e20) stays for slopes. Child not checked. Not tested in game.
+- 04:55 Bridge menus pause Skyrim (user: "the custom menu and quick menu should pause skyrim like it pauses oot ... an
+  option ... to make it do a slowdown instead of pause, but pause should be on by default"): item_menu.inl
+  UpdateMenuTime (start of Tick): while the grid or the quick select is up, MenuPause=1 sets Main::freezeTime (only
+  if it wasn't set; cleared after), MenuPause=2 sets BSTimer's global time multiplier to MenuSlowdown (0.25) and
+  restores the previous value, 0 leaves Skyrim alone. Keys read straight from the INI in item_menu.inl (plugin.cpp's
+  else-if chain is at MSVC's nesting limit, C1061 earlier today). The tick keeps running while frozen (TimerThread
+  queues MainThreadTick as an SKSE task once the per-frame hook is quiet 100 ms). INI [ItemMenu] MenuPause /
+  MenuSlowdown (repo + deployed). Built clean, DLL deployed (backup *.before-menupause); not tested in game.
+  Unverified: freezeTime stopping the world while the overlay and input go on (as the console's frozen time).
+- User: when it's black "the controller on the skyrim side stops tracking links movements" - OoT runs (frames
+  presented, guest frames advancing) but Link stays at the safe field's spawn (110.7, 90.6) and takes no input after
+  the toggle: OoT left in some paused / transition state. The treadmill can't teleport (no snapper), so not it.
+- Reader guards (restarted, tab c17; Longshot was closed): no pause pulse from the moment an age switch is asked until
+  25 s later (one asked for meanwhile runs after, once OoT isn't loading or in an event); the age toggle waits 3 s
+  after any pulse; for the 20 s after a switch the reader logs Sequence_IsPause / Sequence_GamePauseRequestCount /
+  loading / event whenever they change ("item watch: after the age switch: ..."), so the next black screen shows
+  whether OoT is left paused.
+
+## 2026-11-29 ~05:20 - Riding: her speed held at Epona's
+- User: "base non galloping movement feels slow, even galloping feels slower than it should be". Log (04:58 ride): full
+  stick (pace 0.97-1.0) gave 205-236 u/s - under Link's own run (~380) - where the ride before gave 445 at the same
+  pace; spurred 669 u/s (sprinting, SpeedMult 150).
+- epona_ride.inl: the fixed spur boost became a speed hold. Four times a second the horse's SpeedMult (temporary
+  modifier) is moved half the way (sqrt of target / measured, clamped 40..800) toward EponaCanterSpeed x pace (600 at
+  full stick) or EponaGallopSpeed while a spur lasts (950); CarryWeight nudged +0.1 / -0.1 by turns so Skyrim re-reads
+  it; everything taken back off the same horse when stopped / backing up / the ride ends. Not from a stand (< 40 u/s).
+  The once-a-second stick log line now has speed, target and SpeedMult. INI EponaSpurBoost -> EponaCanterSpeed,
+  EponaGallopSpeed (both INIs).
+- Seen in the same log: the turn probe chose "direct" this time (the ride before: Skyrim's own turn); both steer.
+- Deployed (Skyrim closed): DLL 6274cac40103 (work/crash_builds); backups *.before-speed. Built clean; not tested.
+
+## 2026-11-29 ~05:20 - Black screen gone; young Link's sword grip relearned; quick select vs OoT's own RB menu
+- User: "black screen fixed"; "when switching to young link weapons wont draw"; "the fast menu messed up on young link,
+  i selected slingshot as young link but in oot it selected magic beans, i then switched to the boomerang and it
+  switched to a potion".
+- Sword draw: OoT's child swings registered (hitbox live) but the reader never reported "sword out" (grip 40.8 deg off):
+  the child grip it compares with was learned at 03:49, before the pause pulse made OoT hold the save's gear (Deku
+  Shield), and a learned file was never replaced. Now every attack while the check says "away" relearns it, guarded
+  against tool poses by the remake's own grip (Wait_Sword_Shield f0, work/bridge/shield_grip_R_child.json, <= 30 deg
+  instead of 20 vs the last learned one).
+- Quick select: the plugin sent SlingShot / Boomerang and the reader wrote them (read back), but the RB press also
+  opened OoT's own quick select: OoT paused (IsPause 1, pause requests 1) and its shortcut slot 1 (Enum #65) went to
+  MagicBean, then BottleC, its pick put on as it closed; the reader's pulse was skipped (already paused). Reader: an
+  RT pick waits (<= 2.5 s, the host gives up at 3) for OoT's pause to end, then writes and pulses; shortcut slots
+  #65 / #125 changed during that pause are written back to their pre-pause values. The UI session told.
+- OoT's shortcut slot 1 still reads BottleC from the test (it read Boomerang earlier in the night); not touched.
+- Reader restarted (tab c18). Plugin unchanged. Not tested in game.
+
+## 2026-11-29 ~05:10 - Sun's Song: only one hour passed
+
+User (tested, via the main session): "sun song not functioning properly, it should pan up to the sky and then it should
+pass time to the next day or night cycle, it current only advances one hour".
+- Log 05:01:35: "Sun's Song: 3.3 h -> wait 3 h (outdoors: sky pan)" (the right target, dawn), the pan ran (Skyrim look
+  angle -0.05 -> -1.07 by 05:01:36.6, toward -1.25), "waiting 3 h" at :37.22, the wait menu closed and "wait over" at
+  :38.15 - about one in-game hour.
+- Cause: Skyrim's wait counts down PlayerCharacter sleepSeconds (Actor::AdvanceSleepWaitTick, iSecondsToSleepPerUpdate
+  per update), and the menu's "OK" fills it from the menu's own slider, which opens at 1 hour - the hours handed to
+  the "OK" callback are ignored. Nothing else adds or caps an hour.
+- Fix (ocarina.inl SetSunWait): once Skyrim's wait is running (right after "OK", or the next frames if it starts late),
+  sleepSeconds := the game seconds left to 6:00 (night) / 18:00 (day), so Skyrim's own wait runs to the hour itself.
+  Logged: the slider's seconds, the new length, and the hour when the wait ends. The pan up / down is unchanged.
+- Built ~05:10, deployed the DLL to "OoT Bridge (test)" (previous in %TEMP%\ootbridge.before-sun-wait). Not tested in
+  game; the sleepSeconds units (game seconds) come from CommonLib's note, so check the log line on the next test.
+- Slimmer (user: "go forward with making epona a bit slimmer"): export_epona_nif.py --slim (default 0.9) narrows the
+  mesh side to side (positions x 0.9, normals by the inverse squeeze); skeleton, bind pose, clips and cloth setup are
+  unchanged, so they all still fit. Before/after front view: work/epona_slim_compare.png. Redeployed epona.nif
+  (no DLL change). Not seen in game.
+
+## 2026-11-29 - Hookshot and boomerang grab OoT's pickups
+- User: "the hookshot and boomerang should be able to grab these drops current it isnt able to". They only looked for
+  Skyrim references (Grabbable); the pickups are NiNodes under Link's root (oot_drops.inl g_drops).
+- oot_drops.inl: Drop.carrier (1 claw, 2 boomerang); GrabNear(at, radius, carrier), NearestOnLine(from, dir, max,
+  radius), CarryTo(carrier, at), Deliver(carrier) -> Collect. A carried pickup skips falling, walk-in collection and
+  expiry (fresh lifetime when grabbed); if its carrier stops moving it for 0.5 s (cancelled, follow off) it falls there.
+- item_tools.inl (forward declarations of those, outside itemtools): FireHookshot aims at a pickup on the aim line
+  nearer than any item / enemy / wall (kind 4, 60 u off the line); every frame out, a pickup within 55 u of the claw
+  is grabbed and the claw reels in at once; reeled to Link, it is collected. The boomerang grabs any pickup within
+  60 u along its whole flight without turning (several per throw) and delivers them on the catch.
+- Built clean (with the other session's current oot_drops source: Skyrim-item drops in progress); DLL copied to the
+  repo mod folder; deployed to the MO2 mod once Skyrim closed (a later rebuild that still has it). NOT tested in game. Log lines
+  "tools: ... OoT pickup(s)".
+
+## 2026-11-29 ~05:30 - Sun's Song: a time-lapse on Skyrim's clock instead of the wait menu; the pan to the sky
+
+User (tested 05:14): "sun song time still not advancing like it should also the camera pans up but to to the sky".
+- Log 05:14:29: "4.0 h -> wait 2 h", "waiting 2 h" at :31.78, "wait over at 4.30 h (wanted 6:00; the wait's length was
+  never set)" at :32.71. sleepSeconds read 0 the whole time, so the ~05:10 fix never took hold; the hidden wait menu
+  closed ~0.93 s after "OK" in both tests, 0.3-1 h passed. Why the menu's wait ends there isn't known (nothing in the
+  bridge closes it: SkyrimMenuWantsPad only hands the controller over).
+- Pan: the look angle did reach -1.24 (target -1.25, 72 deg), but the wait menu paused the game the moment it got there,
+  and 72 deg in the third-person view still showed the hills.
+- Now (ocarina.inl): no wait menu. kSunLapse raises Skyrim's timeScale so the engine's own clock runs the hours to
+  6:00 / 18:00 over 2.5-5 s (2 s + 0.25 s per game hour), each frame timeScale = hours left x 3600 / seconds left (at
+  least 20), stopping on the hour; then timeScale goes back to its old value (also on any Close, and a 20 s cap). The
+  camera pans to kSkyLook -1.45 (83 deg), stays on the sky through the time-lapse, then pans down. Logged: the
+  time-lapse's timeScale, the hour reached and the restore.
+- Built ~05:30. Skyrim was running (DLL locked): copied to "OoT Bridge (test)" by a background wait once it closes
+  (previous in %TEMP%\ootbridge.before-sun-timelapse). Not tested in game.
+
+## 2026-11-29 ~05:45 - Child RT read as a spin attack; Hover Boots off lower edges; item get: child pose, gear, camera, text
+- User: "now when child link uses his gear button he automatically swings his sword whenever rt is pushed or held";
+  "hover boots arent working from certain edge heights"; item get "isnt playing correctly, he also doesnt sheathe his
+  weapons and the camera doesnt pan infront of him with text say 'you found x' like it should".
+- RT -> sword: since the pause pulse makes OoT really hold the picked item, child Link's slingshot / boomerang raise the
+  player block's hitbox flag (+0x3190) with no swing animation - the attack watch's "spin attack" - so the host drew
+  his sword, put the tool away and hit (log 05:12:39 on). Reader (child only; the adult hammer lands on that flag): a
+  hitbox with no slash / jump animation counts only within 1 s of the sword button (a spin is held and let go, or a
+  quick press); otherwise it is a tool's and ignored. Reader restarted (tab c19, while Skyrim ran; it reconnected).
+- Hover Boots: only a step with no ground within MaxStepDown hovered; a drop with ground below (the 26-unit fall rule)
+  just fell. Now a step down past kFallStartDrop asks HoverAllow too: level for the boots' second, then the fall.
+- Item get: Child_Evt_Get baked (child Evt_Get, 91 frames; .bin 63 clips - other sessions' clips included - checked 0
+  bytes over) and used for young Link (he had no pose); the gear shows sheathed while it plays; FollowCamera swings
+  the camera round to Link's front (in 0.6 s, back over the last 0.5 s); the talk window shows "You found <item>!"
+  (ootdialogue::ShowSystemLine / HideSystemLine, only when no Skyrim dialogue has the window).
+- Deployed after the user closed Skyrim: DLL 02bc49bf3a0b (rebuilt from the shared tree), .bin (63 clips); backups *.before-round17. Not tested.
+
+## 2026-11-29 ~03:25 - Pickups no longer carried along by Link's movement
+- User: "when link moves around the pickups seem to follow the same angle as link is facing".
+- Cause: the pickups (oot_drops.inl) and grass leaves (grass_cut.inl) hang under Link's root and were placed in their
+  Tick (MainThreadTick) from g_link.root->world - last frame's transform; the player then moved/turned and the root
+  with it, so each frame every pickup was shifted and turned by Link's own step/turn. The held key item
+  (itemget::UpdateHeld) is placed in LinkModelFrame, after the player update, and never had this.
+- Now: Tick keeps the physics (pop, fall, land, leaves' flight); ootdrops::PlaceAll / ootgrass::PlaceAll (new, split
+  out of Place/UpdateBurst -> PlaceBurst) run in LinkModelFrame right after UpdateLinkGear. New pickups/bursts are also
+  placed once at spawn so they never show at the root's origin. Forward declarations in plugin.cpp.
+- item_models.inl (bomb visuals, held items) already places in LinkModelFrame (itemmodels::Update at the end of
+  UpdateLinkGear): not affected.
+- Deployed (Skyrim closed): DLL F02AA3648CBBF6F04F9BB19850929ED9 (DLL+PDB in work/crash_builds). Not tested in game.
+- Locomotion (user, after testing: "epona moving in skyrim just doesnt look natural, can you port over her actual
+  movement animations from OOT?"). The test log (05:12) showed the remake's clips were already playing (14 clips,
+  size x1.06), but: ridden she ran 600 u/s and 900-950 spurred against her gallop's own ~620 (legs up to 1.5x), only
+  the straight gait loops existed (no leaning into turns, no hills, no starts/stops), gears switched by nearest speed
+  with no hysteresis, and the jump clip started late with its own 1.2 m body rise on top of the horse's jump. Also
+  "cloth: SimulationMesh_FrontHair / TopHair ... left out": the mane and forelock had no physics.
+- bake_epona_anims.py v2 ("EPNA" version 2, 10.8 MiB, 51 clips): each gait + Curve_L/R + Upslope/Downslope, starts
+  Move_Gear_0_Go / 0To2 / 0To3 (they end at Gear_1/2/3 speed), stops Move_Gear_1_Stop_F0/F12/F24, Move_Back_St/loop/_Ed,
+  Wait_Curve_L/R start/loop/end, Jump_Gear_Top and Jump_Gear_3 with take-off/landing marks (body above its first-0.4 s
+  height; Top 1.27/2.40 s, Gear_3 1.33/2.13 s) and that rise clamped off. Curve twins turn 40 (walk) to 64 deg/s.
+- epona_horse.inl: pose sources (a clip, or the gait = gear at a shared stride phase blended to its Curve twin by
+  turn rate / the twin's own and to its hill twin by climb/speed / 0.35) crossfading with smoothstep; Locomote() state
+  machine (appear, start by speed half a second ahead, gait with gear hysteresis +-12% around the geometric middles,
+  rate 0.85-1.45x, stop clip by the walk's 34-frame step phase, back start/loop/end, spot-turn start/loop/end, jump
+  from take-off fitted to ~0.8 s air, holding the landing reach until touchdown, landing + 0.45 s, falls after 1.6 s,
+  swim). Logs "epona horse: gaits ..." once and "epona horse: jump (...)" per jump. RiderSync (rider_pose.inl's hook,
+  another session's) now reads the pose source: the gait reports its gear clip and stride phase.
+- Cloth: LoadInto names the missing bones in its warning; JointIndex may append joints found late. Epona's lookup
+  falls back to GetObjectByName (with parents first) when the tree walk misses a name (Head was the common bone of the
+  two dropped pieces; why the walk missed it is not known - the log will say "cloth joint Head found by name").
+- Deployed: DLL 2602A86674E60F920C28414C6EBB03A9 (work/crash_builds/2602a86674e6; old kept as .before-eponagaits),
+  OoTBridgeEpona.bin v2. Not tested in game.
+
+## 2026-11-29 ~06:00 - Biggoron Sword: OoT swaps swords only from its equipment screen
+- User: "swapping to a 2h weapon in skyrim is still not equipping the biggoron sword in oot".
+- Log 05:14:50: EquipWeapon := Weapon_Sword_Biggoron written, read back, pause pulse "done" - OoT kept the Master Sword.
+  Live test: EquipWeapon := Biggoron (targeted, read back, adult, owned), the user opened and closed OoT's real pause
+  menu and drew the sword: still the Master Sword. So unlike the RT item (taken back from GameData on a pause), the
+  sword is only swapped by OoT's equipment screen's own equip (or a scene load: the age switch's era fix works). Record
+  put back to Weapon_Sword_Master to match.
+- The control bridge has no way to call that equip (mem read/write, press, age, teleport...), and pressing through OoT's
+  menus is ruled out, so the OoT-side swap stays undone. The Skyrim side keeps the remake's two-handed set over a
+  Skyrim two-hander (the Biggoron look); OoT's hits keep the Master Sword's reach. The reader's EquipWeapon write stays
+  (a later scene load then brings the Biggoron in).
+- User: the GameBanana mod "Hyrule Armory" (740938, PixelSage; source github.com/pixel-sage-mods/hyrule-armory) swaps
+  sword and shield from its own menu in OoT. Read (API + source, not run): its Longshot edition is an HSML code mod
+  (HSML Code Mod Loader, gamebanana 741559; a DLL with HsmlInit(const HsmlApi*, dir), a->Hook / a->HostSym / HostOf).
+  "Hyrule Armory Sync" calls the game's own equip-by-name at main offset 0xA7ACD0 (guest 0x80020000 + offset;
+  hhs_call5(c, 0xA7ACD0, pouch, nameObj, 3, 0, 0), then 0x33AC230 with 1; owned check 0x5963E0 >= 1; clear 0x33A6A40)
+  when its LB drawer closes; fixed offsets, fails closed on another build. It doesn't watch GameData and has no IPC, so
+  it can't take the bridge's requests. Possible route: an own HSML code mod (written from these facts, not its GPL code)
+  that equips on the bridge's request. Asked the user to install HSML + Hyrule Armory (Recomp edition) first as a
+  check that the offsets match their Longshot build.
+
+## 2026-11-29 - Tunic weave (the flat tunic) and adult eyelash colour
+- User (screenshot): "the actual tunic texture of links tunic is completely flat"; then "fix adult links eyelashes
+  being grey".
+- Cause 1, adult: the Simple Tunic's Hood_B has a collapsed UV0 (4558 of 5800 triangles zero-area; its real garment
+  layout is UV1, which stock models carry identical to UV0). The NIF took UV0, so the tunic sampled its AO/normal at
+  collapsed points: flat green. export_oot_skeleton_nif.read_dae now takes UV1 when UV0 is >20% zero-area and UV1 is
+  clean (logged). Other Simple Tunic / 1998 pieces have clean UV0.
+- Cause 2, both ages: the remake's cloth samples the woven tile Angin_Tile_A_* (albedo, normal, roughness, AO) through
+  ns_tex_mtx0 = 9 x 10 (adult Mt_Angin) / 7 x 7 (child Mt_Cloth, Mt_Cloth_Pants) - MatDump (fixed: null
+  ExternalFiles on these models). convert_textures stretched the tile once and never used its normal.
+  New tools/bake_cloth_tile.py bakes it into the garment layout at 4096: per texel the tile point (tile UV x tiling),
+  diffuse = tile albedo x garment AO x tile AO (mean kept), normal = garment normal + tile normal turned into the
+  garment's tangent frame (per-triangle polar part of d uv0/d uv1), UDN blend, spec from the tile roughness; 8 px
+  gutter; DXT1/DXT5 with a full mip chain. Child: garment UV0, tile UV1 (AO islands checked against both sets); adult
+  Simple Tunic: both on UV1.
+- The Simple Tunic's Mt_Angin AO still carries the removed vest's shadow (stock AO is near black under the vest; the
+  mod painted over parts) -> dark blocks on the torso. --ao-fill raises the AO to >= 0.85 inside bind box x +-0.21,
+  y 0.55-1.48 m (soft 5 cm edge); folds stay in the normal map.
+    python -I tools/bake_cloth_tile.py --dae work/simpletunic/exported/Player_Adult.Player_Adult/Player_Adult.dae --geom Hood_B_low__Mt_Angin --src work/simpletunic/adult_src --garment Mt_Angin_Player_Adult --scale 9 10 --garment-uv 1 --tile-uv 1 --ao-fill -0.21 0.21 0.55 1.48 0.85 --out <tex> --mat Mt_Angin
+    python -I tools/bake_cloth_tile.py --dae work/simpletunic/exported/Player_Child.Player_Child/Player_Child.dae --geom Head_Band__Mt_Cloth --src work/simpletunic/child_src_Player_Child --garment Mt_Cloth_Player_Child --scale 7 7 --out <tex> --mat Mt_Cloth
+    (pants: --geom Pants_Main_low__Mt_Cloth_Pants --alb Angin_Tile_A_Dark_Alb --mat Mt_Cloth_Pants)
+- Eyelashes: the adult's Eyelash_CmnTex_Chara albedo is neutral grey (0.32; the remake tints it in its shader).
+  convert_textures: Mt_Eyelashes tint='hair', shade 0.85 (new 'shade' option); the installed Mt_Eyelashes_d recoloured
+  as make_child_hair.py does the child's: the brows' colour x 0.85 (0.45, 0.34, 0.15), light/dark detail kept, no mips.
+- Renders: work/simpletunic (bind previews), torso close-up shows the weave; child's coarse blotchy tile -> fine weave.
+- Deployed (Skyrim closed) into mod/ and OoT Bridge (test): linkadult_oot.nif 252906cf (UV1 + slimmed thighs),
+  adult Mt_Angin_d/_n, child Mt_Cloth_d/_n + Mt_Cloth_Pants_d/_n (backups *.before-weave, old mod/ files in
+  work/simpletunic/backup_mod/weave), adult Mt_Eyelashes_d 0ad8e5ed (.before-lashtint). Not seen in game.
+
+## 2026-11-29 ~06:00 - OoTBridge Equip: an HSML code mod that equips swords with OoT's own routine
+- User installed HSML + Hyrule Armory (Recomp edition): its LB drawer swaps swords on this build, so the routine and
+  offsets match Longshot v3.2.0 here.
+- Live, read-only: POUCH_CELL main + 0x4C7E0D0 -> 0x84e98e28 -> pouch 0x1067be5ee8; the pouch holds inline name
+  objects { char* chars; u32 capacity; chars } (e.g. Obj_Rupee_Green, Weapon_Shield_Hylian).
+- New bridge/hsml-equip/oot_bridge_equip.c (written from scratch from Hyrule Armory's interface facts - HSML API field
+  order, the guest register context, the routine offsets, the name object - no code copied; its Longshot edition is
+  GPL, this project MIT), build.bat (MSVC x64) -> OoTBridgeEquip.dll, installed as mods\OoTBridge Equip\hsml\.
+  HsmlInit: fails closed on another build (memBase 0x100000000000 / mainBase 0x80020000), missing routines,
+  HOS_OOTBRIDGE_EQUIP=0. Creates shared memory Local\OoTBridge_Equip_v1 (magic 'OBEQ', version 1, seq, ack, result,
+  frames, name[64]); hooks a per-frame HUD function (main + 0x4E5420, where Hyrule Armory's HUD runs) and, when seq !=
+  ack, saves the whole register context, builds the name object on the guest stack below sp, calls owned-count
+  (pouch, name, 1) and, when >= 1, equip-by-name (pouch, name, 3) and the equip event (pouch, name, 1), restores the
+  context, writes result / ack. Only Weapon_Sword_* / Weapon_Shield_* names.
+- Reader: _native_equip puts the sword in that slot first (waits <= 1.5 s); the EquipWeapon write + pause pulse stays
+  as the fallback when the mod isn't running. Reader restarted (tab c20).
+- Not loaded yet: Longshot was started 05:45:57, the mod installed 05:51. Needs a Longshot restart; then hsml.log
+  should say "[OoTBridge Equip] running". Untested: the per-frame hook choice and calling a guest routine from it.

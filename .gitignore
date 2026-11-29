@@ -15,6 +15,11 @@
 /bridge/*
 !/bridge/protocol/
 !/bridge/skyrim-adapter/
+# the HSML code mod for Longshot (source + build script; the DLL is built)
+!/bridge/hsml-equip/
+/bridge/hsml-equip/*
+!/bridge/hsml-equip/*.c
+!/bridge/hsml-equip/build.bat
 /bridge/skyrim-adapter/build/
 /bridge/skyrim-adapter/*.log
 

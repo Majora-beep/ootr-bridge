@@ -94,13 +94,13 @@ int JointIndex(const std::string& name) {
 
 RE::NiPoint3 P3(const nlohmann::json& a) { return {a[0].get<float>(), a[1].get<float>(), a[2].get<float>()}; }
 
-// Load a cloth setup and tie its bones to a model's joints (JointIndex: name -> index into joints, -1 = none).
+// Load a cloth setup and tie its bones to a model's joints (JointIndex: name -> index into joints, -1 = none). JointIndex
+// may append joints it finds late (with their parents first): `joints` is read after parsing.
 bool LoadInto(State& g, const char* path, std::string label, const std::vector<RE::NiAVObject*>& joints, RE::NiNode* root,
               const std::function<int(const std::string&)>& JointIndex) {
     g = State{};
     g.tried = true;
     g.label = std::move(label);
-    g.joints = joints;
     std::ifstream f(path);
     if (!f) {
         spdlog::warn("cloth: {} not found; the old cloth springs stay", path);
@@ -131,10 +131,16 @@ bool LoadInto(State& g, const char* path, std::string label, const std::vector<R
             cl.parts.push_back(q);
         }
         bool bad = false;
+        std::set<std::string> lost;
+        auto Index = [&](const std::string& n) {
+            const int ji = JointIndex(n);
+            if (ji < 0) lost.insert(n);
+            return ji;
+        };
         for (const auto& v : c["skin"]) {
             std::vector<Infl> inf;
             for (const auto& e : v) {
-                const int ji = JointIndex(e[0].get<std::string>());
+                const int ji = Index(e[0].get<std::string>());
                 if (ji < 0) {
                     bad = true;
                     continue;
@@ -156,14 +162,14 @@ bool LoadInto(State& g, const char* path, std::string label, const std::vector<R
         for (const auto& l : c["ranges"])
             cl.ranges.push_back({l[0].get<int>(), l[1].get<int>(), l[2].get<float>(), l[3].get<float>()});
         for (const auto& s : c["shapes"]) {
-            const int ji = JointIndex(s["bone"].get<std::string>());
+            const int ji = Index(s["bone"].get<std::string>());
             if (ji < 0) bad = true;
             // off shapes stay in the list (masks are per position) with r < 0
             cl.shapes.push_back({ji, P3(s["a"]), P3(s["b"]), s["on"].get<bool>() && ji >= 0 ? s["r"].get<float>() : -1.0f});
         }
         for (const auto& b : c["bones"]) {
             Bone bn;
-            bn.joint = JointIndex(b["bone"].get<std::string>());
+            bn.joint = Index(b["bone"].get<std::string>());
             if (bn.joint < 0) {
                 bad = true;
                 continue;
@@ -183,11 +189,14 @@ bool LoadInto(State& g, const char* path, std::string label, const std::vector<R
         }
         if (bad) {
             ++missing;
-            spdlog::warn("cloth: {}: some of its bones aren't in the model; left out", cl.name);
+            std::string names;
+            for (const auto& n : lost) names += (names.empty() ? "" : ", ") + n;
+            spdlog::warn("cloth: {}: bones not in the model ({}); left out", cl.name, names);
             continue;
         }
         g.cloths.push_back(std::move(cl));
     }
+    g.joints = joints;
     g.jointCount = g.joints.size();
     g.boundRoot = root;
     g.parent.assign(g.jointCount, -1);

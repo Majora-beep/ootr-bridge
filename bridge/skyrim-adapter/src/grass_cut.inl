@@ -198,6 +198,8 @@ RE::NiMatrix3 AxisAngle(const RE::NiPoint3& a, float t) {
     return m;
 }
 
+void PlaceBurst(Burst& b, float t);  // below
+
 void SpawnBurst(const RE::NiPoint3& at, float scale, int maxBits) {
     if (!g_host || g_bursts.size() >= 12) return;
     auto* m = LoadModelCopy(kBitsNif);
@@ -240,19 +242,13 @@ void SpawnBurst(const RE::NiPoint3& at, float scale, int maxBits) {
         bit.sway = Rand(0.0f, 6.2832f);
         b.bits.push_back(bit);
     }
+    PlaceBurst(b, 0.0f);  // not at the root's origin until LinkModelFrame places it
     g_bursts.push_back(std::move(b));
 }
 
-// Each frame: fly, flutter down, shrink away at the end. false = done.
+// Each frame (Tick): fly, flutter down. false = done. Shown where they are by PlaceBursts.
 bool UpdateBurst(Burst& b, float dt, float t) {
     if (t >= kBitsLife || !b.node) return false;
-    const auto& rw = g_link.root->world;
-    const float s = rw.scale > 1e-4f ? rw.scale : 1.0f;
-    auto* n = b.node.get();
-    n->local.translate = itemmodels::WorldToRoot(b.at);
-    n->local.rotate = rw.rotate.Transpose();  // world-aligned: the clumps' offsets are world directions
-    n->local.scale = 1.0f;
-    const float shrink = t > kBitsLife - 0.4f ? std::max(0.0f, (kBitsLife - t) / 0.4f) : 1.0f;
     for (auto& bit : b.bits) {
         bit.vel.z = std::max(bit.vel.z - kBitsGravity * dt, -kBitsFall);
         const float drag = std::exp(-1.8f * dt);
@@ -265,6 +261,23 @@ bool UpdateBurst(Burst& b, float dt, float t) {
             bit.pos.y += std::sin(bit.sway * 0.7f) * 25.0f * dt;
         }
         bit.angle += bit.spin * dt * (bit.vel.z < 0.0f ? 0.5f : 1.0f);
+    }
+    return true;
+}
+
+// Placement runs in LinkModelFrame (right after the player updates, with Link's root already where it is drawn this
+// frame), not in Tick: from Tick the root's transform was last frame's, so every pickup was carried along by Link's
+// own step and turn that frame (user, 2026-11-29: "when link moves around the pickups seem to follow the same angle as
+// link is facing").
+void PlaceBurst(Burst& b, float t) {
+    const auto& rw = g_link.root->world;
+    const float s = rw.scale > 1e-4f ? rw.scale : 1.0f;
+    auto* n = b.node.get();
+    n->local.translate = itemmodels::WorldToRoot(b.at);
+    n->local.rotate = rw.rotate.Transpose();  // world-aligned: the clumps' offsets are world directions
+    n->local.scale = 1.0f;
+    const float shrink = t > kBitsLife - 0.4f ? std::max(0.0f, (kBitsLife - t) / 0.4f) : 1.0f;  // shrink away at the end
+    for (auto& bit : b.bits) {
         // the clump's parent may be the model's root node (identity) or a node under it; offsets are in its frame
         bit.obj->local.translate = (bit.pos - b.at) / s;
         bit.obj->local.rotate = AxisAngle(bit.axis, bit.angle);
@@ -272,7 +285,13 @@ bool UpdateBurst(Burst& b, float dt, float t) {
     }
     RE::NiUpdateData u{};
     n->Update(u);
-    return true;
+}
+void PlaceAll() {
+    if (!g_link.root || g_host.get() != g_link.root.get()) return;
+    const auto now = Clock::now();
+    for (auto& b : g_bursts) {
+        if (b.node) PlaceBurst(b, std::chrono::duration<float>(now - b.start).count());
+    }
 }
 
 void CutSound() {

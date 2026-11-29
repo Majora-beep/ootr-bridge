@@ -499,9 +499,13 @@ struct Drop {
     RE::TESForm* owner = nullptr;
     float worldScale = 1.0f, hover = 0.0f;
     float life = kLifetime;
+    int carrier = 0;  // on the hookshot's claw (1) or the boomerang (2): item_tools.inl moves it, Deliver collects it
+    Clock::time_point carriedAt{};
 };
 std::vector<Drop> g_drops;
 RE::NiPointer<RE::NiNode> g_host;  // Link's root the pickups hang under (kept alive: the model may be rebuilt)
+
+void Place(Drop& d, float t);  // below
 
 void Remove(Drop& d) {
     if (d.node && g_host) g_host->DetachChild(d.node.get());
@@ -534,6 +538,7 @@ void Spawn(int kind, const RE::NiPoint3& at) {
     d.vz = kPop;
     d.yaw = std::uniform_real_distribution<float>(0.0f, 6.2832f)(Rng());
     d.start = Clock::now();
+    Place(d, 0.0f);  // not at the root's origin until LinkModelFrame places it
     g_drops.push_back(std::move(d));
     Sound(kind <= kRed ? "SE_Obj_Rupee_Appear00" : "SE_Obj_DropStart00");
 }
@@ -563,7 +568,7 @@ bool SpawnItem(RE::TESBoundObject* item, int count, RE::TESForm* owner, const RE
         spdlog::info("drops: {} has no model to show; given straight away", item->GetName());
         return false;
     }
-    auto* m = LoadModelCopy(path);
+    auto* m = itemmodels::LoadSkyrimModelCopy(path);  // a Skyrim model's fade root -> plain node (else invisible on Link)
     if (!m) {
         spdlog::warn("drops: {}'s model {} not loaded; given straight away", item->GetName(), path);
         return false;
@@ -588,6 +593,7 @@ bool SpawnItem(RE::TESBoundObject* item, int count, RE::TESForm* owner, const RE
     d.vz = kPop;
     d.yaw = std::uniform_real_distribution<float>(0.0f, 6.2832f)(Rng());
     d.start = Clock::now();
+    Place(d, 0.0f);  // not at the root's origin until LinkModelFrame places it
     g_drops.push_back(std::move(d));
     Sound("SE_Obj_DropStart00");
     return true;
@@ -666,6 +672,64 @@ void Collect(RE::PlayerCharacter* p, const Drop& d) {
     spdlog::info("drops: picked up {}{}", k.count > 1 ? std::to_string(k.count) + " " : "", k.name);
 }
 
+// ---- the hookshot's claw and the boomerang (item_tools.inl; user, 2026-11-29: "the hookshot and boomerang should be
+// able to grab these drops") ----
+int GrabNear(const RE::NiPoint3& at, float radius, int carrier) {
+    int n = 0;
+    const auto now = Clock::now();
+    for (auto& d : g_drops) {
+        if (d.carrier || !d.node) continue;
+        RE::NiPoint3 mid = d.pos;  // the pickup's middle (it rests a little above the ground)
+        mid.z += 10.0f;
+        if ((mid - at).Length() > radius) continue;
+        d.carrier = carrier;
+        d.carriedAt = now;
+        d.landed = true;
+        d.start = now;  // a fresh lifetime: no blinking on the way back
+        ++n;
+    }
+    return n;
+}
+float NearestOnLine(const RE::NiPoint3& from, const RE::NiPoint3& dir, float maxAlong, float radius) {
+    float best = -1.0f;
+    for (const auto& d : g_drops) {
+        if (d.carrier || !d.node) continue;
+        const RE::NiPoint3 rel = d.pos - from;
+        const float along = rel.Dot(dir);
+        if (along < 40.0f || along > maxAlong || (best > 0.0f && along > best)) continue;
+        if ((rel - dir * along).Length() < radius) best = along;
+    }
+    return best;
+}
+void CarryTo(int carrier, const RE::NiPoint3& at) {
+    const auto now = Clock::now();
+    for (auto& d : g_drops) {
+        if (d.carrier != carrier) continue;
+        d.pos = at;
+        d.pos.z -= 10.0f;
+        d.carriedAt = now;
+    }
+}
+int Deliver(int carrier) {
+    auto* p = RE::PlayerCharacter::GetSingleton();
+    int n = 0;
+    for (auto it = g_drops.begin(); it != g_drops.end();) {
+        if (it->carrier != carrier) {
+            ++it;
+            continue;
+        }
+        if (p) Collect(p, *it);
+        Remove(*it);
+        it = g_drops.erase(it);
+        ++n;
+    }
+    return n;
+}
+
+// Placement runs in LinkModelFrame (right after the player updates, with Link's root already where it is drawn this
+// frame), not in Tick: from Tick the root's transform was last frame's, so every pickup was carried along by Link's
+// own step and turn that frame (user, 2026-11-29: "when link moves around the pickups seem to follow the same angle as
+// link is facing").
 void Place(Drop& d, float t) {
     const auto& rw = g_link.root->world;
     const float yaw = d.yaw + (kInfo[d.kind].spin ? t * 2.5f : 0.0f);
@@ -796,6 +860,19 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
     for (auto it = g_drops.begin(); it != g_drops.end();) {
         auto& d = *it;
         const float t = std::chrono::duration<float>(now - d.start).count();
+        if (d.carrier) {
+            if (now - d.carriedAt < std::chrono::milliseconds(500)) {
+                Place(d, std::min(t, d.life - kBlink - 0.1f));
+                ++it;
+                continue;
+            }
+            // the claw / boomerang went away without bringing it back (follow off, cancelled): it falls where it is
+            d.carrier = 0;
+            d.landed = false;
+            d.vz = 0.0f;
+            d.groundZ = itemtools::GroundZ(player, d.pos.x, d.pos.y, d.pos.z + 20.0f);
+            d.start = now;
+        }
         if (!d.landed) {
             d.vz -= kGravity * dt;
             d.pos.z += d.vz * dt;
@@ -819,8 +896,15 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
             it = g_drops.erase(it);
             continue;
         }
-        Place(d, t);
-        ++it;
+        ++it;  // placed by PlaceAll (LinkModelFrame)
+    }
+}
+
+void PlaceAll() {
+    if (!g_link.root || g_host.get() != g_link.root.get()) return;
+    const auto now = Clock::now();
+    for (auto& d : g_drops) {
+        if (d.node) Place(d, std::chrono::duration<float>(now - d.start).count());
     }
 }
 

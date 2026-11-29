@@ -127,6 +127,14 @@ LAYOUT = {
     "hud.count": (0.036,),                               # RT count digit height
     "hud.action": (0.865, 0.052, 0.031),                 # A prompt: centre y, bar height, text px
     "hud.rupee": (0.06, 0.93, 0.05, 0.04, 3.0),          # icon centre x y, icon size, digit height, seconds shown
+    "hud.rb": (0.021, 0.013, 0.012),                     # the RB tag above the RT box: height, gap over the box,
+                                                         # page dot size
+    # the RB quick select (the remake's ShortCut_01 / PaShortCutSlideList_00 / PaItemBtn_00), menu units
+    "qs.row": (-66, 380, 480, 440),                      # row centre y, item box, step, cursor size
+    "qs.text": (376, 80),                                # name: centre y, text px
+    "qs.arrows": (260, 150),                             # arrows beside the cursor: distance, size
+    "qs.title": (-600, 80),                              # "Quick Select" over the row: y, text px
+    "qs.hint": (602, 66),                                # button hints under it: y, text px
     # the stamina wheel (BotW / TotK / Skyward Sword style, 2026-11-29): beside Link on screen
     "hud.wheel": (0.052, 0.15, -0.02, 120, 100, 200),    # diameter, right of Link's head, down, segments,
                                                          # stamina per inner wheel, per outer ring
@@ -365,6 +373,10 @@ def sprites() -> Atlas:
     at.add("action bar", img(bar))
     at.add("navi", over(tint(load("HUDNaviIconSh_00"), (0.55, 0.8, 1.0), 0.6), load("HUDNaviIcon_Body_00")))
     at.add("num base", tint(load("NumBaseSide_00"), (0.0, 0.0, 0.0), 0.6))
+    # the RB quick select (src/menu_ui.inl, 2026-11-29): the remake's ShortCut cursor and its page dots
+    at.add("qs cursor", over(tint(load("ShortCutCursorGlow_00"), (1, 1, 1), 0.55), tint(load("ShortCutCursorLine_00"), (1, 1, 1))))
+    at.add("page on", load("SortPage_On"))
+    at.add("page off", load("SortPage_Off"))
     # the d-pad mark between the side icons: four dots round a centre, as the remake's control glyph
     s, d = 4, 64
     im = Image.new("RGBA", (d * s, d * s), (0, 0, 0, 0))

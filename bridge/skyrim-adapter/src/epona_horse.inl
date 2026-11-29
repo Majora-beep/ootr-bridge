@@ -16,6 +16,14 @@
 // how fast the horse really moves: Wait, Move_Gear_1 (walk), _2 (trot), _3 (canter), _Top (gallop), timed to the
 // clip's own speed so the hooves don't slide; Move_Back backing up, Wait_Curve_* turning on the spot, Jump_Gear_Top /
 // Free_Fall in the air, Move_Swim in water; Appear when the song calls her.
+// Her locomotion is the remake's whole set (user, 2026-11-29: "epona moving in skyrim just doesnt look natural, can you
+// port over her actual movement animations from OOT?"): the gait is one of her four gears at a shared stride phase,
+// blended toward its Curve_L/R twin by how hard she really turns (she leans and bends into the turn) and toward its
+// Upslope/Downslope twin by the ground's slope; gear changes have hysteresis and crossfade keeping the stride phase.
+// From a stand she sets off with Move_Gear_0_Go / 0To2 / 0To3 (by how fast she is accelerating), stops with
+// Move_Gear_1_Stop_F0/F12/F24 (by where her stride is), backs up with Move_Back_St/loop/_Ed, turns on the spot with
+// Wait_Curve_*/_Loop/_End, and jumps with Jump_Gear_Top / Jump_Gear_3 fitted to the Skyrim horse's real time in the
+// air (take-off and landing marks baked; the clip's own rise taken out, the horse does the real jump).
 // Her mane, forelock, tail and saddle flaps run the remake's own Havok cloth setup (romfs Phive/Cloth/
 // Animal_Horse_Epona_Adult.bphcl -> SKSE\Plugins\OoTBridgeCloth_Epona.json by tools/export_oot_cloth.py --epona),
 // through the same solver as Link's clothes (oot_cloth.inl, ootcloth::Run) after her clip pose; the plugin's
@@ -78,6 +86,7 @@ struct Clip {
     std::string name;
     std::uint32_t frames = 0;
     float fps = 30.0f, speed = 0.0f, turn = 0.0f;  // speed m/s forward, turn rad/s (OoT: + = left)
+    float mark0 = -1.0f, mark1 = -1.0f;            // a jump's take-off / landing, seconds (-1: none)
     std::vector<float> data;                       // frames x bones x 12
     float Duration() const { return frames > 1 ? (frames - 1) / fps : 0.0f; }
 };
@@ -107,8 +116,8 @@ bool LoadClips() {
     std::uint32_t hdr[3]{};
     f.read(magic, 4);
     f.read(reinterpret_cast<char*>(hdr), sizeof(hdr));
-    if (!f || std::memcmp(magic, "EPNA", 4) != 0 || hdr[0] != 1 || hdr[1] == 0 || hdr[1] > 256 || hdr[2] == 0 ||
-        hdr[2] > 128)
+    if (!f || std::memcmp(magic, "EPNA", 4) != 0 || (hdr[0] != 1 && hdr[0] != 2) || hdr[1] == 0 || hdr[1] > 256 ||
+        hdr[2] == 0 || hdr[2] > 256)
         return fail("OoTBridgeEpona.bin has an unknown layout");
     const std::uint32_t bones = hdr[1];
     for (std::uint32_t i = 0; i < bones; ++i) {
@@ -124,6 +133,10 @@ bool LoadClips() {
         f.read(reinterpret_cast<char*>(&c.fps), 4);
         f.read(reinterpret_cast<char*>(&c.speed), 4);
         f.read(reinterpret_cast<char*>(&c.turn), 4);
+        if (hdr[0] >= 2) {
+            f.read(reinterpret_cast<char*>(&c.mark0), 4);
+            f.read(reinterpret_cast<char*>(&c.mark1), 4);
+        }
         if (!f || c.frames == 0 || c.frames > 20000 || !(c.fps > 0.0f)) return fail("OoTBridgeEpona.bin is cut short");
         c.name = name;
         c.data.resize(static_cast<std::size_t>(c.frames) * bones * 12);
@@ -164,13 +177,26 @@ struct State {
     std::vector<RE::NiPointer<RE::NiAVObject>> hidden;  // the horse's geometry we culled
     float fitScale = 1.0f;
     bool fitted = false, failed = false;
-    int clip = -1, prevClip = -1;
-    float t = 0.0f, prevT = 0.0f, blend = 1.0f, rate = 1.0f, prevRate = 1.0f;
-    bool loop = true, prevLoop = true;
-    bool appearing = false;
-    float idleFor = 0.0f, airFor = 0.0f;
+    // what she is showing: the current pose source and the one it fades from
+    struct Src {
+        bool gait = false;
+        int clip = -1;          // a clip...
+        float t = 0.0f;
+        bool loop = true;
+        int gear = 0;           // ...or her gait: gear 0..3 at stride phase 0..1, leaned / tilted
+        float phase = 0.0f, lean = 0.0f, slope = 0.0f;
+        float rate = 1.0f;
+        bool Valid() const { return gait || clip >= 0; }
+    } cur, prev;
+    float fade = 1.0f, fadeTime = 0.25f;
+    enum class Mode { kIdle, kAppear, kStart, kGait, kStop, kBack, kSpot, kJump, kFall, kSwim } mode = Mode::kIdle;
+    int gear = 0, startGear = 0;
+    char spotSide = 0;
+    bool appearing = false, landed = false;
+    float idleFor = 0.0f, airFor = 0.0f, standFor = 0.0f;
+    float lean = 0.0f, slope = 0.0f, accel = 0.0f;
     RE::NiPoint3 lastPos;
-    float lastYaw = 0.0f, speed = 0.0f, turn = 0.0f;
+    float lastYaw = 0.0f, speed = 0.0f, turn = 0.0f, climb = 0.0f;  // climb: smoothed dz/dt
     bool posValid = false;
 } g;
 
@@ -184,7 +210,10 @@ RE::Actor* Get() {
 bool IsEpona(const RE::Actor* a) { return a && g.formId && a->GetFormID() == g.formId; }
 
 // ---- co-save ----------------------------------------------------------------------------------------------------
+// The plugin has one co-save (unique ID 'OOTB', these callbacks); other records ride along: item_get.inl's found
+// ingredients ('INGS', 2026-11-29).
 void OnSave(SKSE::SerializationInterface* s) {
+    itemget::SaveSeen(s);
     if (!g.formId) return;
     if (s->OpenRecord(kRecord, 1)) s->WriteRecordData(&g.formId, sizeof(g.formId));
 }
@@ -192,6 +221,10 @@ void OnSave(SKSE::SerializationInterface* s) {
 void OnLoad(SKSE::SerializationInterface* s) {
     std::uint32_t type = 0, version = 0, length = 0;
     while (s->GetNextRecordInfo(type, version, length)) {
+        if (type == itemget::kSeenRecord) {
+            itemget::LoadSeen(s, version);
+            continue;
+        }
         if (type != kRecord || version != 1 || length != sizeof(RE::FormID)) continue;
         RE::FormID old = 0, now = 0;
         if (s->ReadRecordData(&old, sizeof(old)) && s->ResolveFormID(old, now)) {
@@ -202,6 +235,7 @@ void OnLoad(SKSE::SerializationInterface* s) {
 }
 
 void OnRevert(SKSE::SerializationInterface*) {
+    itemget::RevertSeen();
     g.formId = 0;
     g.host.reset();  // the 3D she hung on belongs to the old game
     g.hidden.clear();
@@ -280,9 +314,23 @@ bool Build() {
     collect(model);
     if (C().cloth) {
         ootcloth::LoadInto(g.cloth, "Data\\SKSE\\Plugins\\OoTBridgeCloth_Epona.json", "Epona", joints, model,
-                           [&byName](const std::string& n) {
+                           [&](const std::string& n) {
+                               // the walk above, else the engine's own search by name (2026-11-29 test: the walk
+                               // missed Head, so the mane and forelock were left out; GetObjectByName finds it)
+                               std::function<int(RE::NiAVObject*)> add = [&](RE::NiAVObject* o) -> int {
+                                   const auto it = byName.find(o->name.c_str());
+                                   if (it != byName.end()) return it->second;
+                                   if (o->parent && o->parent != model) add(o->parent);  // parents first
+                                   byName.emplace(o->name.c_str(), static_cast<int>(joints.size()));
+                                   joints.push_back(o);
+                                   return static_cast<int>(joints.size()) - 1;
+                               };
                                const auto it = byName.find(n);
-                               return it == byName.end() ? -1 : it->second;
+                               if (it != byName.end()) return it->second;
+                               auto* o = model->GetObjectByName(n);
+                               if (!o || !o->AsNode()) return -1;
+                               spdlog::info("epona horse: cloth joint {} found by name", n);
+                               return add(o);
                            });
     }
     return true;
@@ -320,107 +368,326 @@ void Fit(RE::NiNode* host) {
     spdlog::info("epona horse: Skyrim saddle {:.0f} up, hers {:.0f} -> size x{:.2f}", up, mine, g.fitScale);
 }
 
-void Play(const char* name, bool loop, float rate = 1.0f, bool keepPhase = false) {
-    const int c = g_data.Find(name);
-    if (c < 0) return;
-    if (c == g.clip && loop == g.loop) {
-        g.rate = rate;
-        return;
-    }
-    float phase = 0.0f;
-    if (keepPhase && g.clip >= 0) {
-        const float d = g_data.clips[g.clip].Duration();
-        if (d > 0.0f) phase = std::fmod(g.t, d) / d;
-    }
-    g.prevClip = g.clip;
-    g.prevT = g.t;
-    g.prevLoop = g.loop;
-    g.prevRate = g.rate;
-    g.clip = c;
-    g.loop = loop;
-    g.rate = rate;
-    g.t = phase * g_data.clips[c].Duration();
-    g.blend = g.prevClip >= 0 ? 0.0f : 1.0f;
+// ---- her locomotion ------------------------------------------------------------------------------------------
+float Dur(int c) { return c >= 0 ? g_data.clips[c].Duration() : 0.0f; }
+std::string_view CurName() { return !g.cur.gait && g.cur.clip >= 0 ? std::string_view(g_data.clips[g.cur.clip].name) : ""; }
+bool ClipDone() { return !g.cur.gait && (g.cur.clip < 0 || (!g.cur.loop && g.cur.t >= Dur(g.cur.clip))); }
+
+void Switch(const State::Src& s, float fadeTime) {
+    g.prev = g.cur;
+    g.cur = s;
+    g.fade = g.prev.Valid() ? 0.0f : 1.0f;
+    g.fadeTime = std::max(fadeTime, 0.01f);
 }
 
-bool ClipDone() { return g.clip < 0 || (!g.loop && g.t >= g_data.clips[g.clip].Duration()); }
+// a clip from its start (or startT), fading in; the same clip already playing only takes the new rate
+bool Play(const char* name, bool loop, float rate = 1.0f, float fadeTime = 0.25f, float startT = 0.0f) {
+    const int c = g_data.Find(name);
+    if (c < 0) return false;
+    if (!g.cur.gait && g.cur.clip == c && g.cur.loop == loop) {
+        g.cur.rate = rate;
+        return true;
+    }
+    State::Src s;
+    s.clip = c;
+    s.loop = loop;
+    s.rate = rate;
+    s.t = std::max(0.0f, startT);
+    Switch(s, fadeTime);
+    return true;
+}
 
-void ChooseClip(RE::Actor* horse, float dt) {
-    const float size = g.fitScale;
-    auto natural = [&](const char* n) {
-        const int c = g_data.Find(n);
-        return c >= 0 ? std::abs(g_data.clips[c].speed) * kModelUnits * size : 1.0f;
-    };
+// her four gaits and their turning / hill twins (same lengths: one stride phase drives them all)
+struct Gear {
+    int base = -1, curveL = -1, curveR = -1, up = -1, down = -1;
+    float speed = 1.0f;  // m/s, her own
+    float turn = 1.0f;   // rad/s of the Curve twin
+};
+Gear g_gears[4];
+bool g_gearsReady = false;
+
+void InitGears() {
+    if (g_gearsReady) return;
+    g_gearsReady = true;
+    static const char* kNames[4] = {"Move_Gear_1", "Move_Gear_2", "Move_Gear_3", "Move_Gear_Top"};
+    for (int i = 0; i < 4; ++i) {
+        const std::string n = kNames[i];
+        auto& G = g_gears[i];
+        G.base = g_data.Find(n);
+        G.curveL = g_data.Find(n + "_Curve_L");
+        G.curveR = g_data.Find(n + "_Curve_R");
+        G.up = g_data.Find(n + "_Upslope");
+        G.down = g_data.Find(n + "_Downslope");
+        if (G.base >= 0) G.speed = std::max(0.1f, std::abs(g_data.clips[G.base].speed));
+        if (G.curveL >= 0) G.turn = std::max(0.2f, std::abs(g_data.clips[G.curveL].turn));
+    }
+    spdlog::info("epona horse: gaits {:.2f} / {:.2f} / {:.2f} / {:.2f} m/s, turning twins {}, hill twins {}", g_gears[0].speed,
+                 g_gears[1].speed, g_gears[2].speed, g_gears[3].speed, g_gears[3].curveL >= 0 ? "yes" : "no",
+                 g_gears[3].up >= 0 ? "yes" : "no");
+}
+
+void Gait(int gear, float rate) {
+    if (g_gears[gear].base < 0) return;
+    if (g.cur.gait) {
+        if (gear != g.cur.gear) {  // a gear change: crossfade, the stride phase carries on
+            State::Src s = g.cur;
+            s.gear = gear;
+            Switch(s, 0.3f);
+        }
+        g.cur.rate = rate;
+        return;
+    }
+    State::Src s;
+    s.gait = true;
+    s.gear = gear;
+    s.rate = rate;
+    s.lean = g.lean;
+    s.slope = g.slope;
+    Switch(s, 0.25f);
+}
+
+void Advance(State::Src& s, float dt) {
+    if (s.gait) {
+        const float d = Dur(g_gears[s.gear].base);
+        if (d > 0.0f) s.phase = std::fmod(s.phase + dt * s.rate / d, 1.0f);
+        s.lean = g.lean;
+        s.slope = g.slope;
+    } else {
+        s.t += dt * s.rate;
+    }
+}
+
+void Lerp(float out[12], const float b[12], float w) {
+    if (std::isnan(b[9])) return;
+    for (int k = 0; k < 12; ++k) out[k] += (b[k] - out[k]) * w;
+}
+
+void Eval(const State::Src& s, std::size_t bone, float out[12]) {
+    if (!s.gait) {
+        Sample(g_data.clips[s.clip], bone, s.t, s.loop, out);
+        return;
+    }
+    const auto& G = g_gears[s.gear];
+    auto at = [&](int c, float o[12]) { Sample(g_data.clips[c], bone, s.phase * Dur(c), true, o); };
+    at(G.base, out);
+    float tw[12];
+    if (s.slope > 0.02f && G.up >= 0) {
+        at(G.up, tw);
+        Lerp(out, tw, s.slope);
+    } else if (s.slope < -0.02f && G.down >= 0) {
+        at(G.down, tw);
+        Lerp(out, tw, -s.slope);
+    }
+    if (s.lean > 0.02f && G.curveR >= 0) {
+        at(G.curveR, tw);
+        Lerp(out, tw, s.lean);
+    } else if (s.lean < -0.02f && G.curveL >= 0) {
+        at(G.curveL, tw);
+        Lerp(out, tw, -s.lean);
+    }
+}
+
+// The gear for her speed: boundaries at the geometric middle of two gaits' own speeds, 12% either side before she
+// shifts, so she doesn't flicker between two gaits at one pace.
+int PickGear(float v, int cur, float unit) {
+    int gsel = std::clamp(cur, 0, 3);
+    auto edge = [&](int a) { return std::sqrt(g_gears[a].speed * g_gears[a + 1].speed) * unit; };
+    while (gsel < 3 && v > edge(gsel) * 1.12f) ++gsel;
+    while (gsel > 0 && v < edge(gsel - 1) * 0.88f) --gsel;
+    return gsel;
+}
+
+void Locomote(RE::Actor* horse, float dt) {
+    InitGears();
+    const float size = C().scale > 0.0f ? C().scale : g.fitScale;
+    const float unit = kModelUnits * size;  // Skyrim units per metre of hers
+    auto natural = [&](int gear) { return g_gears[gear].speed * unit; };
     const bool midair = horse->IsInMidair();
     g.airFor = midair ? g.airFor + dt : 0.0f;
     const auto* st = horse->AsActorState();
     const bool swimming = st && st->IsSwimming();
+    const float v = g.speed;
+
+    // lean into turns (her Curve twin turns g_gears[].turn rad/s; Skyrim headings grow turning right) and tilt on hills
+    float leanTo = 0.0f;
+    if (g.cur.gait) leanTo = std::clamp(g.turn / g_gears[g.cur.gear].turn, -1.0f, 1.0f);
+    g.lean += (leanTo - g.lean) * Ease(dt, 0.25f);
+    const float slopeTo = std::abs(v) > 60.0f ? std::clamp(g.climb / std::abs(v) / 0.35f, -1.0f, 1.0f) : 0.0f;
+    g.slope += (slopeTo - g.slope) * Ease(dt, 0.4f);
 
     if (g.appearing) {
-        if (!ClipDone() && std::abs(g.speed) < 60.0f) return;
+        if (!ClipDone() && std::abs(v) < 60.0f) return;
         g.appearing = false;
+        g.mode = State::Mode::kIdle;
     }
-    if (g.airFor > 0.2f) {
-        if (g.speed > 250.0f)
-            Play("Jump_Gear_Top", false);
-        else
-            Play("Free_Fall", true);
+
+    // in the air: a jump fitted to the horse's real air time, or a fall
+    if (midair && !swimming) {
+        if (g.mode != State::Mode::kJump && g.mode != State::Mode::kFall && g.airFor > 0.06f) {
+            if (v > 200.0f) {
+                const char* name = v > 0.75f * natural(3) ? "Jump_Gear_Top" : "Jump_Gear_3";
+                const int c = g_data.Find(name);
+                if (c >= 0 && g_data.clips[c].mark0 >= 0.0f) {
+                    const auto& cl = g_data.clips[c];
+                    const float rate = std::clamp((cl.mark1 - cl.mark0) / 0.8f, 0.8f, 2.5f);  // ~0.8 s in the air
+                    Play(name, false, rate, 0.12f, cl.mark0 - 0.1f);
+                    g.mode = State::Mode::kJump;
+                    g.landed = false;
+                    spdlog::info("epona horse: jump ({}) at {:.0f} u/s", name, v);
+                }
+            } else if (g.airFor > 0.35f) {
+                Play("Free_Fall", true, 1.0f, 0.3f);
+                g.mode = State::Mode::kFall;
+            }
+        }
+        if (g.mode == State::Mode::kJump) {
+            const auto& cl = g_data.clips[g.cur.clip];
+            if (g.airFor > 1.6f) {  // a long drop: falling, not jumping
+                Play("Free_Fall", true, 1.0f, 0.4f);
+                g.mode = State::Mode::kFall;
+            } else if (g.cur.t >= cl.mark1 - 0.05f) {
+                g.cur.rate = 0.0f;  // hold the landing reach until she touches down
+            }
+        }
         return;
     }
+    if (g.mode == State::Mode::kJump && !g.cur.gait && g.cur.clip >= 0) {  // landed: the clip's landing, then on
+        const auto& cl = g_data.clips[g.cur.clip];
+        if (!g.landed) {
+            g.landed = true;
+            g.cur.t = std::max(g.cur.t, cl.mark1);
+            g.cur.rate = 1.2f;
+        }
+        if (g.cur.t < cl.mark1 + 0.45f && v > 100.0f) return;
+        g.mode = State::Mode::kGait;
+    } else if (g.mode == State::Mode::kJump || g.mode == State::Mode::kFall) {
+        g.mode = State::Mode::kIdle;
+    }
+
     if (swimming) {
-        Play("Move_Swim", true, std::clamp(std::abs(g.speed) / 150.0f, 0.6f, 1.5f));
+        Play("Move_Swim", true, std::clamp(std::abs(v) / 150.0f, 0.6f, 1.5f), 0.3f);
+        g.mode = State::Mode::kSwim;
         return;
     }
-    if (g.speed < -10.0f) {
-        Play("Move_Back", true, std::clamp(-g.speed / natural("Move_Back"), 0.5f, 2.0f));
+    if (g.mode == State::Mode::kSwim) g.mode = State::Mode::kIdle;
+
+    // backing up: starts, loops, ends
+    const int back = g_data.Find("Move_Back");
+    const float backSpeed = back >= 0 ? std::max(0.1f, std::abs(g_data.clips[back].speed)) * unit : 50.0f;
+    if (v < -10.0f) {
         g.idleFor = 0.0f;
+        if (g.mode != State::Mode::kBack) {
+            Play("Move_Back_St", false, 1.0f, 0.25f);
+            g.mode = State::Mode::kBack;
+        } else if (CurName() == "Move_Back_St") {
+            if (ClipDone() || (g.cur.t > 1.0f && -v > 0.6f * backSpeed)) Play("Move_Back", true, 1.0f, 0.2f);
+        } else {
+            Play("Move_Back", true, std::clamp(-v / backSpeed, 0.6f, 1.8f), 0.2f);
+        }
         return;
     }
-    if (g.speed < 15.0f) {
-        if (std::abs(g.turn) > 0.6f) {
-            // Skyrim headings grow turning right; her Wait_Curve_L turns left
-            Play(g.turn < 0.0f ? "Wait_Curve_L_Loop" : "Wait_Curve_R_Loop", true, std::clamp(std::abs(g.turn) / 0.98f, 0.6f, 2.0f));
-            g.idleFor = 0.0f;
-            return;
-        }
-        g.idleFor += dt;
-        const char* cur = g.clip >= 0 ? g_data.clips[g.clip].name.c_str() : "";
-        if (std::string_view(cur) == "Wait_Shake" && !ClipDone()) return;
-        if (g.idleFor > 14.0f) {  // now and then she shakes herself, as she does standing in OoT
-            g.idleFor = 0.0f;
-            Play("Wait_Shake", false);
-            return;
-        }
-        Play("Wait", true);
+    if (g.mode == State::Mode::kBack) {
+        Play("Move_Back_Ed", false, 1.0f, 0.2f);
+        g.mode = State::Mode::kStop;
         return;
     }
-    g.idleFor = 0.0f;
-    // the gait whose own speed is nearest (in ratio) to hers, timed so her hooves keep up with the ground
-    static const char* kGears[] = {"Move_Gear_1", "Move_Gear_2", "Move_Gear_3", "Move_Gear_Top"};
-    const char* best = kGears[0];
-    float bestErr = 1e9f;
-    for (const char* n : kGears) {
-        const float err = std::abs(std::log(std::max(g.speed, 1.0f) / natural(n)));
-        if (err < bestErr) {
-            bestErr = err;
-            best = n;
+
+    // going forward
+    const bool going = g.mode == State::Mode::kGait || g.mode == State::Mode::kStart;
+    if (v > (going ? 12.0f : 25.0f)) {
+        g.idleFor = 0.0f;
+        g.standFor = 0.0f;
+        if (!going) {
+            // set off: the start clip for where she is heading (her speed half a second on, from her acceleration)
+            const float ahead = v + std::max(0.0f, g.accel) * 0.5f;
+            const char* name = "Move_Gear_0To3";
+            g.startGear = 2;
+            if (ahead < 1.6f * natural(0)) {
+                name = "Move_Gear_0_Go";
+                g.startGear = 0;
+            } else if (ahead < 0.75f * natural(2)) {
+                name = "Move_Gear_0To2";
+                g.startGear = 1;
+            }
+            if (Play(name, false, 1.0f, 0.2f)) {
+                g.mode = State::Mode::kStart;
+                return;
+            }
         }
+        if (g.mode == State::Mode::kStart) {
+            // until the clip ends, unless she is already well past its end speed (a spur)
+            if (!ClipDone() && v < 1.25f * natural(g.startGear)) return;
+            g.gear = PickGear(v, g.startGear, unit);
+            g.mode = State::Mode::kGait;
+        }
+        g.gear = PickGear(v, g.gear, unit);
+        // never under 0.85x (2026-11-29, user: "epona's movement animations seems slower than they should be" - between
+        // her gaits' own speeds a Skyrim horse's pace played them down to half speed); a little hoof slide instead.
+        // At most 1.45x: a spurred gallop (900+ u/s against her 620) beyond it would be a blur of legs.
+        Gait(g.gear, std::clamp(v / natural(g.gear), 0.85f, 1.45f));
+        return;
     }
-    Play(best, true, std::clamp(g.speed / natural(best), 0.5f, 1.8f), true);
+
+    // standing
+    if (going) {
+        // stop: Move_Gear_1_Stop_F0 / F12 / F24, the one for where her stride is (frames of her walk's 34-frame step)
+        const float frame = g.cur.gait ? g.cur.phase * static_cast<float>(g_data.clips[g_gears[g.cur.gear].base].frames - 1) : 0.0f;
+        const float f = std::fmod(frame, 34.0f);
+        const char* name = (f < 6.0f || f >= 30.0f) ? "Move_Gear_1_Stop_F0" : f < 18.0f ? "Move_Gear_1_Stop_F12" : "Move_Gear_1_Stop_F24";
+        Play(name, false, 1.0f, 0.25f);
+        g.mode = State::Mode::kStop;
+        return;
+    }
+    if (g.mode == State::Mode::kStop) {
+        if (!ClipDone()) return;
+        g.mode = State::Mode::kIdle;
+    }
+    // turning on the spot: start, loop, end
+    if (std::abs(g.turn) > 0.6f) {
+        g.idleFor = 0.0f;
+        const char side = g.turn < 0.0f ? 'L' : 'R';
+        const std::string base = std::string("Wait_Curve_") + side;
+        if (g.mode != State::Mode::kSpot || g.spotSide != side) {
+            Play(base.c_str(), false, 1.0f, 0.2f);
+            g.mode = State::Mode::kSpot;
+            g.spotSide = side;
+        } else if (CurName() == base && !ClipDone()) {
+            // its start
+        } else {
+            const int lp = g_data.Find(base + "_Loop");
+            const float own = lp >= 0 ? std::max(0.2f, std::abs(g_data.clips[lp].turn)) : 0.98f;
+            Play((base + "_Loop").c_str(), true, std::clamp(std::abs(g.turn) / own, 0.6f, 2.0f), 0.15f);
+        }
+        return;
+    }
+    if (g.mode == State::Mode::kSpot) {
+        Play((std::string("Wait_Curve_") + g.spotSide + "_End").c_str(), false, 1.0f, 0.2f);
+        g.mode = State::Mode::kStop;
+        return;
+    }
+    g.mode = State::Mode::kIdle;
+    g.idleFor += dt;
+    if (CurName() == "Wait_Shake" && !ClipDone()) return;
+    if (g.idleFor > 14.0f) {  // now and then she shakes herself, as she does standing in OoT
+        g.idleFor = 0.0f;
+        Play("Wait_Shake", false);
+        return;
+    }
+    Play("Wait", true, 1.0f, 0.3f);
 }
 
 void Pose() {
-    if (g.clip < 0) return;
-    const auto& cur = g_data.clips[g.clip];
+    if (!g.cur.Valid()) return;
+    const float w = g.fade < 1.0f ? g.fade * g.fade * (3.0f - 2.0f * g.fade) : 1.0f;  // smoothstep crossfade
     for (std::size_t b = 0; b < g.nodes.size(); ++b) {
         auto* node = g.nodes[b];
         if (!node) continue;
         float m[12], p[12];
-        Sample(cur, b, g.t, g.loop, m);
-        if (g.blend < 1.0f && g.prevClip >= 0) {
-            Sample(g_data.clips[g.prevClip], b, g.prevT, g.prevLoop, p);
+        Eval(g.cur, b, m);
+        if (w < 1.0f && g.prev.Valid()) {
+            Eval(g.prev, b, p);
             if (!std::isnan(p[9]) && !std::isnan(m[9]))
-                for (int k = 0; k < 12; ++k) m[k] = p[k] + (m[k] - p[k]) * g.blend;
+                for (int k = 0; k < 12; ++k) m[k] = p[k] + (m[k] - p[k]) * w;
         }
         if (std::isnan(m[9])) {
             node->local = g.bind[b];
@@ -466,17 +733,22 @@ void Frame(RE::PlayerCharacter* player, float dt) {
         if (v > 3000.0f) v = 0.0f;  // a teleport (the song, a load door)
         if (dx * std::sin(yaw) + dy * std::cos(yaw) < 0.0f) v = -v;
         const float w = ootmap::WrapAngle(yaw - g.lastYaw) / dt;
+        float dz = (pos.z - g.lastPos.z) / dt;
+        if (std::abs(dz) > 3000.0f) dz = 0.0f;
+        const float before = g.speed;
         g.speed += (v - g.speed) * Ease(dt, 0.12f);
         g.turn += (std::clamp(w, -6.0f, 6.0f) - g.turn) * Ease(dt, 0.15f);
+        g.climb += (dz - g.climb) * Ease(dt, 0.3f);
+        g.accel += ((g.speed - before) / dt - g.accel) * Ease(dt, 0.2f);
     }
     g.lastPos = pos;
     g.lastYaw = yaw;
     g.posValid = true;
 
-    ChooseClip(horse, dt);
-    g.t += dt * g.rate;
-    g.prevT += dt * g.prevRate;
-    g.blend = std::min(1.0f, g.blend + dt / 0.25f);
+    Locomote(horse, dt);
+    Advance(g.cur, dt);
+    if (g.fade < 1.0f) Advance(g.prev, dt);
+    g.fade = std::min(1.0f, g.fade + dt / g.fadeTime);
     Pose();
 
     // OoT axes (x left, y up, z forward) -> the horse's frame (x right, y forward, z up), at her size
@@ -539,6 +811,7 @@ bool Summon(RE::PlayerCharacter* player) {
     }
     ep->SetHeading(HeadingTo(ep->GetPosition(), p));
     g.appearing = true;
+    g.mode = State::Mode::kAppear;
     g.posValid = false;
     g.speed = 0.0f;
     Play("Appear", false);

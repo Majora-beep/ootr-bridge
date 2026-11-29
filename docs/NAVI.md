@@ -214,5 +214,5 @@ Navi is a light source like in OoT: a white-hot core, a glow and a wide haze in 
 glint, her fuzzy fur shell, and a real (shadowless) point light that lights Link and the world round her (red over an
 enemy). `[LockOn]` in OoTBridgeSkyrim.ini: `NaviLight` (0 = no light), `NaviLightRadius` (Skyrim units, 70 = 1 m),
 `NaviLightStrength`, `NaviGlow` (x the glow layers' brightness), `NaviPulse` (x her breathing flicker, 0 = steady).
-Indoors she is dimmer: `NaviIndoorGlow`, `NaviIndoorLight`, `NaviIndoorRadius` (multipliers in interior cells).
+Indoors she is dimmer and smaller: `NaviIndoorGlow`, `NaviIndoorLight`, `NaviIndoorRadius`, `NaviIndoorSize` (multipliers in interior cells).
 The colours are `NaviColorIdle`, `NaviColorEnemy`, `NaviColorOther` and `NaviColorTalk`.

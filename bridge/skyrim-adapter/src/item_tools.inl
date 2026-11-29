@@ -584,7 +584,10 @@ Clock::time_point g_rtDownAt{};
 // Hooked high on a wall he then climbs onto the top if there is one within reach, else drops to the ground below.
 struct Pull {
     bool active = false;
-    int stage = 0;  // 0 pulled to the claw, 1 climbing onto the ledge above it, 2 dropping to the ground, 3 reeled up the wall
+    // 0 pulled to the claw, 1 climbing onto the ledge above it, 2 dropping to the ground, 3 reeled up the wall,
+    // 4 pulled up over the wall's lip onto the top (Hook_Move_Cliff_Ed_U90)
+    int stage = 0;
+    float pitch = 0.0f;  // the pull's slope (radians, up +): which Hook_Move angle flies him in
     RE::NiPoint3 from{}, to{}, hook{}, dir{};
     Clock::time_point start{};
     float delay = 0.0f, dur = 0.0f, heading = 0.0f;
@@ -602,16 +605,29 @@ struct Pull {
 // hookshot in hand). Flying in: Wall_Hit_Hook frame 0 held; hooked high with nothing above: Wall_Hit_Hook on, hanging
 // kPullHang s, then the drop; a ledge above: Cliff_Climb_Ed_Hook's climb; a plain pull: Wall_Hit_Hook's last frames
 // as he lands. The tail plays the clip's end after the pull itself is over, fading out.
-enum PullClip { kPullClipNone = 0, kPullClipWallHit = 1, kPullClipClimb = 2 };
+// 2026-11-29 ("link only ever plays the forward animation when being moved by the hookshot i need link to play a better
+// animation when going upward like the one in oot"): the remake's own flight set from Player_Adult_02_H_Animation -
+// flying in: Hook_Move, picked by the pull's slope (PullPitch: D90 D45 level U45 U90, the two nearest blended);
+// reeled up a wall: Hook_Move_U90 (hookshot arm straight up, body hanging under it); the wall lift's end:
+// Hook_Move_Cliff_Ed_U90 (pulled up onto the ledge); a plain pull's landing: Hook_Move_Ed at the same slope.
+// Wall_Hit_Hook stays for hanging and dropping, Cliff_Climb_Ed_Hook for the climb onto a ledge just over the claw.
+enum PullClip {
+    kPullClipNone = 0, kPullClipWallHit = 1, kPullClipClimb = 2, kPullClipMove = 3, kPullClipMoveEd = 4, kPullClipCliffUp = 5
+};
+constexpr float kPullCliffUpDur = 0.5f;  // Hook_Move_Cliff_Ed_U90's 15 frames at the clip's own speed
+constexpr float kPullCliffUpSink = 16.0f;  // that clip ends with his soles 0.23 m over its origin: the origin this far down
+constexpr float kPullLiftBody = 71.0f;  // Hook_Move_U90 holds the hookshot 0.70 m up: the body raised to put it at his hands
 constexpr float kPullClipFps = 30.0f;
 constexpr float kPullHang = 0.6f;  // hanging on the wall (Wall_Hit_Hook's brace, frames 0-20) before the drop
 struct PullTail {
     int clip = kPullClipNone;
     Clock::time_point start{};
     float from = 0.0f, end = 0.0f;  // clip seconds
+    float pitch = 0.0f;              // kPullClipMoveEd: the slope he flew in at
 } g_pullTail;
 void StartPullTail(int clip, float fromFrame, float endFrame) {
     g_pullTail.clip = clip;
+    g_pullTail.pitch = g_pull.pitch;
     g_pullTail.start = Clock::now();
     g_pullTail.from = fromFrame / kPullClipFps;
     g_pullTail.end = endFrame / kPullClipFps;
@@ -799,14 +815,19 @@ int PullAnim(float& t, float& w) {
     if (g_pull.active) {
         const float s = std::chrono::duration<float>(now - g_pull.start).count() - g_pull.delay;
         w = 1.0f;
-        if (g_pull.stage == 3) {  // reeled up the wall: braced as flying in
-            t = 0.0f;
-            return kPullClipWallHit;
+        if (g_pull.stage == 3) {  // reeled up the wall: Hook_Move_U90 (PullPitch says straight up)
+            t = std::max(0.0f, s);
+            return kPullClipMove;
         }
-        if (g_pull.stage == 0) {  // flying in, braced: frame 0, already up as the claw bites
+        if (g_pull.stage == 4) {  // over the lip: Hook_Move_Cliff_Ed_U90 through to its last frame
+            const float k = std::clamp(s / kPullCliffUpDur, 0.0f, 1.0f);
+            t = k * 14.0f / kPullClipFps;
+            return kPullClipCliffUp;
+        }
+        if (g_pull.stage == 0) {  // flying in: Hook_Move at the pull's slope, already up as the claw bites
             w = std::clamp(s / 0.12f + 1.0f, 0.0f, 1.0f);
-            t = 0.0f;
-            return w > 0.0f ? kPullClipWallHit : kPullClipNone;
+            t = std::max(0.0f, s);
+            return w > 0.0f ? kPullClipMove : kPullClipNone;
         }
         if (g_pull.stage == 1) {  // the climb's rise and step onto the top (frames 7-45) over the climb
             const float k = g_pull.dur > 0.0f ? std::clamp(s / g_pull.dur, 0.0f, 1.0f) : 1.0f;
@@ -824,6 +845,18 @@ int PullAnim(float& t, float& w) {
     }
     w = std::clamp((g_pullTail.end - t) / 0.2f, 0.0f, 1.0f);
     return g_pullTail.clip;
+}
+// The slope the flight clip is picked by (radians, up +): straight up while reeled up a wall; the landing keeps the
+// slope he flew in at.
+float PullPitch() {
+    if (g_pull.active) return g_pull.stage == 3 ? 0.5f * ootmap::kPi : g_pull.pitch;
+    return g_pullTail.pitch;
+}
+// How far into the landing tail (0..1), so the flight's raised body settles back onto his feet over it.
+float PullTailProgress() {
+    if (g_pull.active || g_pullTail.clip == kPullClipNone || g_pullTail.end <= g_pullTail.from) return 0.0f;
+    const float t = g_pullTail.from + std::chrono::duration<float>(Clock::now() - g_pullTail.start).count();
+    return std::clamp((t - g_pullTail.from) / (g_pullTail.end - g_pullTail.from), 0.0f, 1.0f);
 }
 RE::TESObjectWEAP* HammerToShow() {
     return HammerActive() && !g_useOotModels ? RE::TESForm::LookupByID<RE::TESObjectWEAP>(kWeapDwarvenWarhammer) : nullptr;
@@ -951,7 +984,7 @@ bool PullTick(RE::PlayerCharacter* player, RE::NiPoint3& outPos, float& outHeadi
         }
         if (!g_pull.high) {
             g_pull.active = false;
-            StartPullTail(kPullClipWallHit, 40.0f, 53.0f);  // Wall_Hit_Hook's end: onto his feet
+            StartPullTail(kPullClipMoveEd, 0.0f, 17.0f);  // Hook_Move_Ed at his slope: out of the flight onto his feet
             spdlog::info("tools: hookshot pull done at ({:.0f}, {:.0f}, {:.0f})", outPos.x, outPos.y, outPos.z);
             return true;
         }
@@ -980,12 +1013,29 @@ bool PullTick(RE::PlayerCharacter* player, RE::NiPoint3& outPos, float& outHeadi
         g_hook.hit = g_pull.clawFrom + (g_pull.edge - g_pull.clawFrom) * std::min(1.0f, t / kLiftClawHop);
         const float s = std::max(0.0f, t - kLiftClawHop) * g_tools.wallLiftSpeed;
         outPos = LiftPathAt(s);
-        if (s >= g_pull.pathLen) {  // hands at the lip: the climb onto the top
-            g_pull.stage = 1;
-            g_pull.from = outPos;
+        if (s >= g_pull.pathLen) {  // hands at the lip: pulled up over it onto the top (Hook_Move_Cliff_Ed_U90)
+            // the player goes up kPullLiftBody as Hook_Move_U90's raise is dropped: the model stays where it was
+            g_pull.stage = 4;
+            g_pull.from = outPos + RE::NiPoint3{0.0f, 0.0f, kPullLiftBody};
             g_pull.to = g_pull.climbTo;
             g_pull.start = now;
-            g_pull.dur = 0.9f;
+            g_pull.dur = kPullCliffUpDur;
+            outPos = g_pull.from;
+        }
+        return true;
+    }
+    if (g_pull.stage == 4) {  // up to the clip's origin under the top, then forward onto it as he swings his legs over
+        const float k = std::min(1.0f, t / g_pull.dur);
+        const float up = std::min(1.0f, k / 0.4f), fwd = std::clamp((k - 0.3f) / 0.7f, 0.0f, 1.0f);
+        const float upS = up * up * (3.0f - 2.0f * up);
+        const float endZ = g_pull.to.z - kPullCliffUpSink;
+        outPos = {g_pull.from.x + (g_pull.to.x - g_pull.from.x) * fwd, g_pull.from.y + (g_pull.to.y - g_pull.from.y) * fwd,
+                  g_pull.from.z + (endZ - g_pull.from.z) * upS};
+        if (k >= 1.0f) {
+            g_pull.active = false;
+            outPos = g_pull.to;
+            StartPullTail(kPullClipCliffUp, 14.0f, 20.0f);  // its last frame held, fading into OoT's own pose
+            spdlog::info("tools: hookshot: pulled up onto the top at ({:.0f}, {:.0f}, {:.0f})", outPos.x, outPos.y, outPos.z);
         }
         return true;
     }
@@ -1166,6 +1216,18 @@ void Explode(RE::PlayerCharacter* player, const BombState& b) {
     AreaHit(player, b.pos, g_tools.bombRadius, g_tools.bombDamage, 0.6f, b.chu ? "bombchu" : "bomb");
 }
 
+// OoT's pickups (oot_drops.inl, included later): the hookshot's claw and the boomerang grab them as in OoT (user,
+// 2026-11-29: "the hookshot and boomerang should be able to grab these drops"). Carrier 1 the claw, 2 the boomerang.
+}  // namespace itemtools
+namespace ootdrops {
+int GrabNear(const RE::NiPoint3& at, float radius, int carrier);       // pickups this close ride on the carrier
+float NearestOnLine(const RE::NiPoint3& from, const RE::NiPoint3& dir, float maxAlong, float radius);  // -1 none
+void CarryTo(int carrier, const RE::NiPoint3& at);                     // each frame, where the carrier is
+int Deliver(int carrier);                                              // back at Link: collected
+}  // namespace ootdrops
+namespace itemtools {
+constexpr int kCarrierHook = 1, kCarrierBoom = 2;
+
 void FireHookshot(RE::PlayerCharacter* player, bool longshot) {
     const float range = longshot ? g_tools.longshotRange : g_tools.hookshotRange;
     const auto pp = player->GetPosition();
@@ -1215,11 +1277,17 @@ void FireHookshot(RE::PlayerCharacter* player, bool longshot) {
             return RE::BSContainer::ForEachResult::kContinue;
         });
     }
+    // an OoT pickup on the line, nearer than all that: the claw flies to it (grabbed on the way, HookFrame)
+    const float dropAlong = ootdrops::NearestOnLine(eye, dir, itemAlong, 60.0f);
     g_hook = {};
     g_hook.phase = 1;
     g_hook.longshot = longshot;
     g_hook.dir = dir;
-    if (item) {
+    if (dropAlong > 0.0f) {
+        g_hook.kind = 4;
+        g_hook.stopDist = dropAlong + 30.0f;
+        spdlog::info("tools: {} fired at an OoT pickup {:.0f} u away", name, dropAlong);
+    } else if (item) {
         g_hook.kind = 3;
         g_hook.item = item->GetHandle();
         g_hook.stopDist = itemAlong;
@@ -1252,6 +1320,15 @@ void HookFrame(RE::PlayerCharacter* player, float dt) {
     const char* name = h.longshot ? "longshot" : "hookshot";
     if (h.phase == 1) {
         h.dist = std::min(h.stopDist, h.dist + g_tools.chainSpeed * dt);
+        {  // an OoT pickup the claw touches comes back on it (the claw reels in at once, as in OoT)
+            const auto pp = player->GetPosition();
+            const RE::NiPoint3 tip = pp + RE::NiPoint3{0.0f, 0.0f, 100.0f} + h.dir * h.dist;
+            if (const int n = ootdrops::GrabNear(tip, 55.0f, kCarrierHook); n > 0) {
+                spdlog::info("tools: {} grabs {} OoT pickup(s) {:.0f} u out", name, n, h.dist);
+                h.phase = 3;
+                return;
+            }
+        }
         if (h.dist < h.stopDist) return;
         if (h.kind == 1) {
             const auto pp = player->GetPosition();
@@ -1270,6 +1347,7 @@ void HookFrame(RE::PlayerCharacter* player, float dt) {
             g_pull.start = Clock::now();
             g_pull.dur = (to - pp).Length() / g_tools.pullSpeed;
             g_pull.heading = std::atan2(h.dir.x, h.dir.y);
+            g_pull.pitch = std::atan2(to.z - pp.z, std::hypot(to.x - pp.x, to.y - pp.y));  // the flight clip's slope
             h.phase = 2;
             spdlog::info("tools: {} bites -> pulled to ({:.0f}, {:.0f}, {:.0f}){}", name, to.x, to.y, to.z,
                          high ? ", hanging" : "");
@@ -1300,6 +1378,7 @@ void HookFrame(RE::PlayerCharacter* player, float dt) {
             g_pull.start = Clock::now();
             g_pull.dur = (to - pp).Length() / g_tools.pullSpeed;
             g_pull.heading = std::atan2(flat.x, flat.y);
+            g_pull.pitch = std::atan2(to.z - pp.z, std::hypot(to.x - pp.x, to.y - pp.y));  // the flight clip's slope
             h.hit = tp + RE::NiPoint3{0.0f, 0.0f, 80.0f};
             h.phase = 2;
             spdlog::info("tools: {} bites {} (big, {:.0f} u tall) -> Link pulled to it", name, t->GetName(),
@@ -1342,12 +1421,14 @@ void HookFrame(RE::PlayerCharacter* player, float dt) {
     } else if (h.phase == 3) {
         h.dist -= g_tools.chainSpeed * 1.25f * dt;
         auto it = h.carrying ? h.item.get() : RE::NiPointer<RE::TESObjectREFR>{};
-        if (it) {  // the item rides on the claw
-            const auto pp = player->GetPosition();
-            it->SetPosition(pp + RE::NiPoint3{0.0f, 0.0f, 100.0f} + h.dir * std::max(0.0f, h.dist));
-        }
+        const auto pp = player->GetPosition();
+        const RE::NiPoint3 tip = pp + RE::NiPoint3{0.0f, 0.0f, 100.0f} + h.dir * std::max(0.0f, h.dist);
+        if (it) it->SetPosition(tip);  // the item rides on the claw
+        ootdrops::CarryTo(kCarrierHook, tip);
         if (h.dist <= 0.0f) {
             h.phase = 0;
+            if (const int n = ootdrops::Deliver(kCarrierHook); n > 0)
+                spdlog::info("tools: {} brings back {} OoT pickup(s)", name, n);
             if (it && Grabbable(it.get())) {
                 const int count = std::max(1, static_cast<int>(it->extraList.GetCount()));
                 spdlog::info("tools: hookshot brings back {} x{}", it->GetName(), count);
@@ -2265,6 +2346,10 @@ void ThrowBoomerang(RE::PlayerCharacter* player) {
 void BoomerangFrame(RE::PlayerCharacter* player, float dt) {
     auto& b = g_boom;
     if (b.phase == 0) return;
+    // OoT's pickups it passes ride along (it keeps flying, so one throw can bring back several)
+    if (const int n = ootdrops::GrabNear(b.pos, 60.0f, kCarrierBoom); n > 0)
+        spdlog::info("tools: boomerang grabs {} OoT pickup(s)", n);
+    ootdrops::CarryTo(kCarrierBoom, b.pos);
     b.spin += dt * 25.0f;
     g_boomShowUntil = Clock::now() + std::chrono::milliseconds(400);
     const float step = kBoomerangSpeed * dt;
@@ -2327,6 +2412,8 @@ void BoomerangFrame(RE::PlayerCharacter* player, float dt) {
         b.pos = next;
         if (auto it = b.item.get()) it->SetPosition(b.pos);
         if (dist <= step + 20.0f) {
+            if (const int n = ootdrops::Deliver(kCarrierBoom); n > 0)
+                spdlog::info("tools: boomerang brings back {} OoT pickup(s)", n);
             if (auto it = b.item.get(); it && Grabbable(it.get())) {
                 const int count = std::max(1, static_cast<int>(it->extraList.GetCount()));
                 spdlog::info("tools: boomerang brings back {} x{}", it->GetName(), count);

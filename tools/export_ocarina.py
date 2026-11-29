@@ -43,7 +43,12 @@ WANTED = {"Ocarina_D", "Ocarina_F", "Ocarina_A", "Ocarina_B", "Ocarina_HighD",
 
 
 STREAM = BARS.parent / "Stream"
-NOTE_SECONDS, FADE_SECONDS = 0.75, 0.12  # notes are held in OoT (the files run up to 7 s): a short note here
+# The notes go out whole (7.2 s, no loop): the plugin holds a note as long as its button is held and stops it with the
+# remake's own release. From the remake's SLink2 (romfs/SLink2/slink2.Product.111.bslnk, user with the 112 ocarina
+# asset calls, 2026-11-29): "Ocarina_<note>" plays RuntimeAssetName Ocarina_<note> in group OcarinaPlaying on bone
+# Performer_Head, Volume and Pitch left at their defaults (1.0), StopFrame 3 (a 3-frame fade when the note stops); each
+# song is "Melody_<song>" -> Ocarina_<song> in the same group, also at default volume and pitch. So the files play
+# unscaled and at their own rate. (Before 2026-11-29 the notes were cut to 0.75 s with a 0.12 s fade.)
 UI = {"SE_Sys_UIOcarina_Open00": "ui_open", "SE_Sys_UIOcarina_Close00": "ui_close",
       "SE_Sys_OcarinaWindow_Success00": "ui_success", "SE_Sys_OcarinaWindow_Error00": "ui_error",
       "SE_Ocarina_StormSong00": "storm"}
@@ -68,13 +73,6 @@ def main() -> None:
             print("  missing", src.name)
             continue
         pcm, rate = V.read_bwav(src)
-        if name in WANTED and not name.endswith(("Song", "Lullaby", "Minuet", "Bolero", "Serenade", "Requiem",
-                                                  "Nocturne", "Prelude")):
-            n = min(len(pcm), int(NOTE_SECONDS * rate))
-            pcm = pcm[:n].astype(np.float32)
-            f = int(FADE_SECONDS * rate)
-            pcm[-f:] *= np.linspace(1.0, 0.0, f)
-            pcm = pcm.astype(np.int16)
         out = UI.get(name, name)
         write_wav(OUT / f"{out}.wav", pcm, rate)
         done.append(out)
@@ -123,11 +121,37 @@ def song_texts() -> dict:
     return S.msbt(bytes(oead.Sarc(raw).get_file("LayoutMsg/Ocarina_00.msbt").data))
 
 
+def replay_seconds(sound: str, warp: bool) -> float:
+    """When the song's effect comes, in seconds into its recording (the plugin waits this long after the replay starts;
+    "replay" in the JSON). In OoT the effect follows the replay: the time where the recording's level last stands above
+    10% of its peak (the reverb tail left out). A warp song's recording runs on into the warp music (17-21 s): there the
+    warp starts with that music, where the level jumps most (the next 0.75 s against the last 0.5 s, 2.5-8 s in)."""
+    import numpy as np
+    src = STREAM / f"{sound}.bwav"
+    if not src.exists():
+        return 0.0
+    pcm, rate = V.read_bwav(src)
+    a = pcm.astype(np.float32)
+    hop = int(0.05 * rate)
+    env = np.sqrt(np.array([np.mean(a[i:i + hop] ** 2) for i in range(0, len(a) - hop, hop)]) + 1e-6)
+    if not warp:
+        last = np.nonzero(env >= 0.1 * env.max())[0]
+        return round(float((last[-1] + 1) * hop / rate), 2) if len(last) else round(len(a) / rate, 2)
+    best, at = 0.0, 4.0
+    for k in range(int(2.5 / 0.05), min(len(env) - 15, int(8.0 / 0.05))):
+        jump = env[k:k + 15].mean() / (env[k - 10:k].mean() + 1.0)
+        if jump > best:
+            best, at = jump, k * 0.05
+    return round(float(at), 2)
+
+
 def write_data() -> None:
     t = song_texts()
     songs = [{"bit": b, "id": i, "notes": n, "sound": snd, "effect": eff, "warp": dest,
-              "title": t.get(f"Title_{b:02d}", i), "caption": t.get(f"Caption_{b:02d}", ""), "emblem": b}
+              "title": t.get(f"Title_{b:02d}", i), "caption": t.get(f"Caption_{b:02d}", ""), "emblem": b,
+              "replay": replay_seconds(snd, eff == "warp")}
              for b, i, n, snd, eff, dest in SONGS]
+    print("  effect after the replay: " + ", ".join(f"{s['id']} {s['replay']:.2f} s" for s in songs))
     DATA_OUT.write_text(json.dumps({"songs": songs}, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"-> {DATA_OUT}: {len(songs)} songs; e.g. {songs[3]['title']}: {songs[3]['caption']}")
 

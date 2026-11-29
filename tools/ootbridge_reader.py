@@ -518,7 +518,7 @@ class PoseStream:
     GRIP_FILE = HERE.parent / "work" / "bridge" / "shield_grip_R.json"
     GRIP_FILE_CHILD = HERE.parent / "work" / "bridge" / "shield_grip_R_child.json"
     GRIP_IN, GRIP_OUT = 5.0, 12.0  # degrees: below = gripping, above = not; in between keeps the last state
-    GRIP_LEARN_MAX = 20.0  # a learned child grip may differ this much at most from the remake's (else: a tool pose)
+    GRIP_LEARN_MAX = 30.0  # a learned child grip may differ this much at most from the remake's (else: a tool pose)
     # child Link's grip as OoT really holds it, learned the first time he attacks while the check (the remake's
     # Wait_Sword_Shield f0, GRIP_FILE_CHILD) says "away": an attack means the sword is out (2026-11-28)
     GRIP_FILE_CHILD_LIVE = HERE.parent / "work" / "bridge" / "shield_grip_R_child_live.json"
@@ -553,7 +553,17 @@ class PoseStream:
             # only a refinement of the reference grip (2026-11-28: one was "learned" at 22:03:41 right after slingshot
             # shots - the tool-holding hand, up to 28 deg off - and from then on child Link's sword never counted as
             # out: "child link also isnt drawing his weapons in skyrim after using a tool")
-            t0 = np.einsum("kij,kij->k", R, ref)
+            # measured against the remake's own grip (Wait_Sword_Shield f0), not the last learned one: 2026-11-29 the
+            # grip learned at 03:49 (OoT's live gear then not the save's) was 41 deg off once the reader's pause pulse
+            # made OoT really hold the Deku Shield, and the learned file was never replaced ("when switching to young
+            # link weapons wont draw")
+            try:
+                remake = json.loads(self.GRIP_FILE_CHILD.read_text())["joints"]
+                ref0 = np.array([remake[n] for n in remake])  # the same joints in the same order as the live file
+                ref0 = ref0 if len(ref0) == len(idx) else ref
+            except (OSError, ValueError, KeyError):
+                ref0 = ref
+            t0 = np.einsum("kij,kij->k", R, ref0)
             dev0 = float(np.degrees(np.arccos(np.clip((t0 - 1.0) / 2.0, -1.0, 1.0))).max())
             if dev0 > self.GRIP_LEARN_MAX:
                 log(f"sword check: attack pose not learned as child Link's grip ({dev0:.1f} deg off the reference; a "
@@ -990,6 +1000,19 @@ class AttackWatch:
                     continue
                 self.bad_since = 0.0
                 btn, anim = b[self.FLAGS], b[self.ANIM]
+                # the hitbox flag is the sword's only with a swing animation, or within 1 s of the sword button (a spin:
+                # held and let go, or pressed for a quick one); child Link's slingshot / boomerang raise it too, which
+                # read as a spin attack on every RT press (2026-11-29: "when child link uses his gear button he
+                # automatically swings his sword whenever rt is pushed or held" - the host drew his sword and hit)
+                if btn & self.BTN_B:
+                    self._b_last = time.perf_counter()
+                b_recent = time.perf_counter() - getattr(self, "_b_last", 0.0) < 1.0
+                if (hit and not prev_hit and not (anim & (self.ANIM_SLASH | self.ANIM_JUMP)) and not b_recent
+                        and game.get("age") == "child"):  # (adult: the hammer lands on this hitbox)
+                    if not getattr(self, "_tool_hit_logged", False):
+                        self._tool_hit_logged = True
+                        log("attack watch: a hitbox went live with no swing and no sword button: a tool's, not the sword")
+                    hit = 0  # every frame it stays up (prev_hit stays 0, so it never counts)
                 kind = 0
                 if (anim & self.ANIM_JUMP) and not (prev_anim & self.ANIM_JUMP):
                     kind = 4  # guest_action::kJump
@@ -1223,6 +1246,15 @@ class ItemWatch:
         # owned swords (IsGet.<name>), for the host's "equip <sword>" requests (Biggoron Sword with a Skyrim two-hander)
         self.sword_get_i = {n: idx["Bool"].get(mm3(f"IsGet.{n}".encode()))
                             for n in ("Weapon_Sword_Kokiri", "Weapon_Sword_Master", "Weapon_Sword_Biggoron")}
+        # OoT's pause request counter (2026-11-29: an RT item written here showed in OoT only after its pause menu was
+        # opened and closed - OoT's menu changes Link's live item and then saves it to this record; the pause takes the
+        # record back. Tested live: Sequence_GamePauseRequestCount 0 -> 1 -> 0 alone put the written item on OoT's RB)
+        self.pause_req_i = idx["Int"].get(mm3(b"Sequence_GamePauseRequestCount"))
+        self.is_pause_i = idx["Bool"].get(mm3(b"Sequence_IsPause"))
+        # no pause pulse near an age switch (2026-11-29: the child switch hung on a black screen 9 s after a pulse; the
+        # 23:33 one had none, so not proven - kept apart anyway); one asked for meanwhile waits for the window's end
+        self.last_pulse, self.no_pulse_until, self.pulse_pending = 0.0, 0.0, None
+        self.pause_seen = None
         log(f"item watch: {sum(1 for c in cells if c)} menu items, RT item = Enum #{self.rt_index}, "
             f"{sum(1 for i in self.song_i if i is not None)}/12 song flags, song lock flags "
             f"{'found' if self.lock_i is not None and self.song_int_i is not None else 'MISSING'}")
@@ -1509,6 +1541,17 @@ class ItemWatch:
             blk.shortcutsValid = 0
             return
         vals = [self.shortcut_vals[k].get(eval_(i), "Empty") for k, i in enumerate(self.shortcut_i)]
+        # OoT paused (its own menu or quick select): the shortcut slots as they were just before it (2026-11-29: the
+        # RB press that opens the Skyrim quick select also opened OoT's own, which changed slot 1 to MagicBean / BottleC
+        # and put its pick on as it closed)
+        paused = self.is_pause_i is not None and bval(self.is_pause_i)
+        if not paused:
+            self.shortcuts_unpaused = [eval_(i) for i in self.shortcut_i]
+            if getattr(self, "was_paused", False):
+                self.pause_ended_at = time.perf_counter()
+        elif not getattr(self, "was_paused", False):
+            self.shortcuts_before_pause = getattr(self, "shortcuts_unpaused", None)
+        self.was_paused = paused
         boot = ""
         if self.bases.get("String64") and self.equip_boot_i is not None:
             boot = self._read_s64(c, self.equip_boot_i) or ""
@@ -1533,6 +1576,18 @@ class ItemWatch:
         elif (game.get("age") in ("adult", "child") and not game.get("loading") and not game.get("event")
               and time.perf_counter() >= self.era_hold_until):
             self._era_fix(c, adult, "the wrong age's gear")
+        # after an age switch: OoT's pause state logged as it changes (the black screens: is OoT left paused?), and a
+        # gear pulse that waited runs once the window is over and OoT is up
+        if time.perf_counter() < self.era_hold_until and self.is_pause_i is not None and self.pause_req_i is not None:
+            st = (bool(bval(self.is_pause_i)), ival(self.pause_req_i), bool(game.get("loading")), bool(game.get("event")))
+            if st != self.pause_seen:
+                self.pause_seen = st
+                log(f"item watch: after the age switch: IsPause {st[0]}, pause requests {st[1]}, loading {st[2]}, "
+                    f"event {st[3]}")
+        if (self.pulse_pending and time.perf_counter() >= self.no_pulse_until and not game.get("loading")
+                and not game.get("event")):
+            why, self.pulse_pending = self.pulse_pending, None
+            self._apply_live(c, why + ", after the age switch")
         rt = self.value_of_hash.get(eval_(self.rt_index), "")
         rows = []
         for cell in self.cells:
@@ -1641,6 +1696,94 @@ class ItemWatch:
             log(f"item watch: {'adult' if adult else 'child'} Link's {kind.lower()}: {cur or '-'} <-> {other or '-'} "
                 f"({why}): {'done' if ok else 'FAILED'}")
 
+    def _restore_shortcuts(self, c) -> None:
+        """OoT's two shortcut slots (Enum #65 / #125) back to what they were before the pause that just ended, when
+        OoT's own quick select changed them under a Skyrim-side pick (value + copy, tag and value count checked, read
+        back)."""
+        before = getattr(self, "shortcuts_before_pause", None)
+        if not before or None in self.shortcut_i:
+            return
+        for k, i in enumerate(self.shortcut_i):
+            tag = self.bases["Enum"][i]
+            head = self._read(c, tag, 0x2C)
+            if struct.unpack_from("<Q", head, 0)[0] != self.TAG_ENUM or struct.unpack_from("<I", head, 0x28)[0] != 55:
+                continue
+            cur = struct.unpack_from("<I", head, 0x1C)[0]
+            if cur == before[k]:
+                continue
+            data = struct.pack("<I", before[k]).hex()
+            c.call("mem_write", addr=tag + 0x1C, hex=data)
+            c.call("mem_write", addr=tag + 0x20, hex=data)
+            back = struct.unpack("<II", self._read(c, tag + 0x1C, 8))
+            names = self.shortcut_vals[k]
+            log(f"item watch: OoT's shortcut slot {k + 1} {names.get(cur, hex(cur))} -> {names.get(before[k], hex(before[k]))} "
+                f"(put back after OoT's own quick select): {'done' if back == (before[k],) * 2 else 'FAILED'}")
+        self.shortcuts_before_pause = None
+
+    def _apply_live(self, c, why: str) -> bool:
+        """OoT takes its equipment records back into Link's live gear on a pause (2026-11-29, tested): the pause request
+        counter goes 0 -> 1 -> 0 (0.3 s), value + copy, tag checked, each step read back. Only from 0 (a menu or pause
+        already going will do it on its own)."""
+        i = self.pause_req_i
+        if i is None:
+            return False
+        if time.perf_counter() < self.no_pulse_until:
+            self.pulse_pending = why
+            log(f"item watch: OoT told to take its gear ({why}) after the age switch settles")
+            return True
+        rec = self.bases["Int"] + i * 40
+        head = self._read(c, rec, 0x24)
+        if struct.unpack_from("<Q", head, 0)[0] != self.TAG_INT:
+            log("item watch: pause request record failed its check; OoT not told")
+            return False
+        if struct.unpack_from("<ii", head, 0x1C) != (0, 0):
+            return True  # paused already: OoT takes the records back when it ends
+        ok = True
+        for v in (1, 0):
+            data = struct.pack("<i", v).hex()
+            w1 = c.call("mem_write", addr=rec + 0x1C, hex=data)
+            w2 = c.call("mem_write", addr=rec + 0x20, hex=data)
+            back = struct.unpack("<ii", self._read(c, rec + 0x1C, 8))
+            ok = ok and bool(w1.get("ok") and w2.get("ok")) and back == (v, v)
+            if v == 1:
+                time.sleep(0.3)
+        self.last_pulse = time.perf_counter()
+        if not ok:  # never leave OoT with a pause requested
+            zero = struct.pack("<i", 0).hex()
+            c.call("mem_write", addr=rec + 0x1C, hex=zero)
+            c.call("mem_write", addr=rec + 0x20, hex=zero)
+        log(f"item watch: OoT told to take its gear ({why}): {'done' if ok else 'FAILED'}")
+        return ok
+
+    def _native_equip(self, name: str) -> int:
+        """OoT's own equip-by-name through the bridge's HSML code mod (bridge/hsml-equip, mods/OoTBridge Equip): the
+        name goes in its request slot (shared memory Local\\OoTBridge_Equip_v1: magic 'OBEQ', version, seq, ack, result,
+        frames, name[64]) and the game thread equips it within a frame or two. 1 equipped, 0 refused (not owned), -1 no
+        answer, None when the mod isn't running (2026-11-29: a written EquipWeapon alone never swaps OoT's live sword)."""
+        import mmap
+        try:
+            m = mmap.mmap(-1, 96, tagname="Local\\OoTBridge_Equip_v1")
+        except OSError:
+            return None
+        try:
+            magic, version, seq, ack, _res, frames0 = struct.unpack_from("<IIiiiI", m, 0)
+            if magic != 0x4F424551 or version != 1:
+                return None  # (the mapping was ours alone: the mod isn't loaded)
+            m[24:88] = (name.encode("ascii") + b"\0").ljust(64, b"\0")
+            seq = (seq + 1) & 0x7FFFFFFF
+            m[8:12] = struct.pack("<i", seq)
+            end = time.perf_counter() + 1.5
+            while time.perf_counter() < end:
+                ack, res, frames = struct.unpack_from("<iiI", m, 12)
+                if ack == seq:
+                    return res
+                time.sleep(0.02)
+            frames = struct.unpack_from("<I", m, 20)[0]
+            log(f"item watch: OoT's equip mod didn't answer for {name} (its frame hook ran {frames - frames0} times)")
+            return -1
+        finally:
+            m.close()
+
     def _equip_sword(self, c, name: str) -> int:
         """Host's "equip <sword>" (user, 2026-11-28: "Link should use biggoron sword animations when 2 handed weapons are
         equipped" - OoT picks its sword animations from PlayerStatus.EquipWeapon): EquipWeapon := name, if Link owns it
@@ -1666,14 +1809,23 @@ class ItemWatch:
         cur = self._read_s64(c, i)
         if cur == name:
             return 1
+        native = self._native_equip(name)
+        if native is not None:
+            log(f"item watch: OoT equips {name} itself (equip mod): "
+                f"{'done' if native == 1 else 'refused' if native == 0 else 'no answer'}")
+            if native == 1:
+                return 1
         ok = self._write_s64(c, i, name)
         log(f"item watch: OoT's EquipWeapon {cur} -> {name} (host): {'done' if ok else 'FAILED'}")
+        if ok:
+            self._apply_live(c, name)
         return 1 if ok else -1
 
     def request_era(self, target: str) -> None:
         """Main loop, before it sends an age toggle: put the target age's sword and shield on first."""
         self.era_done = False
         self.era_request = target
+        self.no_pulse_until = time.perf_counter() + 25.0
 
     def _write_equip_boot(self, c, value: str) -> None:
         """PlayerStatus.EquipBoot (String64: value at +0x74, copy at +0xC4, 64 bytes each, NUL-terminated) := value;
@@ -1693,6 +1845,8 @@ class ItemWatch:
         ok = (w1.get("ok") and w2.get("ok") and back[self.S64_VALUE:].split(b"\0")[0] == value.encode()
               and back[0xC4:].split(b"\0")[0] == value.encode())
         log(f"item watch: OoT's EquipBoot {cur} -> {value}: {'done' if ok else 'FAILED'}")
+        if ok:
+            self._apply_live(c, value)
 
     def _add_count(self, c, req: str) -> tuple[int, int]:
         """"add <stock> <delta>": the Int StockNum += delta, clamped to 0..the bag's capacity (the largest bag owned),
@@ -1761,6 +1915,14 @@ class ItemWatch:
         # use at Link's age (the boomerang as adult, 2026-11-26), so OoT doesn't fire something else on RT meanwhile
         ok = want == "Empty" or any(r and r[0] == want and r[5] for r in rows)
         result = 0
+        if ok and want in self.rt_values and getattr(self, "was_paused", False):
+            if getattr(self, "rt_wait_seq", None) != seq:
+                self.rt_wait_seq, self.rt_wait_since = seq, time.perf_counter()
+                log(f"item watch: {want} on RT waits for OoT's pause to end (its own menu or quick select is up)")
+            if time.perf_counter() - self.rt_wait_since < 2.5:  # (the host gives up waiting at 3 s)
+                return  # not answered yet: asked again on the next round
+        if ok and want in self.rt_values and time.perf_counter() - getattr(self, "pause_ended_at", 0.0) < 6.0:
+            self._restore_shortcuts(c)
         if ok and want in self.rt_values:
             tag = self.bases["Enum"][self.rt_index]
             head = self._read(c, tag, 0x2C)
@@ -1777,6 +1939,8 @@ class ItemWatch:
                     back = self._read(c, tag + 0x1C, 8)
                     result = 1 if struct.unpack("<II", back) == (self.rt_values[want],) * 2 else -1
                     log(f"item watch: host asked for {want} on RT -> {'done' if result == 1 else 'read-back differs'}")
+                    if result == 1:
+                        self._apply_live(c, f"{want} on RT")
                     if result == 1 and want in ("HeavyBoot", "HoverBoot"):
                         # OoT puts on the boots its EquipBoot names, not the RT item: our menu putting Iron Boots on RT
                         # left EquipBoot at Hover Boots, so RT put Hover Boots on (2026-11-28). Written when the
@@ -2236,8 +2400,9 @@ def run_control(blk: Block, treadmill: dict | None = None, throttle: BackgroundT
                     g.action, g.actionSeq, g.actionFlags, g.hitSeq = atk.action, atk.seq, atk.flags, atk.hit_seq
                     status |= ST_ACTION | ST_SWORD_HITS
                     if atk.seq != getattr(pose, "_atk_seen", atk.seq) and game.get("age") == "child" \
-                            and not pose.sword_out and not PoseStream.GRIP_FILE_CHILD_LIVE.exists():
-                        pose.learn_grip = True  # OoT swung: the sword is out, whatever the grip check said
+                            and not pose.sword_out:
+                        pose.learn_grip = True  # OoT swung: the sword is out, whatever the grip check said (relearned
+                                                # each time the check is wrong; 2026-11-29)
                     pose._atk_seen = atk.seq
                 if pose.sword_known and not game.get("loading"):
                     g.actionFlags |= ACT_SWORD_KNOWN | (ACT_SWORD_OUT if pose.sword_out else 0)
@@ -2285,7 +2450,8 @@ def run_control(blk: Block, treadmill: dict | None = None, throttle: BackgroundT
                         if items is not None and age_state.get("era") is None:
                             items.request_era(target)
                             age_state["era"], age_state["era_at"] = "asked", now_t
-                        if items is None or items.era_done or now_t - age_state.get("era_at", 0.0) > 1.5:
+                        recent_pulse = items is not None and time.perf_counter() - items.last_pulse < 3.0
+                        if not recent_pulse and (items is None or items.era_done or now_t - age_state.get("era_at", 0.0) > 1.5):
                             f.write(b'{"id":"age","cmd":"age"}\n')
                             age_state["pending"] = False
                             age_state["last_sent"] = now_t

@@ -55,11 +55,12 @@ UNITS = LX.UNITS
 NS = LX.NS
 # metres (her body is 0.09 m across; the plugin scales her by NaviScale): sprite radius, distance toward the camera
 LAYERS = {
-    # 2026-11-29 first test: the glow read too big and too bright indoors -> all smaller
-    "Navi_Core": (0.06, 0.05),
-    "Navi_Glow": (0.15, 0.0),
-    "Navi_Aura": (0.36, 0.0),
-    "Navi_Flare": (0.26, 0.03),
+    # 2026-11-29 tests: too big indoors, then (smaller) flat outdoors -> outdoor sizes here, the plugin shrinks the
+    # halo indoors (NaviIndoorSize)
+    "Navi_Core": (0.065, 0.05),
+    "Navi_Glow": (0.22, 0.0),
+    "Navi_Aura": (0.55, 0.0),
+    "Navi_Flare": (0.32, 0.03),
 }
 FUR_SCALE = 1.25  # her fur shell blown up round her body (0.049 m -> ~0.06 m)
 
@@ -222,7 +223,7 @@ def main() -> None:
             sh.setShapeWeights(jn, [(vi, float(W[vi, b])) for vi in np.nonzero(W[:, b])[0]])
         sh.set_partitions([pynifly.SkyPartition(part_id=32, flags=0, namedict=nif.dict)], [0] * len(g["tris"]))
         if mat == "Mt_Body":
-            shader(sh, (0.9, 0.96, 1.0), 2.0)
+            shader(sh, (0.9, 0.96, 1.0), 1.1)  # below the core: its falloff reads as depth, not a flat white disc
             tex = ("navi_body_d.dds", "navi_body_n.dds")
         else:
             shader(sh, (0.75, 0.88, 1.0), 0.5, sf2_set=SF2_DOUBLE_SIDED, sf2_clear=SF2_ZBUFFER_WRITE)
@@ -290,10 +291,10 @@ def main() -> None:
     # her light: sprites in the NaviHalo node's XY plane (the plugin turns NaviHalo so +Z faces the camera)
     flare_node = nif.add_node("NaviFlare", LX.xform_buf(np.eye(4)), "NaviHalo")
     looks = {  # texture, colour (the plugin re-tints), brightness, soft-effect depth (Skyrim units)
-        "Navi_Core": ("navi_core_d.dds", (1.0, 1.0, 1.0), 1.6, 0.0),
-        "Navi_Glow": ("navi_glow_d.dds", (0.75, 0.88, 1.0), 1.2, 0.0),
-        "Navi_Aura": ("navi_aura_d.dds", (0.75, 0.88, 1.0), 0.3, 20.0),
-        "Navi_Flare": ("navi_flare_d.dds", (0.85, 0.93, 1.0), 0.8, 0.0),
+        "Navi_Core": ("navi_core_d.dds", (1.0, 1.0, 1.0), 2.2, 0.0),
+        "Navi_Glow": ("navi_glow_d.dds", (0.75, 0.88, 1.0), 1.4, 0.0),
+        "Navi_Aura": ("navi_aura_d.dds", (0.75, 0.88, 1.0), 0.5, 20.0),
+        "Navi_Flare": ("navi_flare_d.dds", (0.85, 0.93, 1.0), 0.9, 0.0),
     }
     for name, (radius, toward) in LAYERS.items():
         r, z = radius * UNITS, toward * UNITS

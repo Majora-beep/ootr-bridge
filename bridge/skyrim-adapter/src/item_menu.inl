@@ -26,9 +26,13 @@ int CellCount();
 int CellSlot(const ootbridge::ItemsBlock& snap, int cell, int& potion);
 int CellOf(const ootbridge::ItemsBlock& snap, const char* value, int potionKind);
 int Step(int cur, int dx, int dy);
+int QuickCount(const ootbridge::ItemsBlock& snap);
+int QuickCell(const ootbridge::ItemsBlock& snap, int index);
+int QuickIndexOf(const ootbridge::ItemsBlock& snap, int cell);
 }
 namespace itemmenu {
 void DrawItemsPage(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H);
+void DrawQuick(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H);  // src/menu_ui.inl
 }
 
 namespace itemmenu {
@@ -198,6 +202,14 @@ std::atomic<int> selects{0}, closes{0};
 std::atomic<int> page{0};       // 0 OoT's items, 1 the Thu'um (Skyrim shouts and powers; LB / RB flips)
 std::atomic<int> pageFlips{0};
 std::atomic<float> stickX{0.0f}, stickY{0.0f};
+// The RB quick select (user, 2026-11-29, through the "Passthrough method attempt" session: "can you make an RB menu for
+// skyrim like in OOT so it works better", "whatever gear item is selected in the skyrim side should be auto equipped
+// on the oot side"): the remake's ShortCut carousel. RB pressed while following opens it, the left stick / d-pad
+// slides it, letting go of RB (or A) puts the centred item on OoT's item button (the same reader request as the grid),
+// B cancels. The cursor is an index into menuui::QuickCell's list (owned items in the Items page's order + potions).
+std::atomic<bool> quickOpen{false};
+std::atomic<int> quickCursor{0};
+std::atomic<int> quickDowns{0}, quickUps{0}, quickNav{0}, quickPicks{0}, quickCancels{0};
 
 long long NowNsI() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
@@ -207,7 +219,7 @@ long long NowNsI() {
 bool OnInput(RE::InputEvent* e) {
     if (e->GetDevice() != RE::INPUT_DEVICE::kGamepad) return false;
     if (e->GetEventType() == RE::INPUT_EVENT_TYPE::kThumbstick) {
-        if (!open.load()) return false;
+        if (!open.load() && !quickOpen.load()) return false;
         auto* t = static_cast<RE::ThumbstickEvent*>(e);
         if (t->IsLeft()) {
             stickX = t->xValue;
@@ -242,6 +254,25 @@ bool OnInput(RE::InputEvent* e) {
             backDownNs = 0;
         }
         return true;
+    }
+    // RB while following (and the grid closed): the quick select. Skyrim doesn't get RB meanwhile.
+    if (code == 0x200 && !open.load()) {
+        if (!g_engaged || !g_ootHasPad) return false;  // not following: Skyrim's own RB
+        if (b->IsDown()) ++quickDowns;
+        if (b->IsUp()) ++quickUps;
+        return true;
+    }
+    if (quickOpen.load()) {
+        if (b->IsDown()) {
+            switch (code) {
+                case 0x1: case 0x4: --quickNav; break;  // d-pad up / left
+                case 0x2: case 0x8: ++quickNav; break;  // d-pad down / right
+                case 0x1000: ++quickPicks; break;       // A: choose now
+                case 0x2000: ++quickCancels; break;     // B: close, nothing changed
+                default: break;
+            }
+        }
+        return true;  // every pad button belongs to the quick select while it is up
     }
     if (!open.load()) return false;
     if (b->IsDown()) {
@@ -284,7 +315,7 @@ void Close(const char* why) {
     stickY = 0.0f;
 }
 
-bool WantsPad() { return open.load(); }
+bool WantsPad() { return open.load() || quickOpen.load(); }  // OoT's input held meanwhile (kWantsPad)
 
 // OoT's RT emptied (an item that lives on the Skyrim side only: the Business Scrub seed, a shout or power).
 void RequestEmptyRt(const char* why) {
@@ -297,12 +328,222 @@ void RequestEmptyRt(const char* why) {
     g_pending = {seq, Clock::now(), std::string("Empty (") + why + " on Skyrim's RT)"};
 }
 
+// Put the item in a cell on RT (OoT's item button, the reader's request; potions and the scrub seed Skyrim-side).
+// Shared by the grid and the quick select. Returns 0 nothing there, 1 refused (notice set), 2 chosen, 3 already on
+// RT, 4 the Ocarina (not an RT item any more).
+int ChooseCell(ootbridge::ItemsBlock* b, const ootbridge::ItemsBlock& snap, int cell, long long now, const char* who) {
+    int kind = 0;
+    const int c = menuui::CellSlot(snap, cell, kind);  // the catalogue slot in the cell, or a potion
+    if (c < 0 && !kind) return 0;
+    if (kind) {  // a Skyrim potion
+        if (PotionCount(kind) <= 0) {
+            notice = 4;
+            noticeUntilNs = now + 1500000000LL;
+            return 1;
+        }
+        if (g_rtPotion.load() == kind) return 3;
+        if (std::strcmp(snap.rtValue, "Empty") != 0) RequestEmptyRt(kind == 1 ? "health potions" : "magicka potions");
+        g_rtPotion = kind;
+        g_rtOcarina = false;
+        g_rtScrubSeed = false;
+        thuum::ClearRt("a potion chosen");
+        spdlog::info("{}: {} potions -> Skyrim's RT ({} carried)", who, kind == 1 ? "health" : "magicka", PotionCount(kind));
+        return 2;
+    }
+    const auto& s = snap.slots[c];
+    if (!s.value[0]) return 0;
+    if (!s.owned) {
+        notice = 3;
+        noticeUntilNs = now + 1500000000LL;
+        return 1;
+    }
+    if (!s.usable) {
+        notice = s.ageBlocked == 2 ? 2 : 1;
+        noticeUntilNs = now + 1500000000LL;
+        return 1;
+    }
+    if (std::strcmp(s.value, "Ocarina") == 0) return 4;  // an older reader's catalogue: not for RT any more
+    if (std::strcmp(s.value, "ScrubBusinessSeed") == 0) {
+        // the Business Scrub seed (2026-11-26): never put on OoT's RT (OoT would start its scrub event and shop); OoT's
+        // RT is emptied and the Skyrim-side shop opens on RT instead (item_tools.inl)
+        if (g_rtScrubSeed) return 3;
+        std::memset(b->requestValue, 0, sizeof(b->requestValue));
+        std::memcpy(b->requestValue, "Empty", 5);
+        const auto seq = b->requestSeq.load() + 1;
+        b->requestSeq.store(seq, std::memory_order_release);
+        g_pending = {seq, Clock::now(), "Empty (Business Scrub seed on Skyrim's RT)"};
+        g_rtScrubSeed = true;
+        g_rtOcarina = false;
+        g_rtPotion = 0;
+        thuum::ClearRt("the Business Scrub seed chosen");
+        spdlog::info("{}: Business Scrub seed -> Skyrim's RT; OoT's RT emptied (request {})", who, seq);
+        return 2;
+    }
+    if (std::strcmp(s.value, snap.rtValue) == 0 && !g_rtScrubSeed && !g_rtPotion.load() && !thuum::OnRt()) return 3;
+    g_rtScrubSeed = false;
+    g_rtOcarina = false;
+    g_rtPotion = 0;
+    thuum::ClearRt("an OoT item chosen");
+    std::memset(b->requestValue, 0, sizeof(b->requestValue));
+    std::memcpy(b->requestValue, s.value, std::min(sizeof(b->requestValue) - 1, std::strlen(s.value)));
+    const auto seq = b->requestSeq.load() + 1;
+    b->requestSeq.store(seq, std::memory_order_release);
+    g_pending = {seq, Clock::now(), s.value};
+    spdlog::info("{}: {} -> RT (request {})", who, s.value, seq);  // the reader writes it and pulses OoT's pause
+    return 2;
+}
+
+void QuickClose(const char* why) {
+    if (quickOpen.exchange(false)) {
+        spdlog::info("quick select: closed ({})", why);
+        if (!open.load()) g_overlayWanted = false;
+        stickX = 0.0f;
+        stickY = 0.0f;
+    }
+}
+
+// Main thread, every frame (from Tick): open on RB, slide, choose on RB's release.
+void QuickTick(RE::PlayerCharacter* player, bool loaded, ootbridge::ItemsBlock* b, const ootbridge::ItemsBlock& snap,
+               bool have, long long now) {
+    const int downs = quickDowns.exchange(0), ups = quickUps.exchange(0);
+    if (!quickOpen.load()) {
+        quickNav = 0;
+        quickPicks = 0;
+        quickCancels = 0;
+        if (downs <= 0) return;
+        if (open.load() || !g_engaged || !g_ootHasPad || !loaded || !player || SkyrimMenuWantsPad()) return;
+        if (!have || menuui::CellCount() == 0) {
+            spdlog::info("quick select: RB, but {} isn't there", have ? "the menu art" : "the reader's item data");
+            return;
+        }
+        const int n = menuui::QuickCount(snap);
+        if (n == 0) {
+            spdlog::info("quick select: RB, but Link has nothing to put on RT");
+            return;
+        }
+        const int at = menuui::QuickIndexOf(snap, menuui::CellOf(snap, g_rtScrubSeed ? "ScrubBusinessSeed" : snap.rtValue,
+                                                                  g_rtPotion.load()));
+        quickCursor = std::max(0, at);
+        notice = 0;
+        quickOpen = true;
+        g_overlayWanted = true;
+        spdlog::info("quick select: opened ({} items, RT has {})", n, snap.rtValue);
+        if (ups > 0) QuickClose("RB let go at once");  // a press and release in one frame: a tap, nothing chosen
+        return;
+    }
+    if (!g_engaged || !loaded || !player || !have || SkyrimMenuWantsPad() || open.load()) {
+        QuickClose(!g_engaged ? "follow off" : !loaded ? "game paused / loading" : !have ? "item data gone" : "another menu");
+        return;
+    }
+    const int n = menuui::QuickCount(snap);
+    if (n == 0) {
+        QuickClose("nothing left");
+        return;
+    }
+    if (quickCancels.exchange(0) > 0) {
+        QuickClose("cancelled (B)");
+        return;
+    }
+    // d-pad steps, then the stick with OoT-like repeat (first step at once, then after 0.35 s every 0.12 s)
+    int dx = quickNav.exchange(0);
+    {
+        static int sd = 0;
+        static long long nextNs = 0;
+        const float sx = stickX.load(), sy = stickY.load();
+        const int nd = sx > 0.6f ? 1 : sx < -0.6f ? -1 : sy > 0.6f ? -1 : sy < -0.6f ? 1 : 0;
+        if (nd != sd) {
+            sd = nd;
+            if (nd) {
+                dx += nd;
+                nextNs = now + 350000000LL;
+            }
+        } else if (nd && now >= nextNs) {
+            dx += nd;
+            nextNs = now + 120000000LL;
+        }
+    }
+    if (dx) quickCursor = ((quickCursor.load() + dx) % n + n) % n;  // a carousel: round and round
+    if (ups > 0 || quickPicks.exchange(0) > 0) {
+        const int r = ChooseCell(b, snap, menuui::QuickCell(snap, std::clamp(quickCursor.load(), 0, n - 1)), now, "quick select");
+        QuickClose(r == 2 ? "item chosen" : r == 3 ? "already on RT" : r == 1 ? "can't use that now" : "nothing chosen");
+    }
+}
+
+// Skyrim's time while the grid or the quick select is up (user, 2026-11-29: "the custom menu and quick menu should pause
+// skyrim like it pauses oot, you can also add an option feature in the ini to make it do a slowdown instead of pause,
+// but pause should be on by default"). INI [ItemMenu] MenuPause: 1 = paused (Main::freezeTime, as the console's
+// frozen time: the world stands still, the overlay and the pad go on), 2 = slowed to MenuSlowdown (the global time
+// multiplier, as slow-time effects), 0 = Skyrim runs on. Read here from the INI (plugin.cpp's key chain is at the
+// compiler's nesting limit). The bridge's tick keeps running while frozen: TimerThread queues it as an SKSE task.
+struct MenuTime {
+    bool read = false;
+    int mode = 1;
+    float slow = 0.25f;
+    bool active = false;     // we changed Skyrim's time
+    bool froze = false;      // we set freezeTime (it wasn't set already)
+    float savedMult = 1.0f;  // the time multiplier before the slowdown
+} g_menuTime;
+
+void ReadMenuTimeIni() {
+    g_menuTime.read = true;
+    std::ifstream f("Data\\SKSE\\Plugins\\OoTBridgeSkyrim.ini");
+    std::string line;
+    while (std::getline(f, line)) {
+        const auto eq = line.find('=');
+        if (line.empty() || line[0] == ';' || eq == std::string::npos) continue;
+        std::string key = line.substr(0, eq), value = line.substr(eq + 1);
+        std::erase_if(key, [](char c) { return c == ' ' || c == '\t'; });
+        if (const auto sc = value.find(';'); sc != std::string::npos) value.resize(sc);
+        try {
+            if (key == "MenuPause") g_menuTime.mode = std::clamp(std::stoi(value), 0, 2);
+            else if (key == "MenuSlowdown") g_menuTime.slow = std::clamp(std::stof(value), 0.05f, 1.0f);
+        } catch (...) {
+            spdlog::warn("ini: bad value for {}: {}", key, value);
+        }
+    }
+    spdlog::info("item menu: Skyrim's time while a bridge menu is up: {}", g_menuTime.mode == 1 ? "paused"
+                                                                        : g_menuTime.mode == 2 ? std::format("slowed to {:.2f}", g_menuTime.slow)
+                                                                                               : std::string("running"));
+}
+
+// Main thread, every tick.
+void UpdateMenuTime() {
+    if (!g_menuTime.read) ReadMenuTimeIni();
+    const bool want = (open.load() || quickOpen.load()) && g_menuTime.mode != 0;
+    auto* main = RE::Main::GetSingleton();
+    auto* timer = RE::BSTimer::GetSingleton();
+    if (want && !g_menuTime.active) {
+        g_menuTime.active = true;
+        if (g_menuTime.mode == 1 && main) {
+            g_menuTime.froze = !main->GetRuntimeData().freezeTime;
+            main->GetRuntimeData().freezeTime = true;
+            spdlog::info("item menu: Skyrim paused");
+        } else if (g_menuTime.mode == 2 && timer) {
+            g_menuTime.savedMult = RE::BSTimer::QGlobalTimeMultiplier();
+            timer->SetGlobalTimeMultiplier(g_menuTime.slow, true);
+            spdlog::info("item menu: Skyrim slowed to {:.2f} (was {:.2f})", g_menuTime.slow, g_menuTime.savedMult);
+        }
+    } else if (!want && g_menuTime.active) {
+        g_menuTime.active = false;
+        if (g_menuTime.mode == 1 && main && g_menuTime.froze) {
+            main->GetRuntimeData().freezeTime = false;
+            spdlog::info("item menu: Skyrim resumed");
+        } else if (g_menuTime.mode == 2 && timer) {
+            timer->SetGlobalTimeMultiplier(g_menuTime.savedMult > 0.0f ? g_menuTime.savedMult : 1.0f, true);
+            spdlog::info("item menu: Skyrim back to speed {:.2f}", g_menuTime.savedMult);
+        }
+        g_menuTime.froze = false;
+    }
+}
+
 void Tick(RE::PlayerCharacter* player, bool loaded) {
+    UpdateMenuTime();  // pause / slow Skyrim while a bridge menu is up (state as of the last tick)
     if (g_engaged && loaded) RefreshPotions(player);
     auto* b = MapItems();
     ootbridge::ItemsBlock snap{};
     const bool have = b && Snapshot(snap);
     const long long now = NowNsI();
+    QuickTick(player, loaded, b, snap, have, now);  // the RB quick select
 
     // Hold Back -> open
     const long long down = backDownNs.load();
@@ -377,72 +618,11 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         notice = 0;
     }
     if (selects.exchange(0) > 0) {
-        int kind = 0;
-        const int c = menuui::CellSlot(snap, cursor.load(), kind);  // the catalogue slot in the cell, or a potion
-        if (c < 0 && !kind) return;  // an empty cell: nothing
-        if (kind) {  // a Skyrim potion
-            if (PotionCount(kind) <= 0) {
-                notice = 4;
-                noticeUntilNs = now + 1500000000LL;
-                return;
-            }
-            if (g_rtPotion.load() != kind) {
-                if (std::strcmp(snap.rtValue, "Empty") != 0) RequestEmptyRt(kind == 1 ? "health potions" : "magicka potions");
-                g_rtPotion = kind;
-                g_rtOcarina = false;
-                g_rtScrubSeed = false;
-                thuum::ClearRt("a potion chosen");
-                spdlog::info("item menu: {} potions -> Skyrim's RT ({} carried)", kind == 1 ? "health" : "magicka",
-                             PotionCount(kind));
-            }
-            Close("item chosen");
-            return;
-        }
-        const auto& s = snap.slots[c];
-        if (!s.value[0]) {
-            // an empty cell: nothing
-        } else if (!s.owned) {
-            notice = 3;
-            noticeUntilNs = now + 1500000000LL;
-        } else if (!s.usable) {
-            notice = s.ageBlocked == 2 ? 2 : 1;
-            noticeUntilNs = now + 1500000000LL;
-        } else if (std::strcmp(s.value, "Ocarina") == 0) {  // an older reader's catalogue: not for RT any more
-            Close("the Ocarina is OoT's d-pad left");
-            return;
-        } else if (std::strcmp(s.value, "ScrubBusinessSeed") == 0) {
-            // the Business Scrub seed (2026-11-26): never put on OoT's RT (OoT would start its scrub event and
-            // shop); OoT's RT is emptied and the Skyrim-side shop opens on RT instead (item_tools.inl)
-            if (!g_rtScrubSeed) {
-                std::memset(b->requestValue, 0, sizeof(b->requestValue));
-                std::memcpy(b->requestValue, "Empty", 5);
-                const auto seq = b->requestSeq.load() + 1;
-                b->requestSeq.store(seq, std::memory_order_release);
-                g_pending = {seq, Clock::now(), "Empty (Business Scrub seed on Skyrim's RT)"};
-                g_rtScrubSeed = true;
-                g_rtOcarina = false;
-                g_rtPotion = 0;
-                thuum::ClearRt("the Business Scrub seed chosen");
-                spdlog::info("item menu: Business Scrub seed -> Skyrim's RT; OoT's RT emptied (request {})", seq);
-            }
-            Close("item chosen");
-            return;
-        } else if (std::strcmp(s.value, snap.rtValue) == 0 && !g_rtScrubSeed && !g_rtPotion.load()) {
-            Close("already on RT");
-            return;
-        } else {
-            g_rtScrubSeed = false;
-            g_rtOcarina = false;
-            g_rtPotion = 0;
-            thuum::ClearRt("an OoT item chosen");
-            std::memset(b->requestValue, 0, sizeof(b->requestValue));
-            std::memcpy(b->requestValue, s.value, std::min(sizeof(b->requestValue) - 1, std::strlen(s.value)));
-            const auto seq = b->requestSeq.load() + 1;
-            b->requestSeq.store(seq, std::memory_order_release);
-            g_pending = {seq, Clock::now(), s.value};
-            spdlog::info("item menu: {} -> RT (request {})", s.value, seq);
-            Close("item chosen");  // like OoT's menu: choosing closes it; the reader writes within ~50 ms
-            return;
+        switch (ChooseCell(b, snap, cursor.load(), now, "item menu")) {
+            case 2: Close("item chosen"); break;  // like OoT's menu: choosing closes it; the reader writes within ~50 ms
+            case 3: Close("already on RT"); break;
+            case 4: Close("the Ocarina is OoT's d-pad left"); break;
+            default: break;  // nothing there, or refused (the notice says why)
         }
     }
 }
@@ -656,6 +836,10 @@ void DrawNumber(DirectX::SpriteBatch& batch, int n, float right, float bottom, f
 }
 
 void Draw(DirectX::SpriteBatch& batch, ID3D11Device* device, float W, float H) {
+    if (quickOpen.load() && !open.load()) {
+        DrawQuick(batch, device, W, H);  // src/menu_ui.inl: the remake's quick select carousel
+        return;
+    }
     if (!open.load()) return;
     if (page.load() == 1) {
         thuum::Draw(batch, device, W, H);

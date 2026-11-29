@@ -373,27 +373,93 @@ bool UpdateHook(bool adult) {
 // After the live pose: the remake's hookshot clips through the pull (itemtools::PullAnim: Wall_Hit_Hook flying in,
 // hanging and dropping, Cliff_Climb_Ed_Hook up over a ledge). 2026-11-28: was the remake's Jump body under Pose_Hook's
 // arm (2026-11-26), not a clip of the remake's own hookshot set.
+// 2026-11-29 ("link only ever plays the forward animation when being moved by the hookshot ... going upward like the one
+// in oot"): flying in is the remake's Hook_Move at the pull's slope (itemtools::PullPitch), the two nearest of its five
+// angles blended; its landing Hook_Move_Ed the same way; over a wall's lip Hook_Move_Cliff_Ed_U90. The upward angles
+// hang the body under the hookshot (Hook_Move_U90: the hookshot 0.70 m over the clip's origin, the toes 1.26 m under
+// it), so the body is raised by kFlightLift at that angle: the hookshot at Link's hands, his feet near the player's.
 void PoseOverlay() {
     float t = 0.0f, w = 0.0f;
     const int which = itemtools::PullAnim(t, w);
     static int lastWhich = 0;
+    static float pitchS = 0.0f;
+    static Clock::time_point lastAt{};
+    const auto now = Clock::now();
+    const float dt = std::clamp(std::chrono::duration<float>(now - lastAt).count(), 0.0f, 0.1f);
+    lastAt = now;
     if (which == itemtools::kPullClipNone) lastWhich = 0;
     if (which == itemtools::kPullClipNone || w <= 0.0f || g_linkChild || !LoadMantleAnims()) return;
-    static int wallHit = -2, climb = -2;
+    static int wallHit = -2, climb = -2, cliffUp = -2;
+    static int move[5] = {-2, -2, -2, -2, -2}, moveEd[5] = {-2, -2, -2, -2, -2};  // D90 D45 level U45 U90
+    static constexpr const char* kAngles[5] = {"_D90", "_D45", "", "_U45", "_U90"};
+    static constexpr float kFlightLift[5] = {0.0f, 0.0f, 0.0f, 50.0f, itemtools::kPullLiftBody};  // Skyrim units
     if (wallHit == -2) {
         wallHit = g_mantleAnims.Find("Wall_Hit_Hook");
         climb = g_mantleAnims.Find("Cliff_Climb_Ed_Hook");
-        if (wallHit < 0 || climb < 0)
-            spdlog::warn("item models: Wall_Hit_Hook/Cliff_Climb_Ed_Hook missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+        cliffUp = g_mantleAnims.Find("Hook_Move_Cliff_Ed_U90");
+        bool all = wallHit >= 0 && climb >= 0 && cliffUp >= 0;
+        for (int i = 0; i < 5; ++i) {
+            move[i] = g_mantleAnims.Find(std::string("Hook_Move") + kAngles[i]);
+            moveEd[i] = g_mantleAnims.Find(std::string("Hook_Move_Ed") + kAngles[i]);
+            all = all && move[i] >= 0 && moveEd[i] >= 0;
+        }
+        if (!all)
+            spdlog::warn("item models: hookshot pull clips missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
         else
-            spdlog::info("item models: hookshot pull clips ready");
+            spdlog::info("item models: hookshot pull clips ready (Hook_Move x5, Hook_Move_Ed x5, Hook_Move_Cliff_Ed_U90)");
+    }
+    // the slope eased (0.1 s), so the flight's angle turns rather than snaps (flying in, then up the wall)
+    const float pitchTarget = std::clamp(itemtools::PullPitch(), -0.5f * ootmap::kPi, 0.5f * ootmap::kPi);
+    if (lastWhich == 0) pitchS = pitchTarget;
+    pitchS += (pitchTarget - pitchS) * std::min(1.0f, dt * 10.0f);
+    const float idx = (pitchS / (0.25f * ootmap::kPi)) + 2.0f;  // 0 (D90) .. 4 (U90)
+    const int i0 = std::clamp(static_cast<int>(std::floor(idx)), 0, 4), i1 = std::min(i0 + 1, 4);
+    const float f = std::clamp(idx - static_cast<float>(i0), 0.0f, 1.0f);
+    const char* name = "Wall_Hit_Hook";
+    float lift = 0.0f;
+    // the one-shot clips are held on their last frame (Overlay loops)
+    auto hold = [](int ci, float tt) {
+        if (ci < 0) return tt;
+        const auto& c = g_mantleAnims.clips[ci];
+        return std::min(tt, static_cast<float>(c.frames - 1) / c.fps);
+    };
+    switch (which) {
+        case itemtools::kPullClipMove:
+        case itemtools::kPullClipMoveEd: {
+            const int* set = which == itemtools::kPullClipMove ? move : moveEd;
+            const float tt = which == itemtools::kPullClipMove ? t : hold(set[i0], t);
+            swim::Overlay(set[i0], tt, w, false, false);
+            if (f > 0.01f) swim::Overlay(set[i1], tt, w * f, false, false);
+            lift = kFlightLift[i0] + (kFlightLift[i1] - kFlightLift[i0]) * f;
+            if (which == itemtools::kPullClipMoveEd) lift *= 1.0f - itemtools::PullTailProgress();  // down onto his feet
+            name = which == itemtools::kPullClipMove ? "Hook_Move" : "Hook_Move_Ed";
+            break;
+        }
+        case itemtools::kPullClipCliffUp:
+            swim::Overlay(cliffUp, hold(cliffUp, t), w, false, false);
+            name = "Hook_Move_Cliff_Ed_U90";
+            break;
+        case itemtools::kPullClipClimb:
+            // the climb's Root rises 1.93 m in the clip: dropped (keepRootHeight false) - PullTick moves Link up the ledge
+            swim::Overlay(climb, t, w, false, false);
+            name = "Cliff_Climb_Ed_Hook";
+            break;
+        default:
+            swim::Overlay(wallHit, t, w, false, false);
+            break;
     }
     if (which != lastWhich) {
-        spdlog::info("item models: hookshot pull clip {} from {:.2f} s", which == itemtools::kPullClipClimb ? "Cliff_Climb_Ed_Hook" : "Wall_Hit_Hook", t);
+        spdlog::info("item models: hookshot pull clip {} from {:.2f} s (slope {:.0f} deg)", name, t, pitchS * 180.0f / ootmap::kPi);
         lastWhich = which;
     }
-    // the climb's Root rises 1.93 m in the clip: dropped (keepRootHeight false) - PullTick moves Link up the ledge
-    swim::Overlay(which == itemtools::kPullClipClimb ? climb : wallHit, t, w, false, false);
+    // the raise on the clips' Root (OoT axes: y up), in the model's own units
+    const int rb = g_mantleAnims.rootBone;
+    if (lift > 0.0f && rb >= 0 && rb < static_cast<int>(swim::g_jointOf.size())) {
+        const int ji = swim::g_jointOf[rb];
+        auto* node = ji >= 0 ? g_link.joints[ji] : nullptr;
+        const float scale = g_link.root && g_link.root->world.scale > 1e-4f ? g_link.root->world.scale : 1.0f;
+        if (node) node->local.translate.y += lift * w / scale;
+    }
 }
 
 // The Megaton Hammer held between swings: the remake's Wait_Hammer (frame 0) over the upper body (2026-11-27: the

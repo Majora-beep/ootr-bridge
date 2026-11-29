@@ -15,8 +15,9 @@ static class MatDump
         new ResFile(System.IO.Path.Combine(root, "Shader", "ExternalBinaryString.bfres"));
         var res = new ResFile(System.IO.Path.Combine(root, args[1]));
         var rx = new Regex(args.Length > 2 ? args[2] : ".");
-        for (int i = 0; i < res.ExternalFiles.Count; i++)
-            Console.WriteLine("external file: " + (i < res.ExternalFileDict.Count ? res.ExternalFileDict.GetKey(i) : "?") + " (" + res.ExternalFiles[i].Data.Length + " bytes)");
+        if (res.ExternalFiles != null)  // null on some models (the Simple Tunic mods)
+            for (int i = 0; i < res.ExternalFiles.Count; i++)
+                Console.WriteLine("external file: " + (res.ExternalFileDict != null && i < res.ExternalFileDict.Count ? res.ExternalFileDict.GetKey(i) : "?") + " (" + (res.ExternalFiles[i] != null && res.ExternalFiles[i].Data != null ? res.ExternalFiles[i].Data.Length : -1) + " bytes)");
         foreach (var model in res.Models)
             foreach (var mat in model.Materials)
             {

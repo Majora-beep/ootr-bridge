@@ -28,7 +28,7 @@ MATERIALS = {
     'Mt_Boots_Metal':         dict(prefix='Mt_Boots_Player_Adult', mtl=True),
     'Mt_Eye_Inner':           dict(alb='Eye_Inner_Sclera_CmnTex_Chara_Eye_Alb', nrm='Eye_Inner_Flatten_CmnTex_Chara_Eye_Nrm'),
     'Mt_Eyebrow':             dict(prefix='Eyebrow_CmnTex_Chara', cutout=True, tint='hair'),
-    'Mt_Eyelashes':           dict(prefix='Eyelash_CmnTex_Chara', cutout=True),
+    'Mt_Eyelashes':           dict(prefix='Eyelash_CmnTex_Chara', cutout=True, tint='hair', shade=0.85),  # grey source; remake tints it
     'Mt_Face':                dict(prefix='Mt_Face_Player_Adult', skin=True),
     'Mt_Face_SoftEdge':       dict(prefix='Mt_Face_Player_Adult', skin=True),
     'Mt_Feather':             dict(prefix='Mt_Feather_Player_Adult', cutout=True),
@@ -170,7 +170,7 @@ for mat, o in MATERIALS.items():
         rgb = np.broadcast_to(hair_tint() * 0.85, alb[..., :3].shape).copy()
     if o.get('tint') == 'hair':
         grey = rgb.mean(-1, keepdims=True)
-        rgb = np.clip(grey / max(float(grey[alb[..., 3] > 0.5].mean()), 1e-3), 0, 2) * hair_tint() * 0.9
+        rgb = np.clip(grey / max(float(grey[alb[..., 3] > 0.5].mean()), 1e-3), 0, 2) * hair_tint() * 0.9 * o.get('shade', 1.0)
     if ao is not None:
         rgb = rgb * (1 - AO_STRENGTH + AO_STRENGTH * ao)[..., None]
     alpha = alb[..., 3] if o.get('cutout') else np.ones(size[::-1], np.float32)

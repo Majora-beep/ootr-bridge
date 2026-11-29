@@ -53,6 +53,36 @@ CLOTHING_DROPPED: set = set()
 
 NS = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
 
+# Thighs under the tunic (user, 2026-11-29: with the vestless Simple Tunic "links legs ... are clipping through the tunic
+# when walking and running"; reproduced offline with OoT's own Move_Walk/Move_Run and the plugin's cloth, keyed skirt
+# lift included: the thigh pokes through the skirt's lower front near the hem). The pants (Mt_Inner) are pulled toward
+# each thigh bone's axis where the skirt covers them: full amount from THIGH_TOP_Y up, nothing below THIGH_LOW_Y (the
+# thigh under the hem keeps its shape), by the vertex's Leg_1 weight. Metres, bind pose. OOTR_THIGH_SHRINK=0 = off.
+THIGH_SHRINK = float(os.environ.get("OOTR_THIGH_SHRINK", "0.025"))
+THIGH_LOW_Y, THIGH_TOP_Y = 0.50, 0.64
+
+
+def shrink_thighs(pos, W, names, world, amount=THIGH_SHRINK):
+    """pos (nv,3) bind metres, W (nv,bones) weights over `names`, world: joint name -> 4x4 bind -> new pos."""
+    if amount <= 0:
+        return pos
+    pos = pos.copy()
+    for side in "LR":
+        if f"Leg_1_{side}" not in names or f"Leg_2_{side}" not in world:
+            continue
+        w = W[:, names.index(f"Leg_1_{side}")]
+        A, B = world[f"Leg_1_{side}"][:3, 3], world[f"Leg_2_{side}"][:3, 3]
+        ab = B - A
+        t = np.clip(((pos - A) @ ab) / (ab @ ab), 0.0, 1.0)
+        q = A + t[:, None] * ab
+        d = pos - q
+        r = np.linalg.norm(d, axis=1)
+        y = np.clip((pos[:, 1] - THIGH_LOW_Y) / (THIGH_TOP_Y - THIGH_LOW_Y), 0.0, 1.0)
+        f = y * y * (3 - 2 * y) * np.clip(w, 0.0, 1.0)
+        k = np.where(r > 1e-6, np.maximum(r - amount * f, 0.5 * r) / np.maximum(r, 1e-6), 1.0)
+        pos = q + d * k[:, None]
+    return pos
+
 
 def floats(el):
     return np.array(el.text.split(), dtype=np.float64)
@@ -87,6 +117,17 @@ def read_dae():
             raise SystemExit(f"{name}: inputs use different indices; the exporter assumes one index per vertex")
         nrm = src[inputs["NORMAL"][1]].reshape(-1, 3)
         uv = src[inputs["TEXCOORD0"][1]].reshape(-1, 2)
+        # a mod mesh with a collapsed UV0 (the Simple Tunic's Hood_B: 4558 of 5800 triangles zero-area; its garment
+        # layout is UV1, which stock models carry identical to UV0): take UV1
+        if "TEXCOORD1" in inputs:
+            t_ = p[:, 0].reshape(-1, 3)
+            def _zero(u):
+                e1, e2 = u[t_[:, 1]] - u[t_[:, 0]], u[t_[:, 2]] - u[t_[:, 0]]
+                return float((np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) < 1e-10).mean())
+            uv1 = src[inputs["TEXCOORD1"][1]].reshape(-1, 2)
+            if _zero(uv) > 0.2 and _zero(uv1) < 0.02:
+                print(f"{name}: UV0 collapsed ({_zero(uv) * 100:.0f}% zero-area triangles), using UV1")
+                uv = uv1
         geoms[g.get("id")] = dict(name=name, material=tris.get("material"), pos=pos, nrm=nrm, uv=uv,
                                   tris=p[:, 0].reshape(-1, 3))
     skins = {}
@@ -191,6 +232,9 @@ def main():
         np.put_along_axis(keep, order[:, :4], True, axis=1)
         W = np.where(keep, W, 0.0)
         W /= np.maximum(W.sum(axis=1, keepdims=True), 1e-9)
+        if mat == "Mt_Inner" and THIGH_SHRINK > 0:  # pants under the tunic (shrink_thighs above)
+            g = dict(g, pos=shrink_thighs(g["pos"], W, sk["names"], {n: world[index[n]] for n in names}))
+            print(f"thighs: Mt_Inner pulled in up to {THIGH_SHRINK * 100:.1f} cm under the skirt")
         base_name = mat.replace("Mt_", "Link_") + "_" + g["name"].split("__")[0].replace("_low", "")
         all_used = [b for b in range(len(sk["names"])) if (W[:, b] > 0).any()]
         parts = [np.arange(len(g["tris"]))] if len(all_used) <= MAX_BONES else split_by_bones(g["tris"], W, MAX_BONES)

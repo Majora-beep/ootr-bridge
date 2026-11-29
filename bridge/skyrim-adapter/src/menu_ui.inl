@@ -446,7 +446,143 @@ int Step(int cur, int dx, int dy) {
     return cur;
 }
 
+// ---- the RB quick select's list: the Items page's cells that hold something to put on RT, in their order ----
+bool QuickHas(const ootbridge::ItemsBlock& snap, int cell) {
+    int potion = 0;
+    const int s = CellSlot(snap, cell, potion);
+    return potion != 0 || (s >= 0 && snap.slots[s].value[0] && snap.slots[s].owned);
+}
+int QuickCount(const ootbridge::ItemsBlock& snap) {
+    int n = 0;
+    for (int i = 0; i < CellCount(); ++i) n += QuickHas(snap, i) ? 1 : 0;
+    return n;
+}
+int QuickCell(const ootbridge::ItemsBlock& snap, int index) {
+    for (int i = 0; i < CellCount(); ++i) {
+        if (QuickHas(snap, i) && index-- == 0) return i;
+    }
+    return -1;
+}
+int QuickIndexOf(const ootbridge::ItemsBlock& snap, int cell) {
+    int n = 0;
+    for (int i = 0; i < CellCount(); ++i) {
+        if (!QuickHas(snap, i)) continue;
+        if (i == cell) return n;
+        ++n;
+    }
+    return -1;
+}
+
 }  // namespace menuui
+
+// ---- the RB quick select (item_menu.inl's Draw calls this): the remake's ShortCut carousel - the screen dimmed, the
+// items in a row across the middle in its item boxes, the cursor fixed in the centre with arrows beside it, the name
+// under it, the buttons under that ----
+namespace itemmenu {
+void DrawQuick(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
+    using namespace menuui;
+    ootbridge::ItemsBlock snap{};
+    if (!Snapshot(snap) || !EnsureArt(device)) return;
+    ootdialogue::EnsureLoaded(device);
+    const Frame f = MakeFrame(W, H);
+    auto* sheet = gpu.sheet.Get();
+    Put(b, sheet, S("white"), 0, 0, W, H, Col(0, 0, 0, 0.55f));
+    const int n = QuickCount(snap);
+    if (n == 0) return;
+    const int cur = std::clamp(quickCursor.load(), 0, n - 1);
+    const float rowY = f.Y(L("qs.row", 0)), box = L("qs.row", 1) * f.k, step = L("qs.row", 2) * f.k, cs = L("qs.row", 3) * f.k;
+    const bool full = Unlimited();
+    struct Shown {
+        std::string icon, origIcon;
+        std::wstring name, note;
+        bool usable = true, onRt = false;
+        int count = -1;
+    };
+    auto shown = [&](int index) {
+        Shown sh;
+        const int cell = QuickCell(snap, index);
+        int potion = 0;
+        const int s = CellSlot(snap, cell, potion);
+        if (potion) {
+            sh.icon = sh.origIcon = kPotionIcon[potion];
+            sh.count = PotionCount(potion);
+            sh.usable = sh.count > 0;
+            sh.onRt = g_rtPotion.load() == potion;
+            sh.name = Name(potion == 1 ? "#potion1" : "#potion2", potion == 1 ? "Health Potions" : "Magicka Potions");
+            if (!sh.usable) sh.note = Word("no_potions", L"You have none of these");
+        } else if (s >= 0) {
+            const auto& slot = snap.slots[s];
+            sh.origIcon = slot.icon;
+            sh.name = Name(slot.icon, slot.name);
+            sh.icon = BowSwap(slot.icon, &sh.name);
+            sh.count = slot.count;
+            sh.usable = slot.usable != 0;
+            sh.onRt = std::strcmp(slot.value, snap.rtValue) == 0 && !g_rtScrubSeed && !g_rtPotion.load() && !thuum::OnRt();
+            if (std::strcmp(slot.value, "ScrubBusinessSeed") == 0) sh.onRt = g_rtScrubSeed;
+            if (!sh.usable) sh.note = slot.ageBlocked == 2 ? Word("child_only", L"Child Only") : Word("adult_only", L"Adult Only");
+        }
+        return sh;
+    };
+    // the row: each item once, at its signed distance from the cursor round the carousel; fading toward the edges
+    const int reach = std::min(4, n / 2);  // each item once: up to 4 each side
+    for (int pass = 0; pass < 2; ++pass) {  // far ones first, the centre last (drawn over its neighbours)
+        for (int d = -reach; d <= reach; ++d) {
+            if ((pass == 1) != (d == 0)) continue;
+            if (d > 0 && n == 2 * d) continue;  // an even count: the opposite item once, on the left
+            const int idx = ((cur + d) % n + n) % n;
+            const Shown sh = shown(idx);
+            const float a = std::clamp(1.0f - (std::abs(d) - 2.5f) / 1.5f, 0.0f, 1.0f);
+            if (a <= 0.0f) continue;
+            const float sc = d == 0 ? 1.1f : 1.0f, x = f.cx + d * step, sz = box * sc;
+            if (sh.onRt) Spr(b, "hud item glow", x, rowY, sz * 1.08f, sz * 1.08f, Col(1.0f, 0.82f, 0.35f, a));
+            Spr(b, "hud item", x, rowY, sz, sz, Col(1, 1, 1, a));
+            Icon(b, sh.icon, x, rowY, sz * 0.68f, sh.usable ? Col(1, 1, 1, a) : Col(0.42f, 0.42f, 0.42f, 0.6f * a));
+            if (sh.count >= 0 && !sh.icon.empty()) {
+                const DirectX::XMFLOAT3 tint = sh.count == 0 ? DirectX::XMFLOAT3{1.0f, 0.5f, 0.42f}
+                                             : full           ? DirectX::XMFLOAT3{0.5f * a, 0.95f * a, 0.38f * a}
+                                                              : DirectX::XMFLOAT3{a, a, a};
+                Digits(b, std::to_string(sh.count), x + sz * 0.4f, rowY + sz * 0.42f, L("count", 0) * f.k, tint);
+            }
+        }
+    }
+    // the cursor, its arrows, the name
+    const float pulse = 0.88f + 0.12f * std::sin(static_cast<float>(NowNs() % 1500000000LL) / 1.5e9f * 6.2831853f);
+    Spr(b, "qs cursor", f.cx, rowY, cs, cs, Col(1, 1, 1, pulse));
+    if (n > 1) {
+        const float ad = L("qs.arrows", 0) * f.k, as = L("qs.arrows", 1) * f.k;
+        const RECT* ar = S("arrow");
+        PutC(b, sheet, ar, f.cx - ad, rowY, as, as);
+        if (ar) {
+            const RECT d{static_cast<LONG>(f.cx + ad - as * 0.5f), static_cast<LONG>(rowY - as * 0.5f),
+                         static_cast<LONG>(f.cx + ad + as * 0.5f), static_cast<LONG>(rowY + as * 0.5f)};
+            b.Draw(sheet, d, ar, DirectX::Colors::White, 0.0f, DirectX::XMFLOAT2{0, 0}, DirectX::SpriteEffects_FlipHorizontally);
+        }
+    }
+    const Shown c = shown(cur);
+    menuui::Text(b, c.name, f.cx, f.Y(L("qs.text", 0)), L("qs.text", 1) * f.k);
+    if (!c.note.empty()) {
+        menuui::Text(b, c.note, f.cx, f.Y(L("qs.text", 0)) + L("qs.text", 1) * f.k * 1.1f, L("qs.text", 1) * f.k * 0.8f, 0,
+             {1.0f, 0.55f, 0.45f, 1});
+    }
+    // title and buttons
+    menuui::Text(b, Word("quick", L"Quick Select"), f.cx, f.Y(L("qs.title", 0)), L("qs.title", 1) * f.k, 0, {0.95f, 0.9f, 0.8f, 1});
+    {
+        const float y = f.Y(L("qs.hint", 0)), px = L("qs.hint", 1) * f.k, g = px * 1.05f;
+        const std::wstring sel = Word("select", L"Select"), back = Word("back", L"Back");
+        const RECT* rb = S("btn RB");
+        const float rbw = g * Aspect(rb);
+        const float total = rbw + 12 * f.k + TextW(sel, px) + 90 * f.k + g + 12 * f.k + TextW(back, px);
+        float x = f.cx - total * 0.5f;
+        PutC(b, sheet, rb, x + rbw * 0.5f, y, rbw, g);
+        x += rbw + 12 * f.k;
+        menuui::Text(b, sel, x, y, px, -1);
+        x += TextW(sel, px) + 90 * f.k;
+        Spr(b, "btn B", x + g * 0.5f, y, g, g);
+        x += g + 12 * f.k;
+        menuui::Text(b, back, x, y, px, -1);
+    }
+}
+}  // namespace itemmenu
 
 // ---- the Items page (item_menu.inl's Draw calls this) ----
 namespace itemmenu {

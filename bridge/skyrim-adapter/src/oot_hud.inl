@@ -589,6 +589,17 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
         }
     }
     tag("btn RT", bx, by, bs);
+    {  // over the box, as the remake's HUD: RB (the quick select, src/item_menu.inl) between its page dots
+        const RECT* g = menuui::S("btn RB");
+        const float th = L("hud.rb", 0) * H, dot = L("hud.rb", 2) * H;
+        const float ty = by - bs * 0.5f * 0.77f - L("hud.rb", 1) * H - th * 0.5f, tw = th * menuui::Aspect(g);
+        menuui::PutC(b, sheet, g, bx, ty, tw, th);
+        constexpr float kDots[4] = {-2.8f, -1.2f, 1.2f, 2.8f};  // two dots each side, the leftmost lit (item pages)
+        for (int k = 0; k < 4; ++k) {
+            const float off = (kDots[k] < 0 ? -tw * 0.5f : tw * 0.5f) + kDots[k] * dot;
+            menuui::Spr(b, k == 0 ? "page on" : "page off", bx + off, ty, dot, dot);
+        }
+    }
     box("hud.r.x", bx, by, bs);
     {
         const RECT* wr = nullptr;

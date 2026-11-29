@@ -15,7 +15,11 @@ shape keeps at most MAX_BONES bones; her body has 92). Hair cards (mane, tail, f
 are alpha-tested cut-outs. Left out: Mt_Eye_Outer (the remake's glossy cornea overlay) and Mt_EyeShadow
 (a red-channel shading mask for the remake's shader, not a colour: drawn as-is it painted her eyes red).
 
-    python -I tools/export_epona_nif.py
+    python -I tools/export_epona_nif.py [--slim 0.9]
+--slim: her width (side to side) x this, round her middle (user, 2026-11-29: "she looks a little thicker/wider than
+she should" -> "go forward with making epona a bit slimmer"). Only the mesh is narrowed (positions x, normals
+re-normalised); her skeleton, its bind pose and her clips stay the remake's, so every clip and the cloth setup still
+fit. A leg's mesh sits a few cm inside its bone; legs swing fore and aft, which keeps that offset. 1 = her own width.
 out: mod/meshes/oot/epona/epona.nif (+ epona.json: shapes, joints), mod/textures/oot/epona/*.dds
 """
 from __future__ import annotations
@@ -42,6 +46,7 @@ TEX_DIR = ROOT / "mod" / "textures" / "oot" / "epona"
 TEX_PREFIX = "textures\\oot\\epona\\"
 UNITS = LX.UNITS
 MAX_BONES = 60
+SLIM = 0.9  # default for --slim
 
 # material -> albedo, normal (PNG names in SRC, without .png), cut-out, tint for a greyscale/missing albedo
 MATERIALS = {
@@ -114,11 +119,18 @@ def textures() -> dict:
 
 
 def main() -> None:
+    import sys
+    slim = float(sys.argv[sys.argv.index("--slim") + 1]) if "--slim" in sys.argv else SLIM
     OUT.parent.mkdir(parents=True, exist_ok=True)
     tex = textures()
     LX.DAE = DAE
     NV.DAE = DAE
     geoms, skins = LX.read_dae()
+    for g in geoms.values():  # narrower side to side (OoT x), the whole model about her middle
+        g["pos"] = g["pos"] * np.array([slim, 1.0, 1.0])
+        n = g["nrm"] * np.array([1.0 / slim, 1.0, 1.0])  # normals: inverse-transpose of the squeeze
+        g["nrm"] = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    print(f"width x{slim:.2f}")
     skel = NV.joints()
     names = [j["name"] for j in skel]
     index = {n: i for i, n in enumerate(names)}
@@ -207,7 +219,7 @@ def main() -> None:
     nif.save()
     pts = np.vstack([g["pos"] for g in geoms.values()])
     OUT.with_suffix(".json").write_text(json.dumps({
-        "shapes": report, "joints": names,
+        "shapes": report, "joints": names, "slim": slim,
         "bounds_m": [pts.min(0).round(3).tolist(), pts.max(0).round(3).tolist()],
         "saddle_m": skel[index["Saddle_Root"]]["world"][:3, 3].round(3).tolist() if "Saddle_Root" in index else None,
     }, indent=1))

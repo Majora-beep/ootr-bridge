@@ -8,6 +8,15 @@
 // Skyrim model over his head between his hands, and the remake's fanfare (BGM_ItemGet_Large for quest items, _Medium
 // for keys; tools/make_item_get_sounds.py). OoT's input is held meanwhile (kWantsPad), so Link stands still as in OoT.
 // Child Link: the fanfare and the item, no pose (the baked clips are adult Link's).
+//
+// New ingredients too (user, 2026-11-29: "make link do his discover animation and play the song like its configured for
+// key items the first time link picks up a new ingredient"): an ingredient (INGR) Link has never had before gets the
+// same item get as a key (pose, held over his head, BGM_ItemGet_Medium) - by any way into the inventory while
+// following (a cut plant's crop pickup, harvesting by hand, looting). "Never had" = not in this save's list of found
+// ingredients (co-save record 'INGS', written through epona_horse.inl's callbacks, the plugin's one co-save). A save
+// made before this feature has no list: it starts from what Link already has or knows - ingredients in the inventory
+// and ingredients with an effect learned (eaten, or used at an alchemy lab). Several new ones at once (a chest, a
+// satchel) play one item get (the first) and the rest are just counted as found.
 
 namespace itemget {
 
@@ -15,6 +24,7 @@ constexpr float kSeconds = 4.0f;  // the fanfare's length
 struct Get {
     RE::FormID item = 0;
     bool key = false;
+    bool ingredient = false;  // a new ingredient (already marked found)
     Clock::time_point at{};  // checked a moment later: the event may come before the item is in the inventory
 };
 std::mutex g_mutex;
@@ -23,6 +33,65 @@ std::atomic<bool> g_active{false};
 Clock::time_point g_start{};
 RE::FormID g_item = 0;
 RE::BSSoundHandle g_sound;
+
+// ---- ingredients found in this save ----
+constexpr std::uint32_t kSeenRecord = 'INGS';
+std::mutex g_seenMutex;
+std::unordered_set<RE::FormID> g_seen;
+bool g_seenFromSave = false;  // the co-save had the list (else it is seeded from the inventory / known effects)
+bool g_seeded = false;
+
+void SaveSeen(SKSE::SerializationInterface* s) {
+    std::lock_guard lock(g_seenMutex);
+    const auto n = static_cast<std::uint32_t>(g_seen.size());
+    if (!s->OpenRecord(kSeenRecord, 1)) return;
+    s->WriteRecordData(&n, sizeof(n));
+    for (RE::FormID id : g_seen) s->WriteRecordData(&id, sizeof(id));
+}
+void LoadSeen(SKSE::SerializationInterface* s, std::uint32_t version) {
+    if (version != 1) return;
+    std::uint32_t n = 0;
+    if (!s->ReadRecordData(&n, sizeof(n))) return;
+    std::lock_guard lock(g_seenMutex);
+    for (std::uint32_t i = 0; i < n && i < 100000; ++i) {
+        RE::FormID old = 0, now = 0;
+        if (!s->ReadRecordData(&old, sizeof(old))) break;
+        if (s->ResolveFormID(old, now)) g_seen.insert(now);  // a plugin taken out of the load order drops its own
+    }
+    g_seenFromSave = true;
+    spdlog::info("item get: {} ingredient(s) found so far in this save", g_seen.size());
+}
+void RevertSeen() {
+    std::lock_guard lock(g_seenMutex);
+    g_seen.clear();
+    g_seenFromSave = false;
+    g_seeded = false;
+}
+// A save without the list: what Link already has or knows counts as found (main thread, once loaded).
+void SeedSeen(RE::PlayerCharacter* p) {
+    std::lock_guard lock(g_seenMutex);
+    g_seeded = true;
+    if (g_seenFromSave) return;
+    const std::size_t before = g_seen.size();
+    if (p) {
+        auto inv = p->GetInventory([](RE::TESBoundObject& o) { return o.Is(RE::FormType::Ingredient); });
+        for (auto& [obj, data] : inv) {
+            if (data.first > 0) g_seen.insert(obj->GetFormID());
+        }
+    }
+    if (auto* dh = RE::TESDataHandler::GetSingleton()) {
+        for (auto* ing : dh->GetFormArray<RE::IngredientItem>()) {
+            if (ing && ing->gamedata.knownEffectFlags != 0) g_seen.insert(ing->GetFormID());
+        }
+    }
+    spdlog::info("item get: no found-ingredients list in this save; started from {} Link has or knows", g_seen.size() - before);
+}
+// The ingredient is new: true once (it is marked found now).
+bool MarkSeen(RE::FormID id) {
+    std::lock_guard lock(g_seenMutex);
+    if (!g_seeded) return false;  // not loaded yet: nothing counts as new
+    return g_seen.insert(id).second;
+}
 
 class Sink : public RE::BSTEventSink<RE::TESContainerChangedEvent> {
 public:
@@ -35,8 +104,10 @@ public:
         if (!e || e->newContainer != 0x14 || e->itemCount <= 0 || !g_engaged) return RE::BSEventNotifyControl::kContinue;
         auto* base = RE::TESForm::LookupByID(e->baseObj);
         if (!base) return RE::BSEventNotifyControl::kContinue;
+        const bool ingredient = base->Is(RE::FormType::Ingredient);
+        if (ingredient && !MarkSeen(e->baseObj)) return RE::BSEventNotifyControl::kContinue;  // had it before
         std::lock_guard lock(g_mutex);
-        if (g_queue.size() < 8) g_queue.push_back({e->baseObj, base->Is(RE::FormType::KeyMaster), Clock::now()});
+        if (g_queue.size() < 32) g_queue.push_back({e->baseObj, base->Is(RE::FormType::KeyMaster), ingredient, Clock::now()});
         return RE::BSEventNotifyControl::kContinue;
     }
 };
@@ -86,10 +157,12 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
     if (g_active.load()) {
         if (Elapsed() > kSeconds || !g_engaged || !player || player->IsDead()) {
             g_active = false;
+            ootdialogue::HideSystemLine();
             spdlog::info("item get: done");
         }
         return;
     }
+    if (loaded && player && !g_seeded) SeedSeen(player);
     if (!g_engaged || !loaded || !player || SkyrimMenuWantsPad()) return;  // waits for a chest / barter menu to close
     Get next;
     {
@@ -97,26 +170,57 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         if (g_queue.empty() || Clock::now() - g_queue.front().at < std::chrono::milliseconds(250)) return;
         next = g_queue.front();
         g_queue.pop_front();
+        if (next.ingredient) {  // other new ingredients from the same haul: found, no item get of their own
+            int more = 0;
+            for (auto it = g_queue.begin(); it != g_queue.end();) {
+                if (it->ingredient && it->at - next.at < std::chrono::milliseconds(1500)) {
+                    it = g_queue.erase(it);
+                    ++more;
+                } else {
+                    ++it;
+                }
+            }
+            if (more > 0) spdlog::info("item get: {} more new ingredient(s) in the same haul (no item get of their own)", more);
+        }
     }
     auto* obj = RE::TESForm::LookupByID<RE::TESBoundObject>(next.item);
     if (!obj) return;
     const bool quest = IsQuestItem(player, obj);
-    if (!next.key && !quest) return;  // an ordinary item
+    if (!next.key && !quest && !next.ingredient) return;  // an ordinary item
     g_item = next.item;
     g_start = Clock::now();
     g_active = true;
     PlayFanfare(player, quest);
-    spdlog::info("item get: {} ({}{})", obj->GetName(), quest ? "quest item" : "key", g_linkChild ? ", child Link: no pose" : "");
+    // OoT's line under it (2026-11-29: "the camera doesnt pan infront of him with text say 'you found x'")
+    const char* name = obj->GetName();
+    ootdialogue::ShowSystemLine(L"You found " + ootdialogue::Widen(name && *name ? name : "something") + L"!");
+    spdlog::info("item get: {} ({}{})", obj->GetName(), quest ? "quest item" : next.key ? "key" : "new ingredient",
+                 g_linkChild ? ", child Link" : "");
+}
+
+// Playing (the plugin's gear goes on Link's back meanwhile: "he also doesnt sheathe his weapons", 2026-11-29).
+bool Active() { return g_active.load(); }
+// How far the camera has swung round to Link's front (FollowCamera): in over 0.6 s, back over the last 0.5 s.
+float FrontBlend() {
+    if (!g_active.load()) return 0.0f;
+    const float t = Elapsed();
+    const float w = std::clamp(std::min(t / 0.6f, (kSeconds - t) / 0.5f), 0.0f, 1.0f);
+    return w * w * (3.0f - 2.0f * w);
 }
 
 // After the live pose (itemmodels::PoseOverlay): the remake's Evt_Get, held at its last frame, in and out softly.
+// Child Link his own (Child_Evt_Get, since 2026-11-29: "the animation when link finds something new isnt playing
+// correctly" - he had no pose at all).
 void PoseOverlay() {
-    if (!g_active.load() || g_linkChild || !LoadMantleAnims()) return;
-    static int clip = -2;
-    if (clip == -2) {
-        clip = g_mantleAnims.Find("Evt_Get");
-        if (clip < 0) spdlog::warn("item get: Evt_Get missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+    if (!g_active.load() || !LoadMantleAnims()) return;
+    static int adultClip = -2, childClip = -2;
+    if (adultClip == -2) {
+        adultClip = g_mantleAnims.Find("Evt_Get");
+        childClip = g_mantleAnims.Find("Child_Evt_Get");
+        if (adultClip < 0 || childClip < 0)
+            spdlog::warn("item get: Evt_Get / Child_Evt_Get missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
     }
+    const int clip = g_linkChild ? childClip : adultClip;
     if (clip < 0) return;
     const float t = Elapsed();
     const float dur = g_mantleAnims.clips[clip].Duration();

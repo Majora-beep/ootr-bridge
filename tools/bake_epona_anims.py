@@ -9,9 +9,17 @@ Tracks as in bake_navi_anims.py ("<bone>|EULER": [px py pz, rx ry rz, 1, sx sy s
 The "Root" bone carries her root motion (forward along +Z, turning about Y): it is not written as a bone (the Skyrim
 horse she rides on moves her); instead each clip records its own speed (m/s forward) and turn rate (rad/s), which the
 plugin uses to pick the gait matching the horse's real speed and to time it so her hooves don't slide.
-File (little-endian): "EPNA", u32 version 1, u32 bones, u32 anims, bones x char[32] names, then per anim:
-char[32] name, u32 frames, f32 fps, f32 speed, f32 turn, frames x bones x 12 f32 (rotation 3x3 row-major for column
-vectors, then translation in metres).
+File (little-endian): "EPNA", u32 version 2, u32 bones, u32 anims, bones x char[32] names, then per anim:
+char[32] name, u32 frames, f32 fps, f32 speed, f32 turn, f32 mark0, f32 mark1, frames x bones x 12 f32 (rotation 3x3
+row-major for column vectors, then translation in metres). mark0/mark1: a jump's take-off and landing (seconds), where
+her body leaves / comes back to its running height; -1 for other clips. A jump's own rise of her body (Skl_Root up to
+1.2 m) is cut off (height kept at most her running height of the first 0.4 s): the Skyrim horse she rides on does the real jump.
+
+Her whole locomotion set (user, 2026-11-29: "epona moving in skyrim just doesnt look natural, can you port over her
+actual movement animations from OOT?"): the four gaits with their Curve_L/R (leaning into turns) and Upslope/Downslope
+variants (same lengths, blended by phase), starts from a stand (Move_Gear_0_Go / 0To2 / 0To3), stops from a walk
+(Move_Gear_1_Stop_F0/F12/F24 by stride phase), backing up (Move_Back_St, loop, _Ed), turning on the spot (Wait_Curve_*
+start, loop, end) and both jumps.
 """
 from __future__ import annotations
 
@@ -28,8 +36,12 @@ OUT = ROOT / "mod" / "SKSE" / "Plugins" / "OoTBridgeEpona.bin"
 FPS = 30.0
 # what the plugin plays (src/epona_horse.inl): arrival, idles, the five gaits, backing up, turning on the spot, jump,
 # fall, swim. CLIP_FRAMES trims long idles (the bin stays a few MB).
-ANIMS = ["Appear", "Wait", "Wait_Shake", "Like", "Move_Back", "Move_Gear_1", "Move_Gear_2", "Move_Gear_3",
-         "Move_Gear_Top", "Wait_Curve_L_Loop", "Wait_Curve_R_Loop", "Jump_Gear_Top", "Free_Fall", "Move_Swim"]
+GEARS = ["Move_Gear_1", "Move_Gear_2", "Move_Gear_3", "Move_Gear_Top"]
+ANIMS = (["Appear", "Wait", "Wait_Shake", "Like", "Free_Fall", "Move_Swim", "Jump_Gear_Top", "Jump_Gear_3",
+          "Move_Back_St", "Move_Back", "Move_Back_Ed", "Move_Gear_0_Go", "Move_Gear_0To2", "Move_Gear_0To3",
+          "Move_Gear_1_Stop_F0", "Move_Gear_1_Stop_F12", "Move_Gear_1_Stop_F24"]
+         + [f"Wait_Curve_{s}{e}" for s in "LR" for e in ("", "_Loop", "_End")]
+         + [g + v for g in GEARS for v in ("", "_Curve_L", "_Curve_R", "_Upslope", "_Downslope")])
 CLIP_FRAMES = {"Wait": 260}
 SKIP_BONES = {"Root"}
 
@@ -53,7 +65,7 @@ def main() -> None:
     if missing:
         raise SystemExit(f"animated bones not in the NIF: {missing}")
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    out = bytearray(b"EPNA" + struct.pack("<3I", 1, len(bones), len(ANIMS)))
+    out = bytearray(b"EPNA" + struct.pack("<3I", 2, len(bones), len(ANIMS)))
     for b in bones:
         out += b.encode().ljust(32, b"\0")
     for name in ANIMS:
@@ -65,7 +77,15 @@ def main() -> None:
         dur = max(frames - 1, 1) / FPS
         speed = float(root[-1, 2] - root[0, 2]) / dur
         turn = float(root[-1, 4] - root[0, 4]) / dur
-        out += name.encode().ljust(32, b"\0") + struct.pack("<Ifff", frames, FPS, speed, turn)
+        mark0 = mark1 = -1.0
+        skl = bones.index("Skl_Root")
+        if name.startswith("Jump_"):  # take-off / landing from her body height; then cut the clip's own rise off
+            y = tracks["Skl_Root"][1][:frames, 1]
+            base = float(y[: int(0.4 * FPS)].max())  # her running height before the jump (stride bob included)
+            up = np.nonzero(y > base + 0.1)[0]
+            if len(up):
+                mark0, mark1 = float(up[0]) / FPS, float(up[-1]) / FPS
+        out += name.encode().ljust(32, b"\0") + struct.pack("<Ifffff", frames, FPS, speed, turn, mark0, mark1)
         block = np.zeros((frames, len(bones), 12), np.float32)
         for bi, b in enumerate(bones):
             if b not in tracks:  # a bone this clip leaves alone: its bind pose (the plugin's model keeps it)
@@ -78,8 +98,12 @@ def main() -> None:
             for f in range(frames):
                 block[f, bi, :9] = euler_xyz(*t[f, 3:6]).reshape(-1)
                 block[f, bi, 9:] = t[f, :3]
+        if name.startswith("Jump_"):
+            base = float(block[: int(0.4 * FPS), skl, 10].max())
+            block[:, skl, 10] = np.minimum(block[:, skl, 10], base)
         out += block.tobytes()
-        print(f"{name}: {frames} frames ({dur:.1f} s), speed {speed:.2f} m/s, turn {np.degrees(turn):.0f} deg/s")
+        print(f"{name}: {frames} frames ({dur:.1f} s), speed {speed:.2f} m/s, turn {np.degrees(turn):.0f} deg/s"
+              + (f", take-off {mark0:.2f} s, landing {mark1:.2f} s" if mark0 >= 0 else ""))
     OUT.write_bytes(bytes(out))
     print(f"wrote {OUT} ({len(out) / 1024 / 1024:.1f} MiB), {len(bones)} bones")
 
