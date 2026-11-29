@@ -3,9 +3,10 @@
 Nothing game-derived ships with this repo. This script pulls what the plugin needs out of your Longshot install's romfs
 (the Ocarina of Time remake) and, for the weapon icons, your Skyrim Data folder, and runs the same generators the
 author's build came from. Output goes to mod/ (meshes, textures, sounds, SKSE/Plugins data), and with --install it is
-copied into a Mod Organizer 2 mod folder.
+copied into a Mod Organizer 2 mod folder. Folder names don't matter: --game is whichever folder holds your Longshot
+install's romfs\\ (the folder names in these examples are made up).
 
-    python tools/build_assets.py --game "D:\\Games\\The Legend of Zelda Ocarina of Time ReCompiled" ^
+    python tools/build_assets.py --game "D:\\Games\\OoT Remake" ^
         --skyrim-data "D:\\Steam\\steamapps\\common\\Skyrim Special Edition\\Data" ^
         --install "D:\\MO2\\mods\\OoT Bridge"
     python tools/build_assets.py                  (later runs: the paths are remembered in ootr_paths.json)
@@ -111,6 +112,9 @@ def load_config(a: argparse.Namespace) -> dict:
     cfg.setdefault("child", "vanilla")
     if not cfg.get("game"):
         raise SystemExit("Give your Longshot game folder once: --game \"<folder that holds romfs\\>\"")
+    if not (Path(cfg["game"]) / "romfs").is_dir():
+        raise SystemExit(f"{cfg['game']} has no romfs\\ folder. --game is the Longshot game folder that holds romfs\\ "
+                         "(any folder name works).")
     CFG.write_text(json.dumps(cfg, indent=1))
     os.environ["OOTR_GAME"] = cfg["game"]
     if cfg.get("skyrim_data"):

@@ -279,9 +279,9 @@
   https://github.com/Majora-beep/ootr-bridge.git
 cd ootr-bridge
 
-# everything, from your own game files (PowerShell; use your paths)
+# everything, from your own game files (PowerShell; your own paths, any folder names)
 python tools\build_assets.py `
-  --game "D:\Games\The Legend of Zelda Ocarina of Time ReCompiled" `
+  --game "D:\Games\OoT Remake" `
   --skyrim-data "D:\Steam\...\Skyrim Special Edition\Data" `
   --install "D:\MO2\mods\OoT Bridge" `
   --safe-field "D:\Games\...\mods\OoTBridge Safe Field" `
@@ -293,7 +293,7 @@ python -I tools\ootbridge_reader.py</pre>
     </div>
     <div class="note"><b>No game files are distributed.</b> One script, <code>tools/build_assets.py</code>, builds Link,
       Navi, the items, the Business Scrub, animations, cloth data, voices, ocarina songs, HUD sprites and the Safe Field
-      from your own copies. It remembers your paths, so later runs are just <code>python tools\build_assets.py</code>.
+      from your own copies. Folder names don't matter: <code>--game</code> is whichever folder holds your Longshot install's <code>romfs\</code>. It remembers your paths, so later runs are just <code>python tools\build_assets.py</code>.
       Checked in a clean copy of the repo: every asset came out byte-identical to the author's build, except child Link
       and adult Link's tunic, where the author uses Longshot texture mods (<code>--child 1998</code> builds the
       "1998 - Link" version too).</div>

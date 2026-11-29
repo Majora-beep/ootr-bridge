@@ -1855,6 +1855,12 @@ def main():
     if args.bg_restore:
         print(bg_restore_now())
         return
+    # The item menu reads the remake's GameData list from the game folder (any name: tools/ootr_paths.py). Check it
+    # here, where the message is seen; the item thread would otherwise fail quietly.
+    spec = importlib.util.spec_from_file_location("ootr_paths", HERE / "ootr_paths.py")
+    paths = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(paths)
+    paths.game()
 
     # One reader at a time: two would both stream the pose and run the treadmill, and Longshot's control bridge
     # refuses connections past its limit (seen 2026-11-22: two readers running, a third client was cut off).

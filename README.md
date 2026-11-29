@@ -144,14 +144,15 @@ cd ootr-bridge
 ```
 
 ```powershell
-python tools\build_assets.py --game "D:\Games\The Legend of Zelda Ocarina of Time ReCompiled" --skyrim-data "D:\Steam\steamapps\common\Skyrim Special Edition\Data" --install "D:\MO2\mods\OoT Bridge" --safe-field "D:\Games\The Legend of Zelda Ocarina of Time ReCompiled\mods\OoTBridge Safe Field" --plugin
+python tools\build_assets.py --game "D:\Games\OoT Remake" --skyrim-data "D:\Steam\steamapps\common\Skyrim Special Edition\Data" --install "D:\MO2\mods\OoT Bridge" --safe-field "D:\Games\OoT Remake\mods\OoTBridge Safe Field" --plugin
 ```
 
 That one command does everything. It decompresses what it needs from the remake's romfs and exports Link, Navi, the
 items and the Business Scrub with Switch Toolbox. Then it bakes the animations, converts the textures and sounds, draws
 the HUD sprites, builds the plugin DLL (`--plugin`) and the safe field (`--safe-field`), and copies the finished mod into
-Mod Organizer 2 (`--install`). Use your own paths. They are remembered in `ootr_paths.json`, so later runs are just
-`python tools\build_assets.py`.
+Mod Organizer 2 (`--install`). Use your own paths: the folder names above are only examples, and any names work.
+`--game` is whichever folder holds your Longshot install's `romfs\`. The paths are remembered in `ootr_paths.json`
+(the reader finds the game there too), so later runs are just `python tools\build_assets.py`.
 
 | Option | What |
 |---|---|

@@ -26,7 +26,11 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 import os as _os  # noqa: E402
-_OOTR_SKYRIM_DATA = Path(_os.environ.get("OOTR_SKYRIM_DATA") or r"X:\SteamLibrary\steamapps\common\Skyrim Special Edition\Data")  # Skyrim's Data folder; set by tools/build_assets.py
+import importlib.util as _ilu  # noqa: E402
+_pspec = _ilu.spec_from_file_location("ootr_paths", Path(__file__).resolve().parent / "ootr_paths.py")
+_ootr_paths = _ilu.module_from_spec(_pspec)
+_pspec.loader.exec_module(_ootr_paths)
+_OOTR_SKYRIM_DATA = _ootr_paths.skyrim_data()  # Skyrim's Data folder
 DATA = _OOTR_SKYRIM_DATA
 PLUGINS = ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"]
 # the Creation Club content installed with the game (Anniversary Edition: Goldbrand, Chrysamere, Dawnfang...)

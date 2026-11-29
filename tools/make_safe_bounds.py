@@ -17,7 +17,11 @@ import oead
 
 HERE = Path(__file__).resolve().parent
 import os as _os  # noqa: E402
-_OOTR_GAME = Path(_os.environ.get("OOTR_GAME") or r"X:\The Legend of Zelda Ocarina of Time ReCompiled")  # the Longshot game folder; set by tools/build_assets.py
+import importlib.util as _ilu  # noqa: E402
+_pspec = _ilu.spec_from_file_location("ootr_paths", Path(__file__).resolve().parent / "ootr_paths.py")
+_ootr_paths = _ilu.module_from_spec(_pspec)
+_pspec.loader.exec_module(_ootr_paths)
+_OOTR_GAME = _ootr_paths.game()  # the Longshot game folder (any name)
 SRC = (_OOTR_GAME / r"romfs\Game\VolumeStatsAABB")
 MIN = (-1990.0, 0.0, -1990.0)
 MAX = (2490.0, 400.0, 2490.0)

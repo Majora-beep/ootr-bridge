@@ -28,7 +28,11 @@ V = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(V)
 
 import os as _os  # noqa: E402
-_OOTR_GAME = Path(_os.environ.get("OOTR_GAME") or r"X:\The Legend of Zelda Ocarina of Time ReCompiled")  # the Longshot game folder; set by tools/build_assets.py
+import importlib.util as _ilu  # noqa: E402
+_pspec = _ilu.spec_from_file_location("ootr_paths", Path(__file__).resolve().parent / "ootr_paths.py")
+_ootr_paths = _ilu.module_from_spec(_pspec)
+_pspec.loader.exec_module(_ootr_paths)
+_OOTR_GAME = _ootr_paths.game()  # the Longshot game folder (any name)
 BARS = (_OOTR_GAME / r"romfs\Sound\Resource\Ocarina.bars.zs")
 OUT = ROOT / "mod" / "sound" / "oot" / "ocarina"
 # OoT's five notes (A, C-down, C-right, C-left, C-up) and the twelve songs; the other chromatic notes are left out
