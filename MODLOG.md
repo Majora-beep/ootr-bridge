@@ -1638,3 +1638,1493 @@ should have there own custom effect that staggers enemies".
 - Deku Seeds: a hit now bursts (FXdartDustExplosion with its impact sound) where it strikes, and staggers along the
   shot (staggerDirection from the seed's path, magnitude 0.6; 0.15 for bosses and giants); walls: the same burst.
 - Deployed with Skyrim closed: DLL 60717D08... (.before-round10), OoTBridgeLinkAnims.bin (.before-hammerhold).
+
+## 2026-11-27 - Business Scrub shop didn't open (RT flag race); itemmodels::DropAll
+- User: the shop "doesn't open". Cause: choosing the seed sets itemmenu::g_rtScrubSeed and asks the reader to empty
+  OoT's RT, but the reader's snapshot still shows the old RT item for up to ~0.25 s; item_tools cleared every
+  Skyrim-side RT choice whenever OoT's RT "held a real item", so the seed was dropped on the next frame. Same race for
+  the Ocarina, the Thu'um and the lock-on session's potions (g_skyrimRt). Now cleared only when OoT's RT CHANGES to a
+  real item (logged).
+- itemmodels::DropAll() (+ itemget::DropHeld): detaches everything the item code hangs on Link, for the other
+  session's age-swap rework (fade out, drop attachments, swap, fade in).
+- Deployed with Skyrim closed: DLL 0C5D78D9... (.before-scrubfix). Not tested in game.
+
+## 2026-11-27 ~05:30 - Age switch as a black transition with a full model reset (child switch crash)
+- User asked whether a black transition with a full reset would help the child switch crash; yes. The crash log ended
+  in the frame after "OoT model attached" (cloth loaded but idle in its 10 settle frames): the old model was freed and
+  the new one built, posed, geared and its item pieces re-homed in one frame.
+- plugin.cpp LinkModelFrame, AgeSwap stages: 1 fade to black over 0.25 s with the old model frozen (it can't take the
+  other age's pose); 2 itemmodels::DropAll() (other session's, new) + ClearGearRiders, old root detached but held in
+  a graveyard for 90 frames (no freed memory while anything could still touch it), no Link model for >= 8 frames and
+  until OoT's new pose is live (4 s cap); 3 new model built and posed by OoT, no gear for 12 frames (cloth settles);
+  4 gear back, fade in over 0.35 s. 8 s watchdog, and the player's 3D going (load screen) ends it. No model shown at
+  the switch: no fade, the next build is for the new age. Log lines "age switch: ...".
+- hearts_hud.inl: g_screenBlack drawn last in the Present pass (1x1 white texture tinted black), over every overlay.
+- The other session's ApplyLinkPose NaN/huge-value guard is kept.
+- Deployed with Skyrim closed: DLL md5 480ff0a4... (backup .before-ageswap); includes the other session's DropAll and
+  scrub fix as on disk. Not tested in game.
+
+## 2026-11-27 - Link's sneak (R3); Skyrim's hit grunts stopped
+- User: "can we work on some type of sneak function for link"; choices: R3 toggle, a low crouch, Skyrim stealth +
+  slower movement + quiet footsteps. The remake has no sneak/crouch clip (searched Player_Adult_*_Animation names).
+- New src/sneak.inl: R3 from XInput (Skyrim's sneak input is refused while OoT has the pad) toggles while following,
+  not while the item menu / ocarina / scrub shop / item get / a Skyrim menu has the pad; swimming, riding, seated,
+  follow off and death end it. Skyrim's real sneak via ActionSneak (AACT 0x13007), else the actor state bit + graph
+  SneakStart/SneakStop; only a sneak we started is kept in step. Follow steps x0.5 (plugin.cpp), Link's voice x0.35
+  (link_voices.inl). Crouch after the live pose (itemmodels::Update, before the hammer's arm IK): Skl_Root down 27%
+  of the leg length, two-bone IK of Leg_1/Leg_2/Ankle back onto the feet (knees forward, feet kept), Spine_1 leaned
+  18 degrees forward, the head back up; blended over 0.2 s.
+- User: "when taking damage, link still has base skyrim voicelines and not his own". The silent voice type swap was
+  active (log), so the grunts don't come from the base's voice type. Now the player's high process soundHandles[2]
+  (its spoken dialogue) are stopped while following, except 4 s after a Thu'um on RT; each stop is logged.
+- Deployed with Skyrim closed: DLL CC453F4B... (.before-sneak). Not tested in game.
+
+## 2026-11-28 ~00:05 - Crash on load as child Link: a crash reporter in the DLL
+- User: "skyrim instantly crashed on load" (twice, 23:53 and 00:00). Both logs: OoT Link is a child, the child model
+  attaches ("pose: joint 308 (Weapon_Root) has a non-finite or huge value; kept at its bind"), the cloth's first step
+  runs, then the log ends 0.9-1.7 s later. The same child crash as the age switch's, now on load. No Windows error
+  report, CrashLogger still disabled in MO2.
+- New src/crash_report.inl: a first-in-line vectored exception handler (installed in SKSEPluginLoad) logs a real fault
+  (access violation etc., max 6) into OoTBridgeSkyrim.log: "CRASH: ..." with the address as module+offset, registers,
+  the unwound call stack, and this DLL's addresses found on the stack. It never handles the fault.
+- The Release build now has a PDB (CMake /Zi + /DEBUG:FULL). The DLL's debug record names "%%%OoTBridgeSkyrim.pdb%%%"
+  (the existing /PDBALTPATH:%_PDB% comes out escaped), so tools/symbolize_crash.py loads the PDB by name (Windows SDK
+  dbghelp): `python -I tools/symbolize_crash.py [log] [dll]`. The deployed build's DLL+PDB are kept in
+  work/crash_builds/78FE378AE4F65386C13E19C969DAC3CF/.
+- Deployed with Skyrim closed: DLL 78FE378A... (backup .before-crashreport). No behaviour change otherwise.
+
+## 2026-11-28 ~00:10 - Child model: every shape in one skin partition (suspected cause of the child crash)
+- User: "i think there is still issues with the child link model thats why its crashing". History agrees: the child
+  model has never stayed up in game - each time it attached (age switch 11-27, load 11-28 x2) Skyrim died within
+  ~2 s, and until 11-27 03:50 it never got shown at all.
+- The one structural difference from the (working) adult NIF, read straight from the NiSkinPartition blocks: two child
+  shapes were skinned to more than 80 bones, so nifly had split their skin into 2 partitions sharing vertices -
+  Link_Cloth_Head_Band 82 bones -> 78+25 (3508 partition verts for 3465), Link_Skin_Skin_Body 83 -> 80+14. Every
+  adult shape is one partition (max 77 bones). Not proven to be the crash (no crash report from a child run yet).
+- tools/export_oot_skeleton_nif.py: MAX_BONES = 77; a geometry over it is written as several shapes
+  (split_by_bones: triangles in order of their strongest bone, cut when the union passes 77; vertices on a cut copied
+  with the same weights, so no seam). Child re-exported (--source 1998, as deployed): Head_Band 77 + Head_Band_2 66,
+  Skin_Body 77 + Skin_Body_2 18; all 23 shapes one partition. Joint list / skeleton json byte-identical. The plugin
+  names no child shape (only "Link_Boots_" for the adult). Adult not re-exported (unchanged by the rule).
+- Deployed into OoT Bridge (test) while Skyrim ran as adult Link (the child NIF wasn't loaded yet; a loose mesh, not
+  locked): linkchild_oot.nif md5 40c86710... (backup .before-onepartition; old mod/ files in
+  work/child_nif_backup_20261128). Not tested in game.
+- Seen in the 00:01 run: sneak on R3 works; turning it off, ActionSneak is refused and the direct state set takes over.
+
+## 2026-11-28 ~01:00 - Round 12: sneak toggle, crosshair, hammer arm, nocked arrow, Iron/Hover Boots
+User (00:01 run): "sneak doesnt work, links sneak pose looks really bad and pressing R3 again doesnt disable sneak";
+"all of the previous bugs ... are still there"; "the hammer position still has links arm twisted, no arrows are showing
+when drawn, iron boots dont equip and the hover boots snap link back"; "link mod textures are still not being applied".
+Also asked (queued, not started): the ocarina on the D-pad with the remake's own controls instead of the item menu.
+- Sneak: our R3 toggle fired both ways (log), but Skyrim's sneak never ended: ActionSneak was refused for every "off"
+  and the state bit set by hand was put back. Now R3 presses Skyrim's own Sneak through PlayerControls::sneakHandler
+  (ButtonEvent "Sneak", the path L3 takes), up to 3 tries, then ActionSneak, then it gives up and Link follows Skyrim's
+  state; a change Skyrim makes itself (L3...) is followed while following. (The 00:02:42 "pad button down 0x40 Sneak"
+  was L3, not R3.) Crouch: hips 0.14 of the leg length (was 0.27), lean 0.22 rad (was 0.32), head fully level. The
+  remake has no crouch walk to use instead: Move_Walk_GrassLow / ShieldGuard hips only 3-5 cm under Wait (FK).
+- Crosshair: hidden whenever following (it was tied to aimcam::Aiming(), which never engaged that run); logs which of
+  the three HUD clips exist ("crosshair: ... clips found").
+- Hammer: FK of the remake's Wait_Hammer f0: Weapon_R sits on the handle 0.61 m along Weapon_L's -Z. The right-arm IK
+  pulled it 0.35 m along +Z (the far side), twisting the arm. INI HammerTwoHand now defaults off (the Wait_Hammer hold
+  overlay already has both hands on it); its target corrected to -0.61 m if turned on.
+- Nocked arrow: now rides Weapon_L (as Skyrim's gear rides Link's joints, which shows) at 1/joint scale, instead of
+  hanging under Link's root. LogModelState logs the first builds' position, distance from the hand, world scale,
+  shapes/hidden and drawn radius (nocked and in flight) for the next round.
+- Iron Boots: log: our item menu put HeavyBoot on RT (reader writes the RT Enum), but OoT puts on the boots its
+  PlayerStatus.EquipBoot names - still "Armor_Adult_HoverBoot" - so RT put Hover Boots on, in OoT too. The reader now
+  writes EquipBoot (String64 value +0x74 and copy +0xC4; record = 3 strings with pointer + capacity 0x40, no length
+  field, probed read-only) when the menu puts boots on RT, once the special boots are off; read back, logged.
+- Hover Boots: after their second over a gap Link was put back on the ledge, again and again while OoT Link walked on.
+  Now he drops to the ground below (GroundBelow, 6000 u cast) as in OoT; back on the ledge only over the void.
+- Textures: the NIF uses textures\oot\link\adult\Mt_*.dds; only OoT Bridge (test) ships them (no override, no BSA);
+  Mt_Angin_d/_n are the overhaul's (cap + lower tunic, finer weave). The Clothing Retexture only changes the cloth tile
+  (Mt_Angin's albedo); the tunic body (Mt_Vest) is stock in both mods; the Link Overhaul_Adult model's face/hair/etc.
+  were left out at the user's request (cap only). Asked the user what still looks stock.
+- Deployed with Skyrim closed: DLL 4DA6DD86... (backup .before-round12; DLL+PDB in work/crash_builds/4DA6DD86...).
+  Reader restarted (terminal tab c9). Child model (one partition per shape) from the previous entry is also live.
+  Nothing tested in game.
+
+## 2026-11-28 ~01:30 - Adult Link wears the Link Overhaul_Adult clothing meshes
+- User: the tunic body still looks stock. Findings: the tunic body is Hood_A (Mt_Vest), which neither Longshot mod
+  retextures; the remake's Mt_Vest doesn't sample the cloth tile at all (new tools/bfres2dae/MatDump.cs dumps a bfres
+  material's textures, sampler assigns, options and params: MatDump.exe <root> <model.bfres> [regex]). Mt_Angin samples
+  Angin_Tile_A on UV set 1 with ns_tex_mtx0 scale 9 x 10 (we map the tile once on UV0 - noted, not changed). What the
+  user sees in the remake: "Link Overhaul_Adult" re-meshes the clothing - Hood_A 8174 verts (stock 11062), Hood_B
+  3966 (3449), Angin_Shirt_Rope 297 (3788), Belt_Pattrn 3975 (5406), and drops Hood_Angin_Parts (the hem fringe) and
+  Feather; it ships no tunic texture, so its meshes carry the stock Mt_Vest on new UVs. Same skeleton (inv-bind err
+  <= 2e-7).
+- tools/export_oot_skeleton_nif.py: env OOTR_CLOTHING_DAE = another export; its Mt_Vest / Mt_Angin / Mt_Angin_Acs /
+  Mt_Leater_Upper geometries replace the stock ones, stock Mt_Angin_Acs_AlphaMask and Mt_Feather left out. Face, hair,
+  eyes, hands, boots stay stock (the user had asked for the overhaul's cap only).
+    OOTR_CLOTHING_DAE=work/overhaul/exported/Player_Adult.Player_Adult/Player_Adult.dae python -I tools/export_oot_skeleton_nif.py
+- Mt_Angin_d/_n re-converted from the overhaul's own Mt_Angin AO/Nrm (its UV layout) + the Clothing Retexture tile
+  (the deployed pair was the cap bake onto the stock layout, which doesn't fit the overhaul's Hood_B).
+- New tools/render_link_preview.py (orthographic textured bind-pose render, front + back): renders kept in
+  work/overhaul/renders (stock vs overhaul clothing): plain cap without the gold embroidery, no hem fringe.
+- Deployed with Skyrim closed: linkadult_oot.nif md5 f686a57c..., Mt_Angin_d 511ebe83... (+ _n) into OoT Bridge (test)
+  and mod/ (backups *.before-clothing; old mod/ files in work/overhaul/backup_before_clothing). Not seen in game.
+
+## 2026-11-28 ~02:00 - Round 13: child Link (no crash now), arrows, hammer grip, swim depth, boomerang aim
+User (00:29-01:00 run + screenshot): child Link loads and plays (the one-partition child NIF fixed the crash). Iron
+Boots equip and sink (log 00:37). Crosshair clips found and hidden. Reported: child hair looks bad; child can't raise
+the shield; child body stretches in mantle clips; boomerang has no aim; child sheathing has a delay; hammer still not in
+both hands; swimming near the bottom he walks under water; two-handed weapons should use Biggoron Sword animations;
+arrows still not in Link's hand.
+- Arrows: the new diagnostic said "6 shapes (6 hidden)": SteelArrow.nif = root "Arrow" > ArrowQuiver (5 arrows +
+  quiver) + Arrow:0 (the single arrow, a shape right under the root). LoadSkyrimModelCopy's fade-root swap detached
+  children by index while the child count shrank, so it stopped after ArrowQuiver: Arrow:0 never came along. Children
+  are now collected first, then moved (also the item-get model).
+- Child mantle/swim stretch: the climb/swim clips are adult Link's; their bone offsets were set on child Link. For him
+  only the rotations, his own bone lengths, Skl_Root scaled by kChildClipScale 0.645 (0.584/0.906 m hips).
+- Child sheathing: the reader's sword check (shield-hand finger grip) was adult-only, so his weapon went away on the
+  plugin's 10 s timer. The adult reference equals the remake's adult Wait_Sword_Shield frame 0 exactly (0.0 deg), so
+  work/bridge/shield_grip_R_child.json = Player_Child Wait_Sword_Shield f0 (47-51 deg off in plain Wait); the reader
+  picks the file by skeleton. Child animation archives decompressed to extracted/Model/Player_Child_0*_Animation.
+- Child shield: nothing in the plugin used the reader's kGuard; adult's raised shield is OoT's own pose. Child now gets
+  the remake's child Guard_Crouch (baked as Child_Guard_Crouch) while R is held with a Skyrim shield equipped (OoT's own
+  child shows nothing without a shield in OoT).
+- bake_link_anims.py: child clips (work/link_child_anims.json: Guard_Crouch, Boomerang_Charge_ShieldGuard) written as
+  "Child_<name>" (child bind for bones without a track; applied with their own offsets); a bone a clip has no track
+  for gets scale -1 and the overlays leave it alone (348 bones, 16 clips, 10.6 MB).
+- Boomerang aim: RT held = ready (the aim view, as the bow/slingshot/hookshot; aimcam "ranged" includes Boomerang), let
+  go = thrown at the reticle (AimDirection); a tap still throws at the Z-target / ahead. Child holds it in the remake's
+  Boomerang_Charge (upper body) while aiming.
+- Hammer: the model notes say the remake's HandIK puts Weapon_R 0.6 m up the handle (+Z); the raw Wait_Hammer leaves it
+  at z -0.61 (off the end), so last round's FK target was wrong. GripRightHand: wrist at Weapon_L + (0.07, -0.07, 0.66)
+  m, the wrist turned as in Wait_Hammer (grip axis along the handle), elbow down and out; INI HammerTwoHand on again.
+- Swim depth: was 80/62 units for both ages (he stood up 0.89 m deep, child entirely under). Now 70/50 (1.0 m / 0.71 m,
+  waist) for adult, x0.645 for child (swim::SwimEnter/SwimLeave).
+- Child hair: the remake's child hair names Alb/Nrm/AO textures that aren't in romfs (only the Gn0 ramp and Gn3 mask);
+  converted to one flat colour it read as yellow plastic. New tools/make_child_hair.py draws strands along V (root at
+  V 0, tip at V 1 - found with stripe/gradient renders), darker roots, paler tips, per-strand variation, Gn3 alpha, and a
+  strand-ridge normal (gloss in alpha). Renderer: tools/render_link_preview.py RENDER_HAIR=1. New tools/bfres2dae/
+  MatDump.cs also lists a bfres's embedded files.
+- Not done: Biggoron Sword animations for Skyrim two-handers - needs OoT's PlayerStatus.EquipWeapon probed live (OoT was
+  closed) and a check that OoT re-equips on a change; a write could land in the user's OoT save.
+- Not done (asked, user moved on): the D-pad ocarina played by OoT itself.
+- Deployed with Skyrim closed: DLL 5E3FA5C8... (.before-round13; DLL+PDB in work/crash_builds), OoTBridgeLinkAnims.bin
+  e7e686a0... (.before-childclips), child Mt_Hairs_d/_n (.before-hair). Reader restarted (tab c10). Not tested in game.
+
+## 2026-11-28 ~02:30 - Child hair from the adult's real strands; preview renderer cuts out alpha
+- User: the child eyebrows looked messed up in the hair render; "do it the same quality as you did with the adult link
+  model". The eyebrows were the renderer's fault: it drew cut-out texels (black RGB) instead of alpha-testing them.
+  tools/render_link_preview.py now cuts out per pixel at each shape's NiAlphaProperty threshold (as Skyrim does),
+  samples bilinearly, and frames the head with RENDER_HEAD=1 (RENDER_SIZE sets the size). With that the child brows
+  render blond, like the adult's. The child Mt_Eyebrow texture was unchanged.
+- Child hair: the remake has no child strand texture (Gn3 is only a rounded card mask, all four channels equal; the
+  colour comes from the Gn0 ramp in its shader). tools/make_child_hair.py now lays the adult hair's own strands
+  (Mt_Hairs_Player_Adult_Alb, dense atlas strips cols 16-113 and 545-637, root at top like the child's V 0) onto the
+  child cards' 7 U strips (clustered from linkchild_oot.nif: 663 cards), some mirrored, recoloured to child blond
+  (adult light/dark detail x a root->tip gold gradient), alpha x1.5 along the lock easing to x1 at the tips, colour
+  bled into the cut-out. Normal = the adult's converted Mt_Hairs_n, same strips. 1024x1024 DXT5.
+  A filled root was tried and dropped: no help to the flat-topped shapes above the parting, which are card geometry
+  poking through the hat in bind pose (same place in the old render, V ~0.2).
+- Render: work/overhaul/renders/child_hair_compare.png (adult / child before / child now).
+- Deployed (loose textures, Skyrim closed): child Mt_Hairs_d E3F9134E / _n 807FA21D (.before-hair2). Not seen in game.
+
+## 2026-11-28 ~02:45 - Child hair and eyebrows in adult Link's colour
+- User: "why is the hair color different from adult link? can you make it match". The child version recoloured the
+  adult strands to a brighter gold gradient, and convert_textures tints the child brows from the child Gn0 ramp.
+  tools/make_child_hair.py now keeps the adult strands' own colour (the adult's converted Mt_Hairs_d equals the source
+  Alb, no tint/AO) and copies the adult's converted Mt_Eyebrow_d/_n to the child (both ages use the identical
+  Eyebrow_CmnTex_Chara files). Render: work/overhaul/renders/child_hair_colour_match.png.
+- Deployed (Skyrim closed): child Mt_Hairs_d 836FE0F3, _n 807FA21D (unchanged), Mt_Eyebrow_d 2BED6629, _n C5A41D0F
+  (.before-colour). Not seen in game.
+
+## 2026-11-28 ~03:15 - Hookshot pull plays the remake's hookshot clips; thinner chain
+- User: "port over the animation link does when hes being pulled by the hookshot and attach it to skyrims hookshot",
+  then "i wanted the chain thinner not thicker".
+- No clip in the remake is named for the pull (all of Player_Adult_*_Animation's names searched: pull/fly/wire/shot/
+  hang/reel/claw...; only Movable_Pull = pushing blocks). Its hookshot set does have Wall_Hit_Hook (54 f: legs braced
+  forward, hookshot arm up, then dropping to standing - FK stick figures) and Cliff_Climb_Ed_Hook (60 f, Root up
+  1.93 m, forward 0.41 m). Baked both (tools/bake_link_anims.py CLIPS; 18 clips).
+- itemtools::PullAnim (item_tools.inl) replaces PullPoseWeight; item_models.inl PoseOverlay plays it full body:
+  flying in = Wall_Hit_Hook f0 (was the remake's Jump body under Pose_Hook's arm); a plain pull ends with
+  Wall_Hit_Hook f40-53 as he lands (tail, fading); hooked high, nothing above = he hangs kPullHang 0.6 s on the wall
+  (the clip's brace), then falls with the clip running, its end on landing; a ledge above = Cliff_Climb_Ed_Hook f7-45
+  over the climb (now 0.9 s, was 0.45 s), its Root height dropped (PullTick moves him), then f45-59 on top.
+  Logs "item models: hookshot pull clips ready" and "hookshot pull clip <name> from <t> s".
+- Chain: tools/export_hook_parts.py CHAIN_THICKNESS 0.35 -> 0.25 (hook_chain.nif 0.059 m across).
+- Deployed (Skyrim closed): DLL 2927AF88 (.before-hookpull; DLL+PDB in work/crash_builds), OoTBridgeLinkAnims.bin
+  1D18492F, meshes/oot/items/hook_chain.nif BD2DE1F6 (both .before-hookpull). Model table unchanged. Not tested.
+
+## 2026-11-28 - OoT's magic: costs from the meter, no regen, Nayru's Love, Farore's Wind
+- User: "magic meter is not being drained when using spells in game, could you also make the power function like how
+  they do in oot exactly"; then chose OoT's magic spells, and an OoT-style meter with no regeneration.
+- Cause: Din's Fire, Nayru's Love and the magic arrows were cast with CastSpellImmediate (free); the meter is Skyrim's
+  magicka.
+- New src/oot_magic.inl (after ocarina.inl). Costs from zeldaret/oot z_player.c: sMagicSpellCosts Farore 12 / Nayru 24
+  / Din 24 (order of sMagicSpellActorIds Wind, Dark, Fire), sMagicArrowCosts fire 4 / ice 4 / light 8; OoT's normal
+  meter (48) = 100 magicka. Short: refused with the remake's error sound + "Not enough magic"; a magic arrow then
+  flies plain (as in OoT). No regen while following: small per-frame rises (<= 15%/s of max) are taken back; potions,
+  the shop, resting (big jumps) pass. Nayru's Love: 60 s (1200 frames, z_magic_dark.c, at 20 fps) of no damage
+  (health lost is given back), Dragonhide for the look (recast at 29 s). Farore's Wind: dungeons only (interior cell
+  with LocTypeDungeon / LocTypeClearable, up to 4 parent locations); first use sets the point (12 magic, persistent
+  XMarkerHeading placed at Link); later uses are free and open "Return to the Warp Point / Dispel the Warp Point /
+  Exit" in the dialogue window (D-pad / stick, A, B); return = 0.4 s fade (g_screenBlack), MoveTo the marker, black
+  until in the cell (>= 0.6 s), 0.4 s fade in. The point lasts the game session.
+- item_tools.inl (claimed from the other session, released): itemtools::g_magic {trySpend, nayru, farore}; cost
+  check before DinFire / NayruLove and in MagicArrow (magic arrows only), new FaroreWind case, Nayru's effect via
+  g_magic.nayru. plugin.cpp: ootmagic forward decls, OnInput first in InputSink, WantsPad in hostFlags, include, Tick.
+- Not from the remake: Din's Fire's radius/timing stay the other session's INI values (the decomp's sizes are N64
+  units, not the remake's metres). OoT spends its own magic too and still animates when OoT has magic but Skyrim
+  refuses.
+- Deployed with Skyrim closed: DLL DB103CCD... (backup .before-ootmagic; DLL+PDB in work/crash_builds/DB103CCD...).
+  Not tested in game.
+
+## 2026-11-28 ~17:40 - Nayru's Love crystal, Din's Fire scales with Destruction, child hair on the vanilla child
+- User: "i dont want dragonhides look i want you to make an effect that looks like nayru's love"; "din's fire should
+  also scale with the destruction skill"; "did you apply the child link hair fixes to the modded child link model as
+  well?".
+- Crystal: the remake's effect (Effect/Item_NayruLove.vsetb, Vfx3) draws Shape_Octahedron_NayruLove_Mesh_01_Sphere
+  with Noise_Perlin_Nayru_00_Fc; the mesh is only inside the Vfx3 binary, the textures are in romfs/Tex (the hard-edge
+  normal map shows the UV layout: 4 diamonds). New tools/export_nayru_nif.py: the octahedron (0.78 m half-width,
+  1.15 m half-height, flat faces, the remake's UV diamonds) with a BSEffectShaderProperty (pynifly bufType 33):
+  the remake's noise x pale blue, additive, double sided, no z-write, falloff 0.22 face-on -> 1.0 edge-on.
+  mod/meshes/oot/fx/nayru_love.nif + mod/textures/oot/fx/nayru_love_d.dds (work/nayru/tex.py extracts the textures).
+  oot_magic.inl: on Link's model root at his waist (x0.72 for young Link, re-homed on an age switch), grows in over
+  0.35 s, turns 0.9 rad/s, the noise drifts (material texCoordOffset); OoT's Magic_Dark ending: pulses from 1100/1200,
+  flashes and fades from 1180/1200. Dragonhide no longer cast.
+- Din's Fire: itemtools::g_magic.dinScale -> damage x (1 + (Destruction - 15) / 85) (x1 at 15, x2 at 100, min x0.5),
+  x1.25 / x1.5 with Augmented Flames (Skyrim.esm PERK 0x581E7 AugmentedFlames, 0x10FCF8 AugmentedFlames60, checked
+  in the esm). Logged per cast.
+- Child hair: the active child (1998 - Link, OoT Bridge (test)) already had the fixed Mt_Hairs / Mt_Eyebrow. The
+  disabled "OoT Bridge - Vanilla Child" MO2 mod still had the old ones; its hair cards' UVs are identical to the
+  1998 model's (17280 verts), so the same textures were copied there (backups .before-hairfix).
+- Deployed with Skyrim closed: DLL 89366B6E... (backup .before-nayrucrystal; DLL+PDB in work/crash_builds), the
+  crystal mesh + texture. Not tested in game.
+
+## 2026-11-28 ~04:30 - OoT-style drops from broken things (Destructible Skyrim); no health regen while following
+- User: "ive added the mod destructible skyrim, i was thinking you can add oot style item drops depending on what is
+  destroyed, so i can also find stuff like ammo, hearts and magic bottles, i also want to remove the health regen in
+  skyrim"; then "the ammo tables should change slightly depending on if you're adult or child link".
+- Destructible Skyrim (Nexus 77568, BOS swaps + its ESP): its ACTI/CONT/FURN/MSTT forms have one DEST stage; Papyrus
+  OnDestructionStageChanged does the rest. So the engine's TESDestructionStageChangedEvent (only forward-declared in
+  CommonLib; read as {ref*, oldStage, newStage}) going to the base's numStages is the break.
+- New src/oot_drops.inl (plugin.cpp: include after oot_magic.inl, Tick after ootmagic::Tick): classifies the break by
+  the base's model path (pot/urn, barrel/crate/sack, furniture, firewood, candle/lantern, other), rolls that table
+  (pots most, furniture little), "flexible" = OoT's ITEM00_FLEXIBLE rule (heart at <= 5 hearts, magic when low, ammo
+  under 6, red rupee under 11 gold). Ammo by age: child seeds (slingshot) / nuts / sticks / bombs, adult arrows (bow) /
+  nuts / bombs, only owned (reader item block). Firewood: sticks (child) / arrows (adult).
+  Pickups: the remake's own models, popped up, landing, spinning, 15 s with the last 3 blinking, walked into. Rupees =
+  gold 1/5/20, heart = max health / heart containers, magic jars 24/48 OoT units (x ootmagic::kMagickaPerUnit), ammo =
+  itemmenu::RequestAddCount one at a time (not while the scrub shop is open) + 5 Skyrim arrows for arrows.
+  Health regen: a per-frame increase no bigger than max x HealRate% x HealRateMult% x dt x 1.5 is taken back while
+  following (skipped during Nayru's Love, per the lock-on session).
+- New tools/export_drop_nifs.py: Obj_Heart, Obj_Rupee (one grey model: tinted green/blue/red, a little self-lit),
+  Obj_MagicJar_Small/_Large, Item_Arrow_Drop_Plural, Item_DekuSeed, Obj_DekuNut, Item_DekuStick_Small, Obj_Bomb ->
+  meshes/oot/items/drop_*.nif (Z up, bottom-centre origin); "drops" in the model table.
+- New tools/make_drop_sounds.py: BARS v1.2 reader; the full clips from Sound/Resource/Stream (bank BWAVs are prefetch
+  only): SE_UI_PickUp_Rupee00, SE_UI_PickUp_Item00, SE_Sys_HeartRecover00, SE_Sys_MagicRecover00, SE_Obj_DropStart00,
+  SE_Obj_DropItem_Vanish00, SE_Obj_Rupee_Appear00/_Land00 -> mod/sound/oot/drops.
+- Deployed (Skyrim closed): DLL 21AAE2BE (.before-drops; DLL+PDB in work/crash_builds), 11 drop NIFs, 24 textures
+  (.before-drops where they existed), 8 WAVs, model table (.before-drops). Not tested: the event layout is a guess the
+  log checks ("drops: destruction <ref> (<model>) stage a -> b of n").
+
+## 2026-11-28 ~19:00 - Nayru's Love crash fixed (the crystal NIF was malformed)
+- User: "nayru's love crashed skyrim when cast". Log 18:47:45: access violation in SkyrimSE.exe+0xEE232A, 1.2 s after
+  the cast; tools/symbolize_crash.py (PDB 21AAE2BE): ootmagic::EnsureCrystal -> LoadModelCopy("oot\fx\nayru_love.nif")
+  -> BSModelDB::Demand, i.e. Skyrim's NIF loader.
+- Cause: nifly writes a BSEffectShaderProperty for Skyrim SE with a lighting shader's leading 4-byte shader type
+  (124 bytes instead of 120), so every field after it was shifted (read as an extra-data ref to block 0, etc.).
+- tools/export_nayru_nif.py: fix_effect_shader() drops the prefix and shrinks the block size in the header (refuses
+  if the block isn't the expected 124 bytes with a 0 prefix). Every field decoded in the SE layout afterwards: SF1
+  0x80000040, SF2 0x10, texture, clamp 3, falloff 1/0/0.22/1, colour, consumed 120 of 120. New tools/nif_blocks.py
+  lists a NIF's blocks with name / extra data / controller (lighting shaders: after their type prefix).
+- Deployed (Skyrim closed): meshes\oot\fx\nayru_love.nif 24606d26 (old one .before-fix). DLL unchanged. Not tested.
+- Note for other generated NIFs: only an effect shader is affected; the Navi / Link NIFs use lighting shaders.
+
+## 2026-11-28 ~19:40 - Link's clip file was corrupt (no climbs, swim, hammer hold...); child mantle and swim sized
+- User's child test: "child link cant swim", "child link mantling not working" (the other session handed swim_* and
+  mantle_* to the lock-on session; it keeps sword/shield/attacks, Deku Stick, arrows, boomerang, hammer, auto-equip).
+- Cause for both ages: OoTBridgeLinkAnims.bin was corrupt since round 13 (01:36). Clip names are char[32]; the
+  baker wrote "Child_Boomerang_Charge_ShieldGuard" (34) whole with .ljust(32), shifting everything after it, and
+  LoadMantleAnims refused the file ("cut short - climbing off", log 18:53:40). Every clip from it was gone: climbs,
+  Swim_Wait/Move, Wait_Hammer (hammer hold), Pose_Hook / Wall_Hit_Hook / Cliff_Climb_Ed_Hook, Evt_Get, Face_Blink,
+  Child_Guard_Crouch, Child_Boomerang_Charge. (Likely also the "hammer not lined up, arm twist back" report.)
+- tools/bake_link_anims.py: clip names cut to 31 bytes with a warning, unique check. mantle_core.inl
+  MantleAnims::Find compares the first 31 characters (item_models' full-name lookup still matches). Rebaked: 18
+  clips, every one verified (frames/fps/data, 0 bytes left over), every name the plugin looks up resolves. The old
+  file is kept as work/OoTBridgeLinkAnims.bin.corrupt-20261128.
+- Young Link climbing (mantle_core.inl, MantleSize() = 0.645 via swim::LinkIsChild()): reach 2.6 m x0.645, the
+  90 cm / 140 cm / cliff thresholds in adult-size metres, wall gap, forward travel and the cliff hang lift scaled; the
+  height is fitted exactly as before.
+- Young Link swimming (swim_pose.inl): the adult clip's root depth (1.38 m under the surface) x kChildClipScale, so
+  his head is at the surface (detection already worked for him: log 19:01 "swim: swimming at ...").
+- Deployed with Skyrim closed: DLL CD6F8BBD... (backup .before-childclimb; DLL+PDB in work/crash_builds),
+  OoTBridgeLinkAnims.bin cd0a7cc6 (.before-namefix). Built from disk, so the other session's in-progress sword-path /
+  reader edits are in it as they stood. Not tested in game.
+
+## 2026-11-28 ~19:20 - Child gear: OoT's age swap, child attack watch, remake arrow, boomerang aim, crash fixes
+- User's child-test list (via the lock-on session): child attacks don't match, can't draw sword, can't draw shield
+  ("in oot the mirror shield is equipped maybe make an auto equip deku sword and shield"), arrows not showing,
+  boomerang aim, child swim, Deku Stick "treated as a bow", child mantling; plus adult "hammer not lined up, arm
+  twist is back". Child swim + mantle went to the lock-on session; it also found OoTBridgeLinkAnims.bin corrupt since
+  round 13 (a 34-char clip name in a 32-byte field: everything after it shifted, LoadMantleAnims refused the file, so
+  every clip was gone - climbs, swim, Wait_Hammer hold (the hammer twist), Pose_Hook/hook pull, Evt_Get, child guard)
+  and rebaked it (names capped at 31, .bin cd0a7cc6).
+- Root cause of sword/shield: probed live (read-only): child Link with EquipWeapon Weapon_Sword_Master / EquipShield
+  Weapon_Shield_Mirror; Kokiri Sword / Deku Shield in AnotherEraEquip*. Longshot's age toggle loads the other age
+  without OoT's Door of Time swap. Reader (ItemWatch): _era_fix swaps EquipWeapon/Shield with AnotherEraEquip* when
+  the equipped one is unusable at Link's age and the other is usable (String64 value + copy, tag checked, read back);
+  before each age toggle it sends, the target age's gear is put on first (toggle waits <= 1.5 s), and a watchdog
+  fixes a wrong-age pair while settled. Live on restart: "child Link's weapon: Weapon_Sword_Master <->
+  Weapon_Sword_Kokiri: done", shield Mirror <-> Deku: done.
+- Reader AttackWatch ran for adult only (child: no OoT attack timing, no shield flag -> attacks out of step, child
+  guard never shown). Now both ages ("attack watch: child player block found"). Child sword check: if OoT attacks
+  while the grip check says "away", the live grip is saved (work/bridge/shield_grip_R_child_live.json) and used.
+- Nocked arrow: a copy of Skyrim's ammo NIF on Link's hand was attached and counted as drawn yet never seen over four
+  rounds; now the remake's own Item_Arrow_Normal (tools/export_drop_nifs.py -> meshes/oot/items/nocked_arrow.nif,
+  nock at origin, tip -Y; "nocked_arrow" in the model table), Skyrim's model only as a fallback.
+- Boomerang/bow aim: the aim camera closes when RT is let go, before the tools tick that frame, so release throws
+  and shots lost the aim and went along Link's heading. item_tools: NoteAimRay keeps the view's last ray; AimRay uses
+  it for 0.3 s after the view closes (AimDirection and the bow shot).
+- Child + Bow left on RT from adult: no Skyrim bow for child Link (OoT's child can't use it).
+- Crash 19:02:43 (symbolized): SkyrimSE.exe+0xD0DDA6 under compass_ui.inl:142 mask.Invoke("getBounds") as Skyrim
+  went to the background. compass: no Scaleform calls while Skyrim isn't foreground; the clips must resolve first.
+  crash_report: the stack scan stops at the thread's StackBase (it ran off and faulted in the handler) and the
+  handler ignores faults raised inside itself.
+- Not found: the Deku Stick "as a bow" - its code never touches the bow path; nothing in the log. Asked the user.
+- Deployed (Skyrim closed): DLL 68A72DE8 (.before-childgear; DLL+PDB in work/crash_builds), nocked_arrow.nif + its
+  textures, model table (.before-nockarrow). Reader restarted (tab c11). Not tested in game.
+
+## 2026-11-28 ~19:45 - Child slingshot: the remake's clips, a seed you can see
+- User (via the lock-on session): "child links slingshot has no animations, and no actual projectile so it shoots a
+  invisible bullet right now".
+- Seed: it was drawn (item_models UpdateChildFlight, dekuseed.nif) but is 0.11 m (8 units) at 3200 u/s - a speck for
+  a frame or two. Now 1800 u/s and drawn 2.5x (ShowWorld scale argument).
+- Clips: the remake's child Sling_Attack_Charge_St (raise, 16 f), Sling_Attack_Charge (aim, 120 f),
+  Sling_Attack_Shoot (31 f), Sling_Attack_Load (12 f), sampled from Player_Child_03 into work/link_child_anims.json
+  with the earlier child clips, baked as Child_* (22 clips; checked as the plugin parses it: 0 bytes left over).
+  itemtools::SlingAnim: 1 raised/aimed since RT went down (held after release until the seed leaves), 2 shot +
+  reload since the seed left. item_models SlingOverlay plays them over the upper body, in 0.1 s, out after the reload.
+- Deployed (Skyrim closed): DLL 1C181CA9 (.before-sling; DLL+PDB in work/crash_builds), OoTBridgeLinkAnims.bin
+  88372F49 (.before-sling). Not tested in game.
+
+## 2026-11-28 ~19:30 - Song lock: OoT's own ocarina while following, its songs' effects in Skyrim
+- User: "work on an addon for ootbridge that disables stuff like songs and spells from working while in the safe field,
+  this is so the passthrough can use the actual oot UI for quick switching and can use the dpad function for the actual
+  ocarina with animations".
+- Found: the remake runs songs from data. Event/EventFlow/Dm_SY_Ocarina.bfevfl (BFEVFL v4), entry PlayOcarinaFree:
+  notes in -> E44 join -> E47 melody switch (Epona's call prep, Talon) -> result camera -> E46 PlayAuto (Link's
+  success pose + the replay) -> E152/E45 IsRecommendedMelody -> E48 per-song effects (EventReserveBancChange for the
+  six warps, Dm_SY_Ocarina_SunSong / _EponaSong / _SariaSong subflows, Sun/Storm condition sensors, Pierre).
+  MelodyTypeForNormal 0..12 = Ocarina_00.msbt order + 12 Scarecrow. Farore's Wind: WarpEvent.bfevfl entry FaroreWind
+  (E216 -> E35 HasFaroreWindPoint; E93 = DisableWarp, the "can't use it here" acting). No per-scene song restriction
+  in the data (GameSafetySetting is per challenge, PlayerAbilityChangeArea's types are unrelated); Din's Fire and
+  Nayru's Love have no flow (native player code), so they still play in OoT (harmless in the stripped field; OoT's
+  meter is spent).
+- New tools/make_song_lock.py -> Longshot mod "OoTBridge Song Lock" (2 flows). A BFEVFL v4 reader/writer of its own:
+  event 0x30 / actor 0x38 bytes, switch cases {u32 value, u16 event}, new event type 5 (hash-keyed switch), RELT =
+  (u32 offset, u32 mask of 8-byte pointer slots); appending only: the event array is copied to the end with the new
+  events after it (indices stay), parameter containers reuse the file's own key DICs, GameDataActor gets
+  EventTriggerSetGameDataInt in its action list, the RELT is rebuilt (the encoder reproduces the original table byte
+  for byte; an unpatched file rebuilds identical, checked every run).
+  Ocarina: E44 -> [lock?] yes: melody switch -> SONG_INT := melody + 1 -> E66 (OoT's camera, pose and replay go on);
+  E46 -> [lock?] yes: melody switch -> E191's replay waits (warps 250, Scarecrow 80) -> E163 LightOff. Only E44 and
+  E46 rewired (checked); following subflow calls, no effect event is reachable on the locked path (67 events).
+  Farore: E216 -> [lock?] yes: E93 DisableWarp (no warp, no warp point; 29 events checked).
+  [lock?] = IsGameDataBool(DreamWorld_Scrub_Dream_SoldItem03, Bool #570); SONG_INT =
+  Lostwood_HitTargetOfDekuScrub_NumOfConsecutiveHit (Int #862). Both SaveFileIndex -1 and ResetTypeValue 1 (reset on
+  every scene change: compare Cow_IsGetMilkFromCow) and read only by their own far-away scenes, so a stale value can't
+  leak and the reader being off means OoT songs work as usual. Dm_SY_Ocarina 114888 -> 134928 bytes: Longshot raises
+  the RESTBL entries of mod files itself ("13 entries raised for mod files", modcache/rsizetable.zs).
+- Reader (ItemWatch._song_lock, ~4x/s): the lock Bool := following (put back after scene loads, which reset it); a
+  non-zero SONG_INT -> zeroed, passed on as items.h ootSong / ootSongSeq (+ songLock, songLockValid). The fields are
+  appended to ItemsBlock (3680 -> 3688 bytes), version kept at 1 so the Dusklight host's check still passes; the
+  Skyrim plugin maps the short block of an older reader and then just has no OoT songs.
+- Plugin (ocarina.inl PollOoTSong): a new ootSongSeq while following -> the song's phases from kSong on (Calm, horse,
+  Clairvoyance, age switch, storm, the Sun's Song pan + wait, warps), the staff with the song's notes + crest/title
+  (OoTSongBanner), our recording only with OoTSongSound=1 (OoT plays its own); OoT's pad isn't held and no pad
+  events are taken during the song (only for the Sun's Song wait and a warp's fade). INI [Ocarina] OoTSongs=1,
+  OoTSongSound=0, OoTSongBanner=1. tools/build_assets.py: the safe_field step builds the song lock beside it.
+- In follow mode OoT already gets the pad (Skyrim refuses it), so OoT's own Plus menu and d-pad ocarina reach OoT;
+  the Skyrim-side item grid (hold Back) and the RT ocarina stay as they were.
+- Deployed: <game>/mods/OoTBridge Song Lock (Longshot must be restarted to load it); DLL E023EDE6 (Skyrim closed;
+  .before-songlock; DLL+PDB in work/crash_builds), [Ocarina] merged into the deployed INI (.before-songlock). The
+  running reader is the old one: restart it. Not tested in game.
+
+## 2026-11-28 ~19:45 - Unlimited OoT resources while following; the HUD's d-pad (ocarina down)
+- User: "it would be good if link had unlimited resources while in the safe field, so there is never the issue in
+  skyrim where link cant do something because he doesnt have the actual resource in OOT, also the custom HUD needs
+  tweaking to reflect the new changes liking the ocarina being dpad down"; d-pad layout (asked): down = ocarina,
+  left / right = OoT's two shortcut items, up not worth showing.
+- Found (read-only, live, child save): Int #965 = PlayerStatus.MP (168), #967 PlayerStatus.MPMax (480: the remake's
+  magic is OoT units x10), #963 PlayerStatus.Life (49), #964 PlayerStatus.MaxLife (52, names by hashing). Shortcut
+  slots Enum #65 = Boomerang, #125 = Empty (RT #59 = DekuStick). Which of #65 / #125 is left and which right is not
+  measured: assumed #65 left (the reader logs both by name).
+- Reader ItemWatch._unlimited: while following and the host sets host_flags::kUnlimited (new, 1 << 3), each owned
+  stock (Bomb, Arrow/Bow, DekuSeed/SlingShot, DekuNut, DekuStick, Bombchu; owned = the grid cell) is kept at its
+  largest owned bag's capacity, MP at MPMax and Life at MaxLife; written only when below (value + copy, tag checked,
+  read back), the first refill per stock logged. Dry run on the live save: arrows 39 -> 40, seeds 0 -> 50, nuts
+  11 -> 30, bombchus 15 -> 50, bombs and sticks full. _dpad publishes #65 / #125.
+- items.h appended again: unlimited, dpadValid, dpadLeft[24], dpadRight[24] (3688 -> 3736 bytes, version 1); the
+  plugin maps the longest view an older reader's block allows.
+- Plugin: INI [Resources] UnlimitedResources=1 -> kUnlimited while following. HUD (oot_hud.inl): a d-pad cross under
+  the A button, shortcut items left / right (icon, count, greyed when unusable), the Ocarina cell's icon down; while
+  unlimited, OoT ammo counts are hidden and the bow's RT count is Skyrim's equipped arrows. oot_drops: OoT-only ammo
+  drops (seeds, nuts, sticks, bombs) become green rupees while unlimited; arrows stay (they give Skyrim arrows).
+- Deployed (Skyrim closed): DLL 43D0C19E (.before-unlimited; DLL+PDB in work/crash_builds), [Resources] merged into
+  the deployed INI. Reader needs a restart. Not tested in game.
+
+## 2026-11-28 ~20:05 - The slingshot's band stretches to child Link's hand
+- User: "does the slingshots band get stretched when link pulls on it in skyrim?" -> "yes do it".
+- The remake rigs the band (Ph_Belt pouch; per side Ph_Belt_1 -> Ph_String_1/2/3, String_3 on the fork tip; pouch seed
+  DekuSeed_Bullet on Ph_DekuSeed_1). New tools/export_sling_nif.py writes the slingshot skinned to those bones as its
+  own nodes, prefixed Sling_ (Skl_Root / Arm_L are Link's names too), without the stray DekuSeed_Demo the rigid
+  slingshot.nif always showed -> meshes/oot/items/slingshot_band.nif; the table's slingshot entry points at it.
+- item_models SlingBand: bones back to rest each frame; while drawn (SlingAnim 1) Sling_Ph_Belt eases onto Weapon_L
+  over the raise (0.45 s), each side's Ph_Belt_1 follows with the pouch and Ph_String_1/2/3 are spaced evenly back to
+  the fork tip; the pouch seed shows only then. Logs "item models: slingshot band bones found".
+- build_assets.py: s_items now also runs export_sling_nif.py and export_drop_nifs.py; s_sounds make_drop_sounds.py.
+- Deployed (Skyrim closed): DLL 43D0C19E (.before-band; DLL+PDB in work/crash_builds), slingshot_band.nif, model
+  table (.before-band). Not tested in game.
+
+## 2026-11-28 ~20:15 - The Business Scrub shows up
+- User: "the scrub merchant model doesnt appear". The NIF (meshes/oot/npc/scrub_business.nif) is deployed, rigid,
+  its textures exist; it was hung alone on the world's scene root (RE::Main::WorldRootNode), where it never drew -
+  everything that does show (drops, hookshot chain, Nayru's crystal, the tools) hangs under Link's own model root.
+- scrub_shop.inl: the scrub now goes under g_link.root (the world root only without Link's model); PlaceScrub turns
+  his world placement (turn, scale, position) into the host's frame every frame, and UpdateScrub re-attaches him
+  after an age switch rebuilds Link's model. Logs "the scrub pops up in front of Link (under Link's model)".
+- Deployed (Skyrim closed): DLL D742E380 (.before-scrub; DLL+PDB in work/crash_builds), with the slingshot band.
+  Not tested in game.
+
+## 2026-11-28 ~20:40 - Navi's hints on D-pad right, from editable hint files
+- User: "build the navi feature, where pressing right on the dpad has navi give you a hint in skyrim, there should also
+  be some type of framework where you can add more hints for navi depending on your location in skyrim so its
+  compatible with all skyrim location mods. you can generate the base hints for skyrim yourself ... make them editable".
+- New src/navi_hints.inl. InputSink counts NaviHintButton (0x8 = D-pad right) while following (NaviHintNeedsFollow) or
+  NaviHintKey (keyboard, 0 = none); the event is never swallowed. A press: Navi's "Hey!"/"Listen!" (remake voice), she
+  darts in front of Link (NaviFrame: Dash_To_Attention_NPC, then Evt_Talk_1, facing him, glow NaviColorTalk) and the
+  hint types out in the remake's talk window (ootdialogue art/fonts, name tag "Navi", 3 lines a page, pages turn on
+  their own; new hearts_hud slot g_drawNavi). Pressing while it types shows the page / turns it; on the last page the
+  next press gives her next hint for the place. Closed by any Skyrim menu, the dialogue window, item grid, ocarina,
+  item get or an OoT event.
+- Hint data: every *.json in SKSE\Plugins\OoTBridgeNaviHints (nlohmann, comments allowed), re-read when a file changes
+  (edits show on the next press). Matching: the player's BGSLocation and its parent chain (closer = more specific),
+  location keywords by editor ID (LocTypeDungeon... - location mods reuse them, so their places get the generic hints),
+  cell, worldspace, interior, quest state/stage, Link's age, day/night, combat, level. Forms as "Plugin.esp|0x123456"
+  (TESDataHandler::LookupFormID, light plugins masked to 0xFFF; unloaded plugin = never matches), editor ID or in-game
+  name. Score: cell 1000 > location 800-60/level > combat +400 > keyword 250-25/level > quest 200 > worldspace 100;
+  + "priority". Same "id" in a later file replaces, "disable": true removes. "alert" hints: on walking into the place
+  Navi calls out once (NaviAlertCooldown 45 s), pulses green and a "Navi >" tag shows bottom right until read.
+  NaviHintDebug=1 logs the place (location chain with Plugin|0x refs, LocType keywords, cell, worldspace); 2 shows it.
+- Base hints (145, all mine): 00_General (bridge controls, Skyrim tips, combat/night/child, 33 location-keyword kinds),
+  10_Skyrim (9 holds at priority -450, cities/towns, rooms, ~45 dungeons and places, main quest MQ101-MQ305, guild
+  starts), 20_Dawnguard, 30_Dragonborn, _Template.json.example. Every location/quest ID read from the user's
+  Skyrim.esm / Dawnguard.esm / Dragonborn.esm (LCTN/QUST records + the BSA's english .strings), not guessed.
+- New tools/check_navi_hints.py (JSON with comments, unknown keys, voices, and --skyrim-data: every Plugin|0x names a
+  LCTN/QUST/CELL/WRLD of that plugin): 145 hints, 0 problems. New tools/make_navi_sounds.py: NV_USen_Custom_Navi
+  groups (Attention, TalkToLink, Think, ...) + SE_Navi_* -> mod/sound/oot/navi (40 WAVs); build_assets s_sounds runs it.
+  bake_navi_anims.py: + Evt_Talk_1, Evt_Talk_2, Evt_Thinking_1 (same 16 bones). INI [Navi] (NaviHints, NaviHintButton,
+  NaviHintNeedsFollow, NaviHintKey, NaviTextSpeed, NaviReadSeconds, NaviVoice, NaviAlerts, NaviAlertCooldown,
+  NaviColorTalk, NaviHintDebug). docs/NAVI.md has the format.
+- Known clash: the remake's D-pad right is OoT's right shortcut item (reader note, 2026-11-28), and OoT reads the pad
+  itself, so with an item on that slot both happen. NaviHintButton moves the hint to another button.
+- Deployed (Skyrim closed): DLL D79CF173 (.before-navihints; DLL+PDB in work/crash_builds), OoTBridgeNavi.bin
+  (.before-navihints), OoTBridgeNaviHints\ (5 files), sound\oot\navi (40), [Navi] merged into the deployed INI
+  (.before-navihints). Not tested in game.
+
+## 2026-11-28 ~19:55 - HUD d-pad corrected: left ocarina, right Navi, down boots
+- User: "why is the boomerang on the dpad? dpad left is for the ocarina". My mistake: GameData Enum #65 / #125 are
+  OoT's two item shortcut slots, not d-pad buttons; I had put them on d-pad left / right from my own question's
+  wording. romfs UI/CtrlGuideSetTable decoded by hashing names (GuideKey / Command / GuideType = murmur3 of button,
+  command and item names): Navi = Right, items = ZR, Z-target = ZL, jump on another key; the ocarina and boots aren't in it.
+- HUD d-pad now: left = the ocarina (user), right = "Navi" (the control guide), down = the boots d-pad down puts on
+  (user 2026-11-27; reader publishes PlayerStatus.EquipBoot as equipBoot), lit yellow while special boots are on; up
+  empty. items.h fields renamed: shortcutsValid / equipBoot / shortcut1 / shortcut2 (same layout, 3736 bytes); the
+  shortcut slots are still published but not drawn.
+- Deployed (Skyrim closed): DLL 84F81D06F43EF1D4E68351449F1D62A9 (replaces 43D0C19E; .before-unlimited kept).
+  Reader needs a restart. Not tested in game.
+
+## 2026-11-28 ~20:55 - Navi says "Hey!" or "Listen!" on every hint
+- User: "when i request a navi hint can you have navi play the Hey! voiceline" -> "make it either hey or listen".
+- New INI [Navi] NaviHintVoice=Attention (clip groups or exact clips, space separated, one at random; empty = each
+  hint's own "voice"). Attention00-04 are the remake bank's call-out clips (assumed "Hey!" / "Listen!": Windows speech
+  recognition can't read her voice; Attention00 has two bursts, the others one). Merged into the deployed INI.
+- Deployed (Skyrim closed): DLL D728702D (DLL+PDB in work/crash_builds). Not heard in game.
+
+## 2026-11-28 ~20:10 - The ocarina only from OoT's d-pad left; the d-pad HUD on the left
+- User: "the new ui should be on the left side of the screen, the ocarina shouldnt be in the items tab anymore, i want
+  it to be triggered the same way it is in oot not selected from the RT menu".
+- tools/item_menu_catalog.json: the Ocarina cell (the last, skyrim_only) removed (25 cells); "hud_icons"
+  [Item_Ocarina_Fairy, Item_Ocarina_Time] keeps its icons in make_item_menu.py's sheet for the HUD. item_menu.inl: an
+  Ocarina cell from an older reader just closes the menu (never on RT); g_rtOcarina stays false, so item_tools' RT
+  ocarina path is unreachable. The songs come only from OoT's own ocarina (d-pad left) through the song lock.
+- items.h: the spare byte after equipBoot is now "ocarina" (0 none, 1 Fairy, 2 Ocarina of Time; the reader from
+  IsGet.Item_Ocarina_*); same layout. itemmenu::Ocarina().
+- HUD: the d-pad cross moved to the left side, under the hearts and the magic meter (follows HeartsX / HeartsY / the
+  heart rows); left the ocarina (from the reader's byte), right Navi, down the boots.
+- Built: DLL 56979B5941AFED1E78B80D1E6CB24B24 (work/crash_builds). Not deployed yet: Skyrim was running. Reader restart needed (catalogue).
+
+## 2026-11-28 ~21:40 - Hammer turned the way the remake hangs it; child guard flicker; OoT's shield blocks in Skyrim
+- User: "hammer position is still all twisted" (screenshots: Link side-on, hammer head on the ground behind him,
+  right wrist wrenched), "child link does arm swinging around wildly whenever he uses his equipment", "using
+  equipment as child link still use bow animations", "child link still cannot block he does a crouch like animation".
+- Hammer: FK of the remake's hammer poses (Wait_Hammer, Pose_Hammer, _Caution, _Run, _Tight; work/
+  link_hammer_poses.json): the right hand always sits ON the handle's axis 0.59 m from the left at -Z of Weapon_L,
+  wrist at (0.07, -0.07, -0.549) with one fixed turn; the model's own data (HandIK +0.6, TopPosOffset z 1.05) is +Z.
+  So the remake hangs the model turned half round on the hand - handle -Z, head forward and up, both hands on it.
+  The bridge had it unturned (head trailing on the ground behind) and an IK pulling the right arm to +0.66 (behind
+  Link): the twist. Now local_rotate = half turn about X (exporter HAND_ITEMS + the table; striking face -X stays),
+  kGripWrist = the remake's wrist (z -0.549) - in the idle hold the IK changes nothing, in swings it keeps the hand on.
+- Child guard: the reader's R bit (child player block, new this round) blips during tool use ("shield up" in the log
+  during slingshot shots), so Child_Guard_Crouch flickered over them. Now R must be held 0.15 s and never with a child
+  tool out / the boomerang up. (With the Deku Shield equipped in OoT, OoT's own pose crouches too.)
+- Blocking: nothing ever turned OoT's R into a Skyrim block. item_tools GuardTick: R up 0.1 s + a Skyrim shield
+  equipped -> the weapon drawn if needed, blockStart (re-sent while IsBlocking is false), blockStop on release; both
+  ages, not while a tool owns the swing or a child tool is out. Logs "guard: OoT's shield up -> Skyrim block".
+- "Bow animations" with child equipment: no bow clip is played by the plugin for child Link (the bow lines in the log
+  are all adult); asked the user what they see.
+- Deployed (Skyrim closed): DLL 06EFDC11 (.before-hammerturn; DLL+PDB in work/crash_builds), model table
+  (.before-hammerturn). Not tested in game.
+
+## 2026-11-28 ~21:30 - Nocked arrow the right way round; putting the bow away while drawn no longer fires
+- User: "knocked arrows are showing backwards in links hand, and holstering bow when drawn still fires the arrow".
+- Arrow: the remake's Item_Arrow_Normal runs along +Z with the fletching (wide, ~0.2 m) at the bottom, nock at
+  z -0.078, and the head's tip at z +0.753 (radius along Z, measured); export_drop_nifs.py had taken the top for the
+  nock, so the head sat at the drawing hand. Now (x, y, z) -> (-x, nock - z, -y) with the nock = the lowest z (a
+  rotation: triangles keep their winding); checked in the written NIF: nock and fletching at y 0..-14, the head out to
+  y -58. New "arrow" argument exports only the nocked arrow (the model table otherwise untouched; identical to the
+  deployed one). The flying arrows use Skyrim's ammo models, not this NIF.
+- Bow: A (or any other put-away) cleared the shot waiting to leave but not g_rtDownAt; RT was still held while drawn,
+  so letting it go afterwards started a new shot. PutBowAway -> CancelPendingShot clears g_rtDownAt, g_fireAt and
+  g_wantShot ("bow: shot cancelled (...)" in the log).
+- The 20:10 entry's DLL went out with these: deployed with Skyrim closed: DLL 2313C1C2 (.before-dpadleft; DLL+PDB in
+  work/crash_builds), meshes\oot\items\nocked_arrow.nif 159F181C (.before-arrowflip). Reader restarted (25 menu items,
+  Ocarina gone). The 21:01-21:24 session's reader log showed the song lock and unlimited refills working (arrows, seeds,
+  nuts, bombchus, bombs, MP, Life); no song was played on OoT's ocarina under the lock yet. Not tested in game.
+
+## 2026-11-28 ~21:50 - Unlimited on OoT's side only: the reader's ledger keeps Link's real counts for Skyrim
+- User: "unlimited refills should be on the oot side NOT the skyrim side". The refills made OoT's counts full and the
+  Skyrim side reads those same counts (item_tools refuses bombs / bombchus / seeds / sticks at 0, the HUD, the drops'
+  flexible rule), so Skyrim Link was unlimited too.
+- Reader: a ledger (ItemWatch._ledger_*) for Bomb, Bombchu, DekuSeed (SlingShot cell), DekuNut, DekuStick while
+  unlimited is on. Opened from OoT's counts (or from work/bridge/ledger.json when the reader restarted within the
+  same Longshot run: Longshot's start = now - status.uptime, within 15 s); each publish, a drop in OoT's count since
+  the last read/write = used (taken off), a rise = picked up in OoT (put on); our own refill writes don't count;
+  "add <stock> <delta>" (drops, the scrub shop) goes onto the ledger; the grid publishes the ledger's counts. Unlimited
+  off: the ledger is written back into OoT (its counts are real again). Arrows aren't in it (Skyrim's bow shoots
+  Skyrim's arrows); OoT's MP and Life are refilled as before (Skyrim's magicka and health are that side's).
+  Checked offline with a fake OoT: open 7 bombs / 9 seeds, OoT refilled to 20 / 50, OoT uses 1 bomb + 3 seeds ->
+  Link 6 / 6, reader restart -> the ledger kept, unlimited off -> OoT 6 / 6.
+- Plugin: reverted the Skyrim-side shortcuts - OoT-only ammo drops are ammo again (onto the ledger), the HUD shows the
+  counts again; only the bow's RT count is Skyrim's arrows while unlimited (OoT's quiver is kept full). INI text.
+- Deployed (Skyrim closed): DLL 0302169A (.before-ledger; DLL+PDB in work/crash_builds); INI comment updated in the
+  deployed copy. Reader restarted. OoT's counts were still full from the 21:01-21:24 session (no ledger then:
+  bombs 20, bombchus 50, seeds 50, nuts 30; before it 20 / 15 / 9 / 11, later use not logged). Not tested in game.
+- 21:5x (user: "Yes, set them back"): OoT's counts written back to the pre-refill amounts through the reader's
+  _write_record (tag checked, value + copy, read back): bombs 20 -> 19, bombchus 50 -> 15, seeds 50 -> 9, nuts
+  30 -> 11 (sticks 10 as they were). Unlimited was off (no host), so the next ledger opens from these.
+
+## 2026-11-28 ~22:20 - Attack tracking after an age switch; Skyrim's ocarina screen when OoT's ocarina comes out
+- User (22:00-22:07 run): "hammer animation is playing backwards", "young link gear still using bow animations", "young
+  link weapon sometimes doesnt draw", "when switching between young and adult link, attack tracking breaks on skyrim
+  side", "ocarina still not being activated in skyrim when DPAD left is hit"; then "young links hat ... is still
+  rapidly jerking back and forth when using the slingshot or boomerang".
+- Attack tracking: reader log 22:04:23 on (child -> adult): "adult player block not found" every ~6 s for good. Probed
+  live: the block was still at 0x1007472728 with Link's position and facing, but its sword-collider byte (+0x33E0)
+  read 6 then 10, and _find only took 1..8. Now 1..31 (the other position copies read 0) and the last block address
+  is checked first after any re-search (it stayed put across loads and switches).
+- Ocarina: probed live through the pipe (Left, then B): GameData Enum #126 (the full-screen UI, 21 values) reads
+  "Ocarina" within 0.3 s of d-pad left and "None" after B. Reader -> guest status kOcarinaOut (1 << 11, new);
+  ocarina.inl: our ocarina screen (the staff) comes up with it and goes when OoT puts it away; a song from the song
+  lock moves straight on to its crest/title and effect. No notes are mirrored: the song book's notes are pitches (B,
+  HighD, A, F, D - murmur3 names; Zelda's Lullaby = B HighD A x2) and the remake's note buttons depend on its
+  OcarinaKeyAssign option (SystemOption_00: Normal two-handed / Classic one-handed). OoT's pad isn't held or read.
+  The 22:00 run's logs had no song played under the lock (no "OoT played").
+- Not done here: the hammer, child tools' animations, the child weapon draw and the child hat jitter - the "Passthrough
+  method attempt" session is working in those files (its 21:40 entry); left to it.
+- Deployed (Skyrim closed): DLL 12DB948DB8292F4DAFC84C3E43621CDD (.before-ocarinaout; DLL+PDB in work/crash_builds; built from the shared tree, so
+  it carries that session's edits on disk too). Reader restarted. Not tested in game.
+
+## 2026-11-28 ~21:55 - Child hair: finer strands, no dark roots on top
+- User: "child links hair mesh still seems a little thick and is dark in certain places near the top".
+- Thick: one adult strand strip stretched over a child card drew every strand ~1.7x as wide as on adult Link; and the
+  alpha was x1.5 fuller. tools/make_child_hair.py now puts both dense adult strips side by side on every card (order
+  alternating, every other card mirrored) and x1.15 fullness.
+- Dark on top: the adult strips run 0.35 -> 0.57 brightness root to tip (his roots hide under hair and hat); the child's
+  cards stand roots-up on his head. Each row is now brightened (never darkened) to the strip's own mid-to-tip level.
+- Render: work/overhaul/renders/child_hair_v4.png (adult / before / now). Deployed (loose textures): child
+  Mt_Hairs_d 6ABDF3E2 / _n 00A59728 in OoT Bridge (test) and the disabled OoT Bridge - Vanilla Child (.before-hair4).
+
+## 2026-11-28 ~22:40 - Young Link's jerking pulling arm (slingshot / boomerang): a probe, not a fix yet
+- User: it "wasnt a hat jitter, it was links arm that he would use to pull back the slingshot or boomerang it was
+  jerking back and forth non stop"; "its not on the oot side its on the skyrim side".
+- Ruled out by reading: the cloth writes only its Ph_ bones (Arm_* are skinning references); the hammer grip IK only
+  runs while the hammer pieces are attached (Detach clears them; adult + HammerActive); the Skyrim-posed body mode is
+  never used for the child (!g_linkChild); the aim camera and the slingshot band write no joints; the child clips loop
+  cleanly (Boomerang_Charge seam 0 deg, Sling_Attack_Charge 12.7 deg at Clavicle_R every 4 s); the 22:00 log shows no
+  state flipping during child tool use.
+- plugin.cpp armprobe: while a child tool is out, the arm joints' locals are sampled after each stage (OoT's stream,
+  mantle/swim overlays, item overlays, cloth+gear); every 0.5 s "arm probe: <joint> travel/net deg over 0.5 s: ..."
+  with the sling phase, boomerang aiming / in hand and the aim view. The stage whose travel jumps past its net is
+  where the jerking comes from.
+- Deployed (Skyrim closed): DLL 7909DCFE6AB56EA21EE2888C90783DE5 (.before-armprobe; DLL+PDB in work/crash_builds). Not tested in game.
+
+## 2026-11-28 ~22:50 - Young Link's jerking arm: the baked clavicle tracks jitter; dropped at load
+- The 22:27 probe run: while aiming the slingshot (sling phase 1) or the boomerang (aiming true), Clavicle_L moved
+  3 deg / 0.5 s in OoT's stream and ~500 deg / 0.5 s (net 20-80) after the item overlays; cloth+gear changed nothing.
+- OoTBridgeLinkAnims.bin: Clavicle_L in Child_Sling_Attack_Charge / Child_Boomerang_Charge_ShieldGuard /
+  Child_Guard_Crouch turns 31-36 deg EVERY frame (max ~66); Clavicle_R and the rest of the arm are smooth. Ranked by
+  jitter ratio (frame-to-frame turning / turning sampled every 5th frame): the clavicle tracks of nearly every clip
+  are 3.2-7.3 (climbs, swim, jump, Evt_Get, hook, Wait_Hammer, the child clips), every other track <= 2.2. A baker
+  problem with the clavicles (tools/bake_link_anims.py; not re-baked here).
+- mantle_core.inl LoadMantleAnims: a track with ratio > 3 (and > 2 deg/frame) or > 20 deg/frame on average is marked
+  untracked (the bone keeps the live pose; both playback paths skip untracked tracks); logged per clip as "link anims:
+  <clip>: jittering tracks dropped: ...". Wait_Hammer's Clavicle_L (30 deg/frame) goes too - may be part of the hammer
+  report.
+- Same run: the ocarina screen came up and went with OoT's ocarina twice (d-pad left); attack tracking came back by
+  itself after both switches but ~12 s late (searches during the load fail, then 5 s waits) - reader retry now 1 s.
+- Deployed (Skyrim closed): DLL 733E1C7A62CC1CBC810908E84234996D (.before-clavicle; DLL+PDB in work/crash_builds; the arm probe stays in, quiet
+  unless a child tool is out). Reader restarted. Not tested in game.
+
+## 2026-11-28 ~23:00 - Young Link's weapon not drawn after a tool: a wrong "learned" grip
+- User: "child link also isnt drawing his weapons in skyrim after using a tool".
+- 22:27 run: after the Deku Stick (22:28:32) eight OoT slashes hit, but no "weapon in hand" / "has out his sword": the
+  reader never said "sword: out" for the child. Its check compares the shield hand's fingers with a reference; at
+  22:03:41 (the earlier run, right after slingshot shots) it had "learned" work/bridge/shield_grip_R_child_live.json
+  from an attack - the tool-holding hand, up to 28 deg off the remake's Wait_Sword_Shield reference on 5 of 15 joints -
+  and used it for good, so child Link's sword never counted as out. (At 22:01:57, before it, the draw worked.)
+- The file set aside (shield_grip_R_child_live.json.bad-20261128): the remake's reference is used again. Learning now
+  only takes an attack pose within 20 deg of the reference (GRIP_LEARN_MAX), else logs "attack pose not learned ...
+  (a tool in hand?)". Reader restarted; no DLL change. Not tested in game.
+
+## 2026-11-28 ~22:50 - Falling off ledges; hammer back the right way round; child hair thinner, blond lashes; ocarina menu
+- User: "link is unable to fall in skyrim", "the hammer animation is still playing backwards", "dpad brings up the
+  ocarina song menu ... its not getting my controller button inputs when the menu comes up", "child links hair ...
+  needs a bit more tuning so its as thin as adult links", "childs links eyelashes dont match his hair color".
+- Falling: the follow step refused any drop deeper than MaxStepDown (kNoGround) and slid Link along every edge (only
+  the Hover Boots ever let him off). plugin.cpp: with ground within 6000 units below (not swimming), the step is taken
+  at his height and g_fall drops him under gravity (1500 u/s^2) each OoT frame until the ground; a step finding ground
+  within reach while falling doesn't snap him down (gravity does), the ground coming up to him lands him; over the void
+  the edge still holds. Logs "fall: Link steps off a ledge, N units" / "fall: landed (N units down)". No fall damage.
+- Hammer: the ~21:40 half turn was wrong. FK of the two-handed slam the hammer swings with (Player_Adult_02
+  LSword_Attack_Vertical1; archive 03 holds the one-handed Sword_* set) brings the head (+Z) onto the ground 1.9 m in
+  front of Link, the turned head under his feet ("playing backwards"). local_rotate removed (exporter + table); the
+  right hand now grips the handle at -0.22 just above the pommel knob (model z -0.33..1.45), wrist turn as the remake's
+  - neither the +0.66 pull (the twist) nor the turn.
+- Child hair: three adult strip copies per card (the middle one mirrored, its normal too), no extra fullness (x1).
+  Eyelashes: the child's Mt_Eyelashes_01/02/03 were neutral grey (~0.36); recoloured to the brows' colour x0.85,
+  their light/dark kept (make_child_hair.py). Render: work/overhaul/renders/child_hair_v5.png.
+- Ocarina: the lock-on session (owner of ocarina.inl) is no longer running. 22:27 log: no pad hold while OoT's ocarina
+  was out (reader: no "holding OoT's input" then; ocarina.inl WantsPad is false for OoT's own ocarina; the Skyrim
+  plugin never sets kStickTurn), and OoT took the buttons (B ended it with a spin attack) - so OoT got the input but
+  its song menu didn't react. Suspected: OoT's UI menus only read the pad while its own window is focused. Asked the
+  user to try the menu with OoT's window focused before building anything on it.
+- Deployed (Skyrim closed): DLL 06B01513 (.before-fall; DLL+PDB in work/crash_builds), model table
+  (.before-hammerback), child Mt_Hairs_d/_n + Mt_Eyelashes_0x_d in both child mods (.before-hair5). Not tested in game.
+
+## 2026-11-28 ~23:40 - Age switch watchdog, cliff-edge falls, hammer slid onto both hands, child stands to guard, swim face
+- User (after a test): song lock must stay; "slingshot not fully lined up with young links hands"; "weird eye thing
+  happens when young link starts swimming"; "young link still doing that crouch/duck thing instead of holding up his
+  shield"; "Hammer is back to twisting links arm"; "link is still unable to fall from certain distances, especially
+  when jumping"; "when switching back to adult link the model didnt switch in skyrim, the base skyrim model appeared
+  with young link voicelines"; "child link is still using the bow animation for the boomerang and deku stick, the
+  boomerang also doesnt show in links hand when being held".
+- Age switch to adult (22:56:40): the reader swapped gear, sent the toggle (accepted, HyruleField_Adult), found adult
+  Link's pose and published the adult names (checked live afterwards: 327 names, all equal to OoTBridgeJoints.txt);
+  the plugin logged "OoT model hidden (no live pose)" and never "OoT Link is an adult now" - its names branch never
+  ran (no "brain's joint names" line). Cause not found. Now: every names read is logged ("pose names <id>: child /
+  adult / neither"), and while following with no Link model (or names not fitting the pose) for 2 s the names are
+  read and judged again (up to 5 times per episode). A SkyrimSE-only crash followed at 22:57:22 (no plugin frames).
+- Falls: CheckStep's wall rays ran from Link's height down toward the lower ground ahead and clipped the ledge's own
+  edge, so drops within MaxStepDown read as walls; going down they now stay level (rayTo = max(aheadZ, rayFrom)).
+- Hammer: no arm IK at all; the model slides 0.36 m down the left hand's grip (local translate z -0.36 m) so the
+  remake's own right hand (Weapon_R at z -0.61, past the pommel end at -0.33) lands on the handle near the pommel.
+- Child guard: Child_LockOn_Wait_ShieldGuard (the remake's standing lock-on shield guard, Player_Child_02, 240 f)
+  baked and played full body over OoT's crouch (was Child_Guard_Crouch). .bin 23 clips, checked: 0 bytes left over.
+- Swim face: swim::Overlay skips face bones (Face_Root, Eyeball, Eyebrow, Eyelid, Mouth_Root, Cheek, Lip, Nose, Teeth,
+  Tongue, Ph_ ones) for adult clips on child Link (the blink overlay excepted).
+- Boomerang in hand: g_boomOut was never set (only the flight window showed it); now true while RT holds it.
+- Not done: slingshot alignment and the child "bow animation" with boomerang / Deku Stick (no bow clip is played for
+  child Link; asked for a screenshot); OoT's ocarina menu input (song lock stays; next idea needed).
+- Deployed (Skyrim closed): DLL 764B0D22 (.before-agewatch; DLL+PDB in work/crash_builds), .bin 517F233E
+  (.before-guardstand). Not tested.
+
+## 2026-11-28 ~23:55 - Biggoron Sword with a Skyrim two-hander; ocarina and slingshot findings
+- User: "well get on to fixing" (open: ocarina input, slingshot alignment, child "bow animation", and from round 13
+  "Link should use biggoron sword animations when 2 handed weapons are equipped").
+- Biggoron: OoT picks its sword animations from PlayerStatus.EquipWeapon. Reader: new host request "equip <sword>"
+  (ItemWatch._equip_sword: Kokiri / Master / Biggoron, owned per IsGet.<name>, usable at Link's age, String64 written
+  value + copy, tag checked, read back; ack through the request block). Plugin: itemmenu::RequestEquip; item_tools
+  BiggoronTick - adult, following: Skyrim right hand two-handed sword/axe -> Weapon_Sword_Biggoron, one-handed melee ->
+  Weapon_Sword_Master; one request per change, a refusal not repeated until the weapon changes. Whether OoT applies a
+  changed EquipWeapon at once or at its next sword draw/scene load is not known yet.
+- Ocarina: OoT got the buttons (B put the ocarina away, a spin attack followed) but no note; longshot_options.ini has
+  pad_note_l/r/a/y/x = -1 and key_note_* = 0,0 (as unbound extras like pad_sprint). Left to the user (Longshot settings
+  are theirs); the song lock stays.
+- Slingshot: the remake's own data (Player_Child EquipmentUserParam BowEquippedBoneName = Weapon_R, BowDrawn offsets 0;
+  Weapon_Range_SlingShot BowParam DrawTrans/RotateOffset 0, OwnerBoneName Weapon_L chased by SelfBoneName Ph_Belt,
+  BindStartDistance 0.3, BindChaseFrame 5) is what the bridge does; read with a small BYML v7 reader (oead stops at
+  older versions; scratchpad byml_dump.py).
+- Deployed (Skyrim closed): DLL 70D542DC (.before-biggoron; DLL+PDB in work/crash_builds). The reader must be
+  restarted for "equip" (the running one is in the user's own terminal tab). Not tested.
+
+## 2026-11-29 ~00:10 - Child Deku Stick held like the sword; boomerang charge overlay off
+- User (screenshot again): "child link is still using the bow animation for the boomerang and deku stick" - the stick
+  standing upright in both hands in front of his chest.
+- FK of the remake's child holds (work/child_holds.json): Pose_DekuStick / Wait_DekuStick = both hands together at
+  chest height, Weapon_L +Z straight up - the remake's own stick hold, which OoT plays (the bridge added nothing).
+  Pose_Sword / Wait_Sword = left hand at his side, +Z forward (one-handed, as in the original OoT).
+- item_models StickHoldOverlay: Child_Pose_Sword (baked; .bin 24 clips, checked 0 bytes over) on his upper body while
+  the Deku Stick is out, off for 0.7 s after each OoT swing (actionSeq) so his stick attacks stay OoT's own.
+- BoomerangAimOverlay off: its Child_Boomerang_Charge_ShieldGuard (shield arm thrust out, throwing arm back) is the
+  bow-like stance; OoT plays its own Boomerang_St / Charge / Throw while RT holds the boomerang.
+- Deployed (Skyrim closed): DLL (.before-stickhold; DLL+PDB in work/crash_builds), .bin (.before-stickhold). Not tested.
+
+## 2026-11-29 ~00:30 - Falls that snapped; Skyrim crash after age switches; Longshot black screen; ocarina
+- User: "longshot black screen when swapping to young link", "still not falling from certain heights link just
+  instantly appears below the fall", "ocarina still not working in skyrim", "GOOD JOB HAMMER FINALLY FIXED".
+- Falls: the "falling: no snap" branch added at ~22:50 sat behind the plain kOk branch and never ran, and any drop
+  within MaxStepDown (300 units) was a plain step - Link snapped down, beyond the shown position's 150-unit easing.
+  Now, after the slide fallback: an accepted step dropping more than kFallStartDrop (40 units; stairs ~20) starts
+  g_fall at his height; while falling no step snaps him down (gravity does) and ground level with or above lands him.
+  Covers walking/jumping off edges, slides onto lower ground and the Hover Boots running out.
+- Skyrim crash 23:33:52 = 22:57:22's (SkyrimSE.exe+0x199FC3, a null object's +0x1F8; address library ids 13129 <-
+  106339 <- 19729 <- 37178 ... 15973, none named in CommonLib, none of our code on the stack), both 40-47 s after an
+  age switch. The old Link model was released 90 frames after the switch; it is now kept for the session.
+- Longshot black screen (23:33:05 to young): reader side normal - gear swap read back, toggle accepted, child map
+  loaded (loading=False, event=False), OoT's frames advancing and Link idle at the spawn, Longshot presenting 60 fps
+  (its log ends with a ReShade crash on exit only). The 22:45 switch, same path, was fine. Cause not found.
+- Ocarina: ocarina out 18 s (reader "OoT's ocarina out" / "put away"), no song came through the song lock; Longshot's
+  pad_note_* / key_note_* still -1 / 0,0. Not changed (Longshot settings are the user's).
+- Deployed (Skyrim closed): DLL 6B62B234 (.before-fall2; DLL+PDB in work/crash_builds). Not tested.
+
+## 2026-11-29 ~00:40 - Longshot's ocarina note buttons set (user asked)
+- User: "can you set the ocarina buttons in longshot for me" (overrides the standing "don't change Longshot's
+  settings" rule for this change). Longshot closed; longshot_options.ini backed up (.before-notes); pad_note_a/x/y/l/r
+  were -1, now the same pad buttons as the game's A/X/Y/L/R (pad_a=1, pad_x=3, pad_y=2, pad_l=9, pad_r=10). Keyboard
+  note keys left unset. Not tested.
+
+## 2026-11-28 ~24:00 - Navi: her voice every time, and the hint button closes her window
+- User: "navi sometimes doesnt play a voiceline, also i cannot close navi's dialogue window manually i have to wait for
+  it to fade out". The one logged request (23:52, "mq.unbound") showed no voice warning.
+- Voice: Voice() picked a random number 00..09 for a group though only Attention00-04 exist, and PlayFile blacklisted
+  a clip for the session after one failed play. Now the clips are listed once from Data\Sound\oot\navi (group ->
+  names on disk), one is picked among those, the others are tried if it fails, nothing is blacklisted, each play is
+  logged ("navi hints: voice Attention03") and a failed one warned.
+- Closing: on the last page, fully typed, the hint button now closes the window (logged "closed with the hint
+  button"); the press after that gives the next hint. While typing it still shows the page / turns it. INI comment and
+  docs/NAVI.md updated (repo and deployed INI).
+- Deployed (Skyrim closed): DLL F665F519 (DLL+PDB in work/crash_builds). Not tested in game.
+
+## 2026-11-29 ~01:00 - Deku Stick, tool sounds, seeds, curved boomerang, bridge falls, water current
+
+- Deku Stick: the sword button now swings it in Skyrim (whoosh, hit 250 ms later; OoT's stick swing never lit the sword hitbox).
+- Tool sounds from the remake (mod/sound/oot/items, 13 wavs via tools/make_drop_sounds.py): bow draw/release, hammer swing/ground hit, slingshot charge/release, stick whooshes.
+- Slingshot seeds: 1800 -> 3000 u/s, drawn at scale 1.2.
+- Boomerang: curved flight (quadratic bezier, out to Link's right, back on the other side); aim pose Child_Boomerang_Charge instead of the bow. Hits: creatures (not ActorTypeNPC, not boss, not giant-sized) are paralyzed with a light hit; people, bosses and giants take a harder hit and flinch (user's choice, 2026-11-29).
+- Child shield guard overlay is upper body only, so he walks/jumps/dodges with the shield up.
+- Falls: no instant landing at the same height (floating off bridges); the fall only ends on ground at or above Link.
+- Swimming: water current zones (ExtraWaterCurrentZoneData.linearVelocity, capped 400 u/s) drift Link through the swim step check.
+- Deployed DLL 735b558d470f, OoTBridgeLinkAnims.bin (25 clips), sound/oot/items; backup work/deploy_backups/20261129-000019.
+
+## 2026-11-29 ~00:10 - Ocarina: the note bindings came after the last Skyrim test
+- User: notes play in OoT itself. Timeline: Skyrim's last log 23:52, longshot_options.ini note bindings written 23:53,
+  so "ocarina still not working in skyrim" was from before the notes were bound; not retested from Skyrim yet.
+- ocarina.inl OnInput: while OoT's ocarina is out (kOcarinaOut), gamepad buttons stop at the ocarina, so the bridge's
+  own handlers (lock-on, Navi's hint, tools) don't act on note presses. OoT still reads the pad itself.
+- Deployed (Skyrim closed): DLL 43a923f7f742 (DLL+PDB in work/crash_builds). Not tested.
+
+## 2026-11-29 ~00:15 - The ocarina in Link's hands
+- User: "will the ocarina appear in links hands in skyrim when i press the dpad button? last time it wasnt" - the bridge
+  had no ocarina model at all.
+- tools/export_item_nifs.py: ocarina_fairy (Item_Ocarina_Fairy) and ocarina_time (Item_Ocarina_Time), rigid on their
+  Skl_Root, on Weapon_L with model frame = joint frame. FK of the remake's Ocarina_Child_StartWait (Player_Child.anim):
+  on Weapon_L the mouthpiece (+Y) is 4 cm from Lip_Up, the other hand on its far end; on Weapon_R 6 cm off to his
+  right. Weapon_L is also the remake's SubToolEquippedBoneName. The adult's pose not checked.
+  Re-ran export_hook_parts / export_sling_nif after it; the model table only gained the two ocarinas.
+- item_models.inl: shown while ootocarina::InHands() (OoT's ocarina out, or ours); the Ocarina of Time when OoT's d-pad
+  ocarina is 2, else the Fairy Ocarina. OoT's own playing pose holds it.
+- Deployed (Skyrim closed): DLL db2c88bde3a4, OoTBridgeItemModels.json, meshes/textures oot/items/ocarina_*. Not tested.
+
+## 2026-11-29 - Navi: hints from the tracked quest, and the remake's HUD Navi icon
+- User: "can you make navi hints based on your selected quest in your quest log, if not in a dungeon puzzle" and
+  "change the navi UI icon to an actual icon of navi instead of just the letters typed out".
+- Quest log (navi_hints.inl AddQuestLog): the quest = the owner of the newest PlayerCharacter objective instance that
+  is kDisplayed and whose quest IsActive() (tracked in the journal); each of its shown objectives is one hint line:
+  the objective's NNAM text (<Alias=...> -> the alias ref's display name via GetAliasedRef, else the alias name split;
+  <Global=...> -> the global's value; "(Optional)" -> questLog.optional) plus where its marker points: each target's
+  alias ref, outdoors in Link's worldspace itself, else the worldLocMarker of its location or a parent -> compass
+  direction + distance (70 units = 1 m; under ~20 m "really close"); Link indoors -> "It's in <location>". Score 950
+  (first) - in a location with LocTypeDungeon at depth 0-1 290 (after the dungeon's own >= 300 hints, before the
+  generic ones), in combat at most 350; the hint files' hints for that quest move to just after it. No engine calls
+  beyond CommonLib's inline ones (GetAliasedRef reads refAliasMap). Wording: a "questLog" object (text, target,
+  targetNoWhere, targetInside, targetHere, optional, voice) in any hint file, later keys win; defaults in
+  00_General.json. INI [Navi] NaviQuestHints=1. NaviHintDebug logs the tracked quest.
+- Icon: the remake's HUDNaviIcon pieces (exported/UI_Common: Sh, Body_Sh, Body, Flare_00 glow, Flare_01 rays,
+  Flare_02 ring) -> new tools/make_navi_icon.py -> textures/oot/hud/navi_icon.dds (768x128, premultiplied; build_assets
+  s_sprites runs it). The "wants to talk" prompt is the icon (talk-colour glow, rays turning, bobbing, D-pad arrow)
+  and her window's name tag is the icon (idle-colour glow). Composite checked offline: an additive glow over the body
+  washed the wings out, so glow/rays stay behind her. Without the DDS the old text tags are drawn.
+  Also seen in exported/UI_Common: MessageWindowNaviBase/Glow (Navi's own message window, white, tinted at runtime -
+  colours unknown, not used yet) and BalloonWindowNavi.
+- Deployed (Skyrim closed): DLL FFD30160 (DLL+PDB in work/crash_builds), navi_icon.dds, 00_General.json
+  (.before-questlog), NaviQuestHints merged into the deployed INI. Not tested in game.
+
+## 2026-11-29 ~01:00 - Cutting grass with the sword, with OoT drops
+- User: "can you work on making a system in skyrim that lets me cut grass with melee attacks and it would have the
+  chance to uncover pickups like hearts".
+- New src/grass_cut.inl (ootgrass), follow mode only (the pickups are oot_drops.inl's, hung under Link's root). Runs on
+  OoT's attack hitbox going live (plugin.cpp hitSeq -> ootgrass::OnHitbox, queued to ootgrass::Tick after
+  ootdrops::Tick): sword slash/stab/jump/spin and the tools' swings (Deku Stick, hammer); not while the bow is busy.
+  Reach as OoTSwordHit: SwordReach within SwordArc in front, SpinReach all around.
+  - Placed plants: TES::ForEachReferenceInRange; STAT/TREE/FLOR/MSTT whose model path has a plant word (grass, shrub,
+    bush, fern, weed, reed, cattail, thistle, groundcover, undergrowth, bramble, nettle, heather, clover, sedge, brush)
+    and no skip word (rock, mushroom, nirnroot, stump, trunk, log, branch, root, ivy, vine, cliff...), widest bound <=
+    GrassMaxSize; cached per base form; the first 60 cuttable models are logged ("grass: cuttable"), and swings that cut
+    nothing log the non-grass models in reach (for GrassWords). Cut = Get3D()->SetAppCulled(true) (not saved); a
+    harvestable one (TESProduceForm, not kHarvested) is harvested first via ActivateRef(player) unless
+    IsCrimeToActivate (owned crops are left uncut). Regrow: the cell reloads (Get3D changes), or GrassRegrowSeconds
+    later with Link GrassRegrowDistance away; follow off puts every plant back.
+  - Landscape grass can't be hidden (instanced per cell, no per-blade object; a generation hook a la Grass Control
+    would also miss precached grass): with LandGrass=1, 3 points across the slash (8 for a spin) at 0.7 x reach whose
+    TES::GetLandTexture has a grass list are "cut" once per 2 m patch (until regrow) - leaves fly and one roll on the
+    "land grass" table per swing. The blades stay.
+  - Effects: the remake's Obj_Plant_Grass_A_02_fracture split into its 20 leaf clumps (tools/export_drop_nifs.py
+    grass_bits(): connected triangles on welded positions, each a shape bitNN centred on itself, two-sided) ->
+    drop_grass_bits.nif, flung out/up, tumbling, fluttering down (fall capped 110 u/s), shrinking out at 1.6 s;
+    Obj_Plant_Grass_A_03 -> drop_grass_stub.nif, the ring of leaves left where a plant stood (GrassStubs);
+    sounds SE_Obj_PlandGrass_Vanish00-02 (+ Shake01/02 extracted, unused) from bank Obj_Plant_Grass_A_01
+    (tools/make_drop_sounds.py). export_item_nifs.write_nif gained two_sided=.
+  - Drop tables (oot_drops.inl Source kGrass / kLandGrass): grass nothing 50, flexible 18, green 17, heart 8, ammo 4,
+    blue 3 (each plant rolls); land grass nothing 84, flexible 7, green 6, heart 3 (once per swing). Flexible = OoT's
+    rule (heart at <= 5 hearts of health...), so a hurt Link finds hearts more.
+  - export_drop_nifs.py with a key filter now merges into the model table's "drops" instead of replacing it.
+- INI [Grass]: GrassCutting, LandGrass, GrassStubs, GrassHarvest, GrassRegrowSeconds=300, GrassRegrowDistance=1500,
+  GrassMaxSize=450, GrassWords=, GrassSkipWords=.
+- Deployed (Skyrim closed): DLL F9B059F2 (DLL+PDB in work/crash_builds), drop_grass_bits/stub.nif + textures, the
+  grass WAVs, OoTBridgeItemModels.json; [Grass] appended to the deployed INI (its other settings left as they were).
+  Built clean; not tested in game.
+
+## 2026-11-29 - Navi: stage-by-stage quest hints for Skyrim
+- User: "can you generate some hints for the quests in skyrim, it should also work by quest stage, not just the quest
+  in general".
+- Stage data read from the user's Skyrim.esm: every QUST's INDX stages with their journal entries (CNAM ->
+  skyrim_english.dlstrings from Skyrim - Interface.bsa, QSDT bit 1 = completes) and objectives (NNAM). New
+  15_SkyrimQuests.json: 147 hints over 54 quests - main quest MQ101-MQ305 (+ MQ105Ustengrav), Companions C00-C06,
+  College MG01-MG05/MG07/MG08, Thieves Guild TG00-TG09 (TG08A/B), Dark Brotherhood DB01-DB11 - each from a journal
+  stage up to just before the next one (checked: no gaps, no overlaps per quest; check_navi_hints: 271 hints across
+  the files, 0 problems; place facts in the texts checked against the LCTN parents). The whole-quest mq.*/guild.*
+  hints left 10_Skyrim.json (mq.bleakfalls.here, place + quest, stays).
+- navi_hints.inl: a quest condition with only stages now means the running quest (running defaults to true unless
+  "running" or "completed" is given); stage-limited quest hints score +50 over whole-quest ones, and for the tracked
+  quest they sit right after the quest-log hint, before its whole-quest hints. docs/NAVI.md: stage hints section.
+- Deployed (Skyrim closed): DLL 04B51042 (DLL+PDB in work/crash_builds), 10_Skyrim.json (.before-stages),
+  15_SkyrimQuests.json. Not tested in game.
+
+## 2026-11-29 ~00:55 - Navi is a light source (glow layers + a real point light)
+- User: "redesign how navi looks in skyrim, she should be a light source like in oot, she looks very flat".
+- tools/export_navi_nif.py: the single lighting-shader glow quad is gone; her light is now unlit additive
+  BSEffectShaderProperty layers: Navi_Fur (her fur shell back, unskinned under Head, x1.25, the remake's fur noise
+  Mt_Body_Npc_Navi2_Alb, falloff faint face-on / bright at the rim), and under NaviHalo (billboarded) Navi_Core (white-hot,
+  0.075 m, 0.05 m toward the camera), Navi_Glow (0.2 m), Navi_Aura (0.55 m, soft effect depth 25), NaviFlare/Navi_Flare
+  (four-point star glint, 0.34 m). Generated textures navi_core/glow/aura/flare/fur_d.dds (one per layer so no effect
+  material is shared). Body emissive 2.0 (was 1.2), wings 0.5 (was 0.35).
+- export_nayru_nif.fix_effect_shader now fixes every effect shader block (any texture path length: prefixed when the
+  source texture's sized string starts 40 bytes in); 5 blocks fixed in navi.nif, fields read back right.
+- plugin NaviFrame: tints every layer each frame (BSEffectShaderMaterial baseColor; core 80% white, glint 45%, fur 20%;
+  body emissive 55% white), breathes them (two sines, halo scale +-), spins/twinkles the glint; NaviLightFrame hangs an
+  NiPointLight under her node (world scale 1) registered with shadowSceneNode[0] (dynamic, no shadow, neverFades),
+  colour = her colour (lit red over enemies), re-registered if the scene dropped it (checked each second), removed in
+  HideNavi. Log "navi: light on/off", "navi: model built ... N light layers, glint yes".
+- INI [LockOn] NaviLight=1, NaviLightRadius=320, NaviLightStrength=1.3, NaviGlow=1.0, NaviPulse=1.0.
+- Deployed (Skyrim closed): DLL E608BE99 (DLL+PDB in work/crash_builds; built from the shared tree, so it carries the
+  other sessions' edits as of 00:48; the Navi-hints session deployed the same build at 00:48:50, so the DLL's
+  .before-navilight is this build too - the DLL from before it is F9B059F2 in work/crash_builds), navi.nif + navi textures (.before-navilight for nif/glow), INI keys
+  merged into the deployed INI (.before-navilight). Built clean; not tested in game.
+
+## 2026-11-29 ~01:00 - Round 15: tool clips, ocarina notes, nocked arrow back, shield vs projectiles, feet on slopes, bombs past edges, Biggoron request
+- User (after the 00:12-00:30 run): boomerang throw "still shoot a bow"; ocarina "inputs are still not being tracked in
+  skyrim"; child Deku Nuts have no animation; nocked arrows gone, no bow draw sound; the shield only blocks melee; small
+  drops still don't fall; floating on some ground (screenshot: a sloping rock); no Biggoron Sword with a two-hander;
+  black holes in the sleeves in motion; then "bombs have no sense of edges either"; "use the xbox layout".
+- Clips: Child_Boomerang_Throw / _Catch / Child_DekuNut_Throw baked (work/link_child_anims.json + bake_link_anims.py;
+  .bin 28 clips, checked 0 bytes over). itemtools::PlayChildShot at the throw, the catch and a child Deku Nut;
+  item_models ChildShotOverlay plays them over the upper body.
+- RT race: the Deku Nut press 0.3 s after the pick read the old RT (SlingShot) - the reader answers before its item
+  block catches up - and opened the slingshot (its bow-like stance). itemmenu::RtJustPut (1.5 s) wins over the block.
+- Ocarina: Longshot reads the pad itself in the background (B and swings reach OoT). The remake's OcarinaKeyAssign
+  caption icons ([1:4:14][1:4:15][1:4:0d][1:4:28][1:4:0a]; font unscrambled, XOR a6018502) read as L R Y X A
+  (0x14/0x15 L/R, 0x0a A, 0x0d Y, 0x28 the put-away button = X; an inference: the icon enum table wasn't found), in
+  Longshot's positional pad = Xbox LB RB X Y B for low D, F, A, B, high D. ocarina.inl: while OoT's ocarina is out
+  those presses go onto our staff, and a learned song on them goes on here at once (OoT's song-lock report then finds
+  it going and is skipped). INI [Ocarina] OoTNoteButtons=LB,RB,X,Y,B (repo + deployed INI) to correct the order.
+- Nocked arrow: my 00:08 export_item_nifs.py run rewrote OoTBridgeItemModels.json without export_drop_nifs.py's
+  "nocked_arrow" key (only "items" was compared), so the Steel Arrow fallback was shown with 6 of 7 shapes hidden.
+  export_drop_nifs.py re-run: nocked_arrow back (drops also gained grass_stub/grass_bits from the grass session).
+- Bow draw sound: it sat on the old kDrawing path the RT bow never enters; now on the RT press with the bow.
+- Shield: ShieldStopProjectiles while the block is up - arrows, missiles, flames, cones, beams, grenades within 220
+  units, in front (75 deg), coming at Link and not his: Projectile::Kill.
+- Ground: footplant (plugin.cpp, after the pose) - ground under each foot vs the root; the model goes down to the lower
+  foot (<= 45 u, up 15) and the other leg is bent onto its ground (two-bone IK Leg_1/Leg_2, foot keeps its world turn);
+  off while falling, jumping, swimming, climbing. kFallStartDrop 40 -> 26.
+- Bombs: GroundZ answered "no ground within 600" with the asked height, so a bomb past an edge landed on air.
+  GroundZOr (2000 u, else keeps falling) in the bomb's flight.
+- Biggoron: requestValue is char[24]; "equip Weapon_Sword_Biggoron" (27) arrived cut and was refused silently (the save
+  has IsGet.Weapon_Sword_Biggoron = 1). The host sends "equip Biggoron"; the reader adds Weapon_Sword_ (or matches a
+  cut full name) and logs a refusal. Needs the reader restarted.
+- Crash 00:30:46 = the 22:57 / 23:33 one: SkyrimSE+0x199FC3 is a BSSpinLock guard (id 13129) on a null object's +0x1F8
+  lock, from id 106339 <- 19729 ...; none of ours on the stack; this time 12 min after the last age switch. Not solved.
+- Sleeves: the shapes are already double-sided (flags2 0x8011); Skyrim lights a back face like its front, so inner
+  sleeve faces show near black when the cloth opens - a guess, screenshot asked for before rebuilding the model.
+- Four other sessions (UI redesign, grass cutting, Navi light, Navi hints) work in the same tree; this build carries
+  their current source. Deployed (Skyrim closed): DLL 53ffb443004e (DLL+PDB in work/crash_builds), .bin, model table,
+  backups *.before-round15. Not tested.
+
+## 2026-11-29 ~01:10 - Shield: physical projectiles only, stamina per block
+- User: "shield should not stop spells and dragon breath, that should be exclusive to the mirror shield when we add that
+  in, when it blocks stuff like arrows it should drain stamina also".
+- ShieldStopProjectiles: arrows / bolts and thrown missiles / grenades that carry no spell (rt.spell null); flames,
+  cones, beams and spell missiles pass (for the Mirror Shield later). Each stop costs 10 + 0.5 x the shot's damage in
+  stamina (DamageActorValue); without that much the arrow gets through. A stopped projectile is charged once (2 s
+  memory by form ID).
+- Deployed (Skyrim closed): DLL 476f1d665274 (DLL+PDB in work/crash_builds). Not tested.
+
+## 2026-11-29 ~01:05 - Skyrim horses ridden like Epona
+- User: "can you work on making horses work like how epona does in the oot remake when follow mode is on in skyrim".
+- New src/epona_ride.inl (namespace epona), included in plugin.cpp's riding block; FollowTick's mounted branch tries
+  epona::Tick first and keeps the 11-27 RideTick (OoT Link's steps steer) when no XInput pad is connected or EponaRide=0.
+  - Left stick read straight from XInput (OoT keeps the pad): x turns the horse (SetHeading, EponaTurnDeg at full
+    stick, x0.8 at canter, x0.6 galloping), y is her pace into PlayerControls moveInputVec, eased (EponaAccel up,
+    EponaDecel down, twice that reining in); sideways alone walks her round; stick back from a stand backs up
+    (EponaBackPace). Slack reins while the item menu / ocarina / magic menu / a Skyrim menu has the pad.
+  - A (activate path, now checked before OoT's own prompt while mounted): moving = spend a carrot, ActionSprintStart for
+    EponaSpurSeconds (more spurs carry it on, capped at two lengths), horse stamina held full meanwhile; at a stand =
+    engine dismount. No carrots: nothing. Carrots grow back one per EponaCarrotRefill s, EponaRefillDelay s after the
+    last spur. HUD A label "Faster" / "Get off".
+  - Carrot gauge, top centre (oot_hud.inl calls epona::DrawCarrots): textures\oot\hud\carrots.dds from the remake's
+    HorseGaugeIcon_00 / Base / Outline / Sh (tools/make_horse_hud.py, in build_assets' sprites step); a carrot pops when
+    spent or regrown.
+  - Auto jump at pace > 0.7: low ray at +45 hits 40+ u ahead, +165 clear past it, its top 40..140 u, ground 110 u past
+    the face lower than the top less 30 (fence / rail / log, not a hillside). AACT ActionJump looked up by editor ID,
+    run on the horse, else the rider; 1.5 s apart.
+  - Camera: in the kMount camera state, freeRotation.x eased to 0 (behind her) while she moves (EponaCamera).
+  - Voices (tools/make_link_voices.py): horse_spur = Vo_PlAdult_HorseSpurs_*, horse_ride, horse_getoff; the horse's own
+    horse_neigh (SE_HorseCmn_Vo_Neigh_00, SE_Horse_Neigh_00; every third spur, 0.55 s after "Hyah!") and horse_excite
+    (WaitExcite, every other jump), written for both ages. Child Link has no horse lines (silent spur).
+  - sneak.inl counts Epona riding as riding.
+- INI [Epona] (repo + deployed). Deployed (Skyrim closed): DLL cb7eb9086ff4 (DLL+PDB in work/crash_builds),
+  carrots.dds, 15 horse WAVs, OoTBridgeVoices.txt; backups *.before-epona. Built clean; NOT tested in game. Unverified:
+  moveInputVec / SetHeading driving a ridden horse (the old steering relied on the same, also untested), ActionJump on
+  a ridden horse, freeRotation in HorseCameraState. Log lines start "epona:".
+- Left out: horseback archery (the bow tool is off while seated/mounted and A puts the bow away, which clashes with the
+  spur), Z-targeting on horseback.
+
+## 2026-11-29 ~01:30 - Sprint speed + stamina; sneak: no first person, a walk under the crouch
+- User: "when sprinting in oot it doesnt feel like im sprinting very fast in skyrim, can you fix that and add a stamina
+  cost when sprinting in skyrim"; then "fix sneak, the animation is still bad and it forces me into first person
+  because of the button binding".
+- Sprint (new src/sprint.inl): the log has OoT's run at 5.4-5.8 m/s and its B-sprint at only 6.1-6.8 (~1.2x), while
+  Skyrim's sprint is ~1.5x its run. While B (SprintButton 0x2000, XInput) is held, Link moves >= 0.6 x RunSpeed, OoT
+  has the pad and nothing else wants it (not in an event, swimming, sneaking, seated, riding), follow steps are
+  SprintBoost (1.35) x OoT's and Skyrim Stamina drains SprintStaminaPerSecond (10) with its regen held (1 s after).
+  At 0 stamina: winded, OoT's pace until B is let go (regen delay 2 s). Log lines "sprint:". INI keys repo + deployed.
+- First person: Skyrim's pad binds Toggle POV to R3 (= Link's sneak), and the camera states (third person, first
+  person, horse) take Toggle POV themselves, around the TogglePOVHandler hook. New CameraStateHook refuses a gamepad
+  Toggle POV in those states while OoT has the pad; backstop: following with OoT on the pad, first person is forced
+  back to third (log "camera: Skyrim went first person").
+- Sneak pose: OoT kept its run cycle while Skyrim moved Link at 0.5 of its pace, so the legs ran in place under the
+  crouch. New host flag kSneakWalk (protocol.h, bit 4): the reader's StickTurn thread then feeds OoT the left stick
+  capped to 0.4 (a walk), unturned unless kStickTurn too; with the reader confirming (guest status kStickTurned) sneak
+  steps are 1:1 with OoT's walk, else the old 0.5. Crouch 0.18 of the leg (was 0.14) now that the legs walk.
+  The reader must be restarted for the walk cap.
+- Built clean; deployed (Skyrim closed): DLL 9aede16846a9 (DLL+PDB in work/crash_builds), backups *.before-sprint
+  (DLL and INI). Includes the other sessions' current source. NOT tested in game. Unverified: PlayerCamera asking the
+  state's CanProcess before Toggle POV (the backstop covers it if not); OoT's walk threshold at stick 0.4.
+
+## 2026-11-29 ~01:10 - UI redesigned as the remake's (HUD, Items screen, Thu'um tab); classic hearts
+- User: "completely redesign the UI you made to resemble the oot remake even more", with screenshots of the remake's
+  HUD and its Items / Equipment / Collection screens; then "i want the hearts from the classic hearts mod in the mod
+  folder instead of the hearts currently implemented".
+- Reference data: the remake's layouts (romfs UI/Layout2Archive/Common.blarc = SARC of "BFFH" Layout2 files,
+  Nintendo.Ui.ResModels.LayoutResData). Pane records decoded far enough for geometry: array table at +0x118 (names,
+  pointers, hashes, count), pane = rot[4] scale[2] trans[3] (y up, 3840x2160 canvas, centre origin) sibling parent
+  w h ... flags. PaItemMenu_00: 24 Pa_ItemIcon_NN cells (PaItemMenuBtn_00 parts, ItemPattern picks the shape anim);
+  positions match the screenshot except the hammer and the arrow bars (moved by the pattern anim; taken from the
+  screenshot). PaItemMenuBtn_00 uses MenuBtnBase/Line/Equip/CursorLine/CursorGlow_00..13. The cursor textures are
+  filled masks (the line is cut in a shader): the ring is made by subtracting the shape.
+- New tools/make_oot_menu.py (in build_assets' sprites step): menu.dds (cells idle/gold/cursor, MenuBgA_00's Items
+  section, MenuHeader_00, tabs, glyphs, NinDev-NumberDeco digits, HUD's SelectEquipBase / SelectItemBase / MpGauge /
+  Navi), menu_icons.dds (icons 256 px, *_PouchIcon poses for cells), OoTBridgeMenuUI.txt (sprites, cells, layout
+  numbers), OoTBridgeMenuText.txt (names and captions from Mals ActorMsg/PouchContent.msbt). --preview writes
+  work/ui/menu_preview.png and hud_preview.png.
+- New src/menu_ui.inl: the menu frame (header with small hearts, magic, tabs, rupees), Items page (cells on the remake's
+  layout, cursor moves to the nearest cell that way), Thu'um page, info panel. item_menu.inl's cursor is now a cell
+  index; Lens of Truth and the boots are no longer in the grid (the remake keeps them on d-pad up / down); the
+  trade-item and amiibo cells hold Skyrim's health / magicka potions. oot_hud.inl's Draw rewritten (Epona's carrots and
+  A word kept): magic bar, d-pad (Lens up, ocarina left, Navi right, boots down, lit while on), RT box, X box, A bar,
+  rupees for 3 s after a change. hearts_hud.inl: remake spacing (0.89 / 0.69 of a heart), DrawHeartsAt for the menu;
+  INI heart defaults 0.041 / 0.0417 / 0.031 (repo + deployed).
+- Hearts: "Classic HUD Hearts" (<game>\mods) only changes HeartW_00 in Common bntx. make_hud_hearts.py --src;
+  build_assets --hearts-mod "<mod folder>" (saved in ootr_paths.json) dumps it to exported/UI_Common_hearts.
+- Built clean; deployed (Skyrim closed): DLL, menu.dds, menu_icons.dds, hearts.dds, OoTBridgeMenuUI/Text.txt. Includes
+  the other sessions' current source. NOT seen in game yet. Log lines "menu ui:".
+
+## 2026-11-29 - Defeated enemies drop OoT pickups, weighted by what Link needs; tables by age
+- User: "add a function where a defeated enemy has a chance to drop an oot based pickups, the drop chance should be
+  weighted by your inventory (hearts wont drop if you have full hearts, magic bottles wont drop if you have full magic
+  ect.)"; then "the tables should also be slightly different for adult link and child link".
+- src/oot_drops.inl: a TESDeathEvent sink (registered with the destruction sink). A kill counts when the player, a
+  follower or a summon made it, or the dying actor was hostile to the player; not followers, not summoned creatures,
+  within EnemyDropRange (4096) of the player, once per actor (the event comes twice). Drops only while following, as
+  the other drops (the pickups hang under Link's root).
+- Tables (kEnemyTable, child / adult base weights): green 30/24, blue 8/12, red 1/3, heart 24/20, small magic 6/9,
+  large magic 2/4, arrows 0/18, Deku Seeds 14/0, Deku Nuts 10/5, Deku Stick 8/0, bombs 4/10; nothing 90 / EnemyDropRate.
+  Each weight x EnemyNeed: rupees 1; heart 0 at full health, else 0.4 + 1.6 x missing fraction; magic the same on
+  magicka (large jar only below 75%); ammo 0 unless owned, usable at Link's age and the bag not full, else
+  0.3 + 1.7 x empty fraction of the bag. Without OoT's data only adult arrows (they also give Skyrim arrows). So the
+  less Link needs, the rarer a drop. Tough enemies (level >= the player's): nothing x0.6; dragons: three picks, never
+  nothing, spread 80 units around.
+- Bag capacity: ItemSlot.pad is now ItemSlot.capacity (items.h; same size and layout): the reader writes the ammo
+  cells' bag capacity (largest bag owned, the same _cap the "add" requests clamp to); 0 = unknown, then OoT's smallest
+  bag is assumed. The reader must be restarted for it.
+- INI [Drops]: EnemyDrops=1, EnemyDropRate=1.0, EnemyDropRange=4096. Log lines "drops: <name> defeated (...)".
+
+## 2026-11-29 ~01:20 - Young Link: no two-handers, no horses
+- User: "add in some function the stops child link from equipping 2h weapons or riding horses in skyrim".
+- item_tools ChildLimitsTick (every frame while following as the child): a greatsword / battleaxe / warhammer /
+  crossbow in either hand is unequipped (ActorEquipManager::UnequipObject), and if he is mounted anyway he is taken off
+  with the engine's dismount (EngineDismount, once a second); HUD message, at most once a second.
+- plugin.cpp ActivateInFront: A on a horse as the child is refused with a HUD message.
+- Deployed (Skyrim closed): DLL dcf33a2d26a3 (DLL+PDB in work/crash_builds). Not tested.
+
+## 2026-11-29 ~01:18 - Stamina wheel (BotW / TotK / Skyward Sword) instead of Skyrim's stamina bar
+- User: "replace the skyrim stamina bar with a botw/totk/skyward sword style stamina wheel".
+- oot_hud.inl: SetSkyrimMagickaHidden also hides _root.HUDMovieBaseInstance.Stamina while the OoT HUD is up.
+  UpdateWheel (main thread): Skyrim Stamina / max; Link's head (player pos + 0.85 x height) projected with
+  WorldRootCamera (as the lock-on arrows), smoothed; shown while below full, 0.8 s after full then a 0.4 s fade;
+  "exhausted" from 0 stamina until full (red, pulsing), as BotW. DrawWheel: thick inner wheel = first 100 stamina,
+  thin outer ring = the rest (a full circle = 200 more, or all of it past that), outer empties first; 120 segments,
+  one sprite turned about the centre, the last one fading with the remainder. Layout: L hud.wheel (diameter 0.078 H,
+  0.085 H right of the head). Art: make_oot_menu.py wheel_sprites() (drawn: the remake has no wheel).
+- Built clean; deployed (Skyrim closed): DLL, menu.dds, OoTBridgeMenuUI.txt. NOT seen in game. Unverified: the HUD
+  movie's Stamina path (the log says found / NOT found on the first hide).
+
+## 2026-11-29 - Need weighting for every drop; arrow pickups: last plain arrow, max 50
+- User: yes to weighting pots / grass drops like the enemy ones; then "for arrow pickups, max arrows should be 50 and
+  when you pick up arrows it should restored whatever your last equipped arrow was, if assuming you dont find a magical
+  type arrow".
+- oot_drops.inl: EnemyNeed is now Need, used by all drops. Choose (breaks, grass): heart / small magic / firewood ammo
+  weights x Need, "nothing" unchanged (fewer drops when Link needs less); AmmoFor weights each owned ammo by Need (owns
+  none for his age: green rupee as before; all bags full: nothing); Flexible no longer gives a heart at full health
+  (it did with 5 or fewer containers). Child Link without OoT's data no longer gets seeds / nuts / sticks.
+- Arrows: WatchArrow (every frame) remembers the last plain arrow equipped: not a bolt, not non-playable, not magical
+  (projectile with an explosion: elemental / Auriel's arrows). RestoreArrow: that, else the equipped one if plain, else
+  Iron Arrows. A pickup adds up to 5 of it, never past 50 carried (kMaxArrows); if no ammo is equipped it equips them.
+  The arrow pickup's need is now Skyrim's count of that arrow vs 50 (OoT's count is held up by the reader while
+  following), also in Flexible (< 6). OoT's count still gets +5 through the reader.
+- Built clean; deployed DLL + INI comment to the MO2 mod (Skyrim closed). NOT tested in game.
+
+## 2026-11-29 - Player hitbox the size of child / adult Link while following
+- User: "make skyrim player hitbox match child/adult link when follow mode is on".
+- New src/player_hitbox.inl (hitbox::Tick every frame after MainThreadTick): while g_engaged and not seated / riding,
+  the player's refScale is set with the engine's SetScale (Papyrus SetScale's function: capsule, skeleton hit shapes,
+  reach, AI aim height; cached height cleared) so its height = LinkHeightAdult 1.68 m / LinkHeightChild 1.08 m x Scale.
+  The player's height at refScale 1 (race / NPC height x bounds) is measured when it first applies; the earlier
+  refScale is put back on follow off, seated / riding, HitboxMatchLink=0, and on kSaveGame / kPreLoadGame (a save
+  never keeps the small player). Dead: left as it is. Log: "hitbox: ..." with the capsule's scale / actorHeight, again
+  a second later (to see whether the capsule followed).
+- Link's model keeps his size: LinkModelFrame sets the root's local scale to Scale/70 / the player 3D's world scale;
+  the OoT jump lift is divided by it; PlaceGear uses Scale/70 (gear stays Skyrim's size). Navi was already compensated.
+  Side effect: with a race height other than 1.0, Link is now exactly Scale/70 too (was x race height).
+- INI [Follow]: HitboxMatchLink=1, LinkHeightAdult=1.68, LinkHeightChild=1.08.
+- Built clean; deployed DLL + the 3 INI keys to the MO2 mod (Skyrim closed; *.before-hitbox). NOT tested in game.
+  Unverified: that the capsule resizes at once (log), the third-person camera height at the smaller scale.
+- 02:15 Stamina wheel seen in game (log: stamina meter found; ran out -> red). User: "too large and too close to the
+  player": L hud.wheel diameter 0.078 -> 0.052 H, offset right of the head 0.085 -> 0.15 H (layout txt only, deployed).
+
+## 2026-11-29 - Navi's light dimmer indoors, smaller
+- User test of the light build (screenshot in the Bannered Mare): "navi is too bright indoors and the light radius of navi
+  needs to be smaller" (her core read as a big blown-out white blob).
+- Defaults: NaviLightRadius 320 -> 180, NaviLightStrength 1.3 -> 1.0, NaviGlow 1.0 -> 0.7.
+- New INI [LockOn] NaviIndoorGlow=0.45, NaviIndoorLight=0.5, NaviIndoorRadius=0.75: multipliers while the player is in an
+  interior cell (eased over ~0.5 s); her body/wing emissive also x0.65 indoors.
+- navi.nif sprites smaller and less hot: core 0.075 -> 0.06 m (brightness 2.5 -> 1.6), glow 0.2 -> 0.15 (1.5 -> 1.2),
+  aura 0.55 -> 0.36 (0.45 -> 0.3, soft depth 20), glint 0.34 -> 0.26 (0.9 -> 0.8).
+- Deployed (Skyrim closed): DLL md5 fca612af (.before-navidim; the linker kept PDB GUID E608BE99, so
+  work/crash_builds/E608BE99... now holds this build's DLL+PDB), navi.nif (.before-navidim) + textures, INI keys updated
+  in the deployed INI. Not tested in game.
+- 02:20 A prompt (user screenshot: Skyrim's "Mine / Iron Ore Vein" still showed, ours read "A:"): ActionText starts
+  "A: ", and the HUD cut it at the first space. The HUD prompt now uses the base object's GetActivateText (markup
+  stripped; verb / name on its two lines; ActionText as fallback): "Mine  Iron Ore Vein  (A)", the verb red when
+  IsCrimeToActivate. UpdatePrompt sends Skyrim's HUD an empty crosshair target while OoTHud is on, so Skyrim's prompt
+  stays hidden (with OoTHud=0 it names the target as before). Built clean, DLL deployed; not seen in game yet.
+
+## 2026-11-29 ~02:30 - Epona riding, first test fixes
+- User (screenshot, 02:14 ride): carrots sat over the compass ("the horse stamina bar should be at the bottom"); "when
+  mounting a horse i cannot control the horses direction or the camera at all".
+- Log of that ride: pace, spurs, backing up and one auto jump (ActionJump = 00013006, run on the horse) all worked, so
+  the stick reaches the plugin; turning by mount->SetHeading did not steer. After the first spur's gallop, every later
+  spur logged "gallop refused" every frame. A at a stand never got off: EngineDismount's prologue check wanted 55 53 56
+  57, but ID 37906 in 1.7.104 starts 40 55 53 56 57 (REX push rbp; disassembled from SkyrimSE.exe through the format-5
+  versionlib: rva 0x6AC260, takes the Actor in rcx) - so the ride restarted the next frame.
+- Fixes (epona_ride.inl, plugin.cpp):
+  - Turning now goes through Skyrim's own rider input, moveInputVec.x = stick x (x0.8 canter, x0.6 gallop). The first
+    0.6 s of a held full turn is a probe: if her heading didn't move 0.15 rad, horse AND rider are SetHeading'd
+    directly from then on. Logged "epona: Skyrim's own stick turn ...", plus a once-a-second stick/heading line.
+  - Right stick (XInput) pans the horse camera (freeRotation.x, EponaCameraTurnDeg) and tilts it (freeRotation.y,
+    clamped, EponaCameraInvertY); behind-her recentring only after EponaCameraRecenter s without the right stick.
+  - Gallop: counted as on if the horse is still sprinting; otherwise tried 0.3 s apart (player, then horse), logged
+    once a spur.
+  - EngineDismount accepts the REX prefix.
+  - No follow prompt while mounted (it found the horse itself: "Talk (crime) - Horse").
+  - Carrots at the bottom centre (EponaCarrotsY 0.94).
+- Deployed (Skyrim closed): DLL ddac6ca79cd4 (work/crash_builds), [Epona] section of the deployed INI replaced from the
+  repo's; backups *.before-epona2. Built clean; not tested.
+
+## 2026-11-29 ~02:20 - Grass cutting: smaller leaves, no stub ring, more plants
+- User after the first in-game try (3 screenshots): the flying leaves "too big and thick"; "some odd flower thing
+  appears when grass is cut ... i dont want that"; a snowy bush and a farm's garden plants couldn't be cut.
+- Log: cutting worked on Landscape\Plants\*Shrub*/*Fern* (rupees dropped); not grass near: Plants\FloraSnowberry01Snow.nif
+  (the snowy bush) and Landscape\Plants\Thicket01.nif; the garden was owned flora (skipped as a crime) - its swings
+  weren't logged (the 20-line cap for empty swings), now every swing with non-grass in reach logs it (with form type).
+- grass_cut.inl: any model under a plants folder (Plants\..., ...\Plants\...) counts, plus words thicket, flora, berry,
+  flower, lavender, crop, cabbage, potato, leek, wheat, gourd; "mountain"/"cliff" out of the skip words (they
+  skipped MountainFlower). Owned harvestables are now cut but not harvested (no theft, still a drop roll).
+  Leaves: scale 0.25-0.45 (was 0.6-1.5), 7-10 clumps per plant (was 20), land grass 0.3 x 5 (was 0.7 x 8).
+  The stub ring (drop_grass_stub.nif) removed: code, GrassStubs INI key, exporter entry, NIF + textures (repo mod/ and
+  MO2), model table entry.
+- Deployed (Skyrim closed): DLL CD2570E1D30042786D3D2167CEB4372F (DLL+PDB in work/crash_builds; this build also carries another session's
+  in-progress epona_ride.inl as it was on disk), [Grass] in the deployed INI edited in place. Not tested in game.
+- 02:23 Compass "thinner and a tiny bit higher": compass_ui.inl lifts Skyrim's CompassShoutMeterHolder by 1.2% of the
+  stage height while the restyle is on (markers move with it; restored in off(); re-based if Skyrim moves it), bar
+  height 0.035H / 0.8 window -> 0.026H / 0.6, letters 0.025H -> 0.02H, dots 0.008H -> 0.0065H. Log "compass: lifted".
+  Built clean, DLL deployed; not seen in game yet.
+
+## 2026-11-29 ~02:40 - Round 16: young Link's tool clips (stick slam, bombs, boomerang hold), sling clavicle, ocarina sound, stun pin, Biggoron look
+- User (after the 01:47-02:14 run): ocarina inputs track but no sound in Skyrim; the slingshot's jerk moved to the other
+  arm; Deku Sticks still do nothing and show "the bow animation" (screenshot: stick held across in both hands); child
+  bombs / bombchus "the bow animation"; the boomerang held after the throw "holding a bow"; a frozen target "teleports
+  away" when hit; "the biggoron sword switch for oot isnt working".
+- Deku Stick: the run's log had no swing at all - OoT swings the stick on its item button (RT), and RT only took it out.
+  RT with the stick out (and the sword button) now swings: the remake's DekuStick_Attack_Vertical1 slam over his upper
+  body (Child_DekuStick_Attack_Vertical, stored cut to 31), whoosh, StickImpact 400 ms in, one per 550 ms.
+- Bombs / bombchus (child): Lift_Up_Bomb held on its last frame while a bomb is in his hands, Pose_BombChu for the
+  bombchu (itemtools::ChildHold -> item_models ChildHoldOverlay); Lift_Throw_Bomb on the RT throw, Lift_Put_Bomb /
+  Lift_Put_BombChu when set down (ChildShot).
+- Boomerang: Pose_Boomerang for 3.5 s after the catch (the catch clip first).
+- Slingshot: young Link's Clavicle_L/R tracks are dropped from every Child_ clip at load (Clavicle_R of
+  Sling_Attack_Charge jitters 2-5 deg a frame, under the ratio test; arm probe 64-83 deg per 0.5 s from overlays only).
+- Ocarina: the mirrored OoT notes now also play their note sound here (NoteSound).
+- Stun: StopMoving before the AI goes off, and the actor is held at the spot the stun caught it (its reference drifted
+  on with its last movement while frozen; a hit showed where it really was).
+- Biggoron: the reader's EquipWeapon write works ("equipped" read back 01:55:16) but OoT keeps its sword until a reload
+  (it drew it at 01:55:17 unchanged). The bridge now gives adult Link the remake's two-handed set with a Skyrim
+  greatsword / battleaxe / warhammer in hand: Pose_LSword while OoT's sword is out, and per OoT swing an LSword attack
+  (Horizontal1 / Horizontal2 / Vertical1 in turn, Horizontal6 for the spin, Jump_Land for the jump attack); OoT's own
+  hitbox still lands the hits. Clips in work/link_lsword_anims.json (bake SRC_LSWORD).
+- .bin: 41 clips, checked 0 bytes over (7 child + 6 LSword this round).
+- Crash 02:14:03 = the 0x199FC3 one again. Both tonight's (00:30:46, 02:14:03) came 3-4 s after "Skyrim gameplay
+  input refused (Skyrim in background)" - Skyrim losing focus; to watch.
+- Deployed (Skyrim closed): DLL 55232f414ae2 (DLL+PDB in work/crash_builds), .bin; backups *.before-round16. Not tested.
+- 02:28 Three more UI asks, built clean and deployed (DLL), none seen in game yet:
+  - Magic bar "increase or decrease in size depending on the amount of magicka ... like the hearts": length =
+    Skyrim max magicka / 100 x the per-100 width (100 = half a heart row, 200 = a row), 0.25..4 (menuui::MagicLength,
+    HUD and menu header); the segmented fill is tiled one copy per 100 magicka (menuui::MagicBar) so segments keep
+    their size.
+  - Ocarina sheet "a bit smaller and lower ... so i can actually see link playing it": 0.52 W -> 0.62 H wide, bottom at
+    0.99 H (was 0.96); crest 0.15H -> 0.1H, title 0.036H -> 0.028H, caption 0.022H -> 0.017H.
+  - Bow "like how the sword icon does": the bow cell, the info panel (with the bow's name) and the RT box show the
+    Skyrim bow OoT's bow uses (itemtools::PickBow, read 4x/s) from weapon_icons.dds; Fairy Bow when there is none.
+- User: "no i manually closed skyrim actually" - the 0x199FC3 crash is a crash on quitting (the "background" line is
+  the window losing focus as it closes), not in play. Lower priority; a shutdown-order issue still unknown.
+
+## 2026-11-29 ~02:35 - Grass cutting: cutting someone's crop is a minor crime
+- User: "make cutting own[ed] plants count as a minor crime to the owner" (the last build cut them with no crime).
+- grass_cut.inl: an owned plant (TESProduceForm with a produce item, IsCrimeToActivate - harvested or not) is still
+  cut and not harvested, and now player->StealAlarm(ref, produceItem, 1, max(1, its gold value), ref->GetOwner(),
+  false): the engine's own theft alarm - only witnessed cuts count, a small bounty for the crop's worth, the owner
+  reacts as to theft. Logged as "owned (crime reported, not harvested)". INI comment updated (repo + deployed).
+- Deployed (Skyrim closed): DLL 754A9BF0FA5F2404462EDB20D767398C (DLL+PDB in work/crash_builds). Not tested in game.
+
+## 2026-11-29 ~02:50 - Grass cutting: the crop drops as a pickup with its own model
+- User: "make it so you get the crop pickup, but make a model for it like the rupees, hearts, magic bottles, ect."
+- oot_drops.inl: Kind kItem + SpawnItem(item, count, owner, at): the Skyrim item's own world model (TESModel of the
+  ingredient, e.g. snowberries), collision objects stripped (StripCollision; the pickups hang under Link's root, never
+  in Havok's world), shown with its longest bound side ~26 units (x0.8-4; the root's scale taken back out since Skyrim
+  models are in world units), standing on its bounds' bottom + 3, popping, landing, spinning and blinking like the
+  OoT drops, 30 s (kItemLifetime; Drop::life per drop). Walked into: GiveItem -> AddObjectToContainer, with an
+  ExtraDataList owned by the plant's owner when owned (= stolen), and Skyrim's "<item> added" HUD message. No model or
+  no Link model: given straight away.
+- grass_cut.inl: the ActivateRef harvest is gone. A harvestable plant (GrassHarvest) drops its produce via SpawnItem
+  (ResolveProduce: leveled lists rolled with chance none and entries up to the player's level, counts multiplied),
+  offset up to 20 u from the plant; the ref gets kHarvested while cut (no harvesting the hidden plant by hand), cleared
+  again when our regrow shows it (CutPlant::markedHarvested). Owned: the StealAlarm stays (cutting is the crime) and
+  the crop is stolen. The OoT drop roll still happens as well.
+- Deployed (Skyrim closed): DLL 09FB4EF547BA94CAAC21501A51169BA5 (DLL+PDB in work/crash_builds), INI comment (repo + deployed). Not tested in game.
+- 02:36 Ocarina staff "should show the xbox controller buttons pressed" (not OoT's C arrows): each note is drawn as the
+  Xbox button that plays it - OoT's ocarina by OoTNoteButtons (default LB,RB,X,Y,B = low D, F, A, B, high D), the
+  Skyrim-side ocarina A and the d-pad (Snapshot.oot = fromOoT || OoT's ocarina out). Glyphs drawn in make_oot_menu.py
+  xbox_glyph() (dark disc, Xbox-coloured letters; LB/RB pills; d-pad with the pressed arm lit) into menu.dds as
+  "xbox <name>"; OoT's note heads remain the fallback without the menu art. Built clean, deployed (DLL, menu.dds,
+  OoTBridgeMenuUI.txt); not seen in game yet. (A build collided with another session's on vc145.pdb: retried once
+  the folder was quiet.)
+
+## 2026-11-29 ~02:50 - Great Spin perk (One-Handed tree) with OoT's look
+- User: "can you add a perk to the skyrim skill tree that will enable the great spin function in skyrim from OOT",
+  then mid-task "make sure great spin has the same or very similar visual effect as it does in oot".
+- Perk: tools/make_great_spin_esp.py -> mod/OoTBridgeGreatSpin.esp (ESL-flagged, no masters, no game data): PERK
+  OoTBridge_GreatSpin local 0x800, playable, 1 rank, no entry points, CTDA GetBaseActorValue OneHanded >= 30. At
+  kDataLoaded great_spin.inl InstallPerk() hangs it in the One-Handed tree at run time: new BGSSkillPerkTreeNode (CLib
+  ctor, index = max + 1) as a child of Fighting Stance (0x52D50, else by name, else the root), on the nearest free grid
+  cell above it; every existing node is logged ("great spin: One-Handed node ..."), so placement can be adjusted. No
+  AVIF override (perk overhauls keep their trees).
+- Charge: protocol.h guest_action_flags kChargeShift/kChargeMask (bits 4-6, quarter seconds, max 7) + kCharging (bit 7):
+  the reader's AttackWatch times B (+0x5C bit 0x02) - counts while held, keeps the last hold until the next press, so
+  the spin that starts on the release carries it; logs "attack watch: B held N s". Status line's "shield up" now
+  checks bit 0 only. The reader must be restarted for it.
+- Rule (OoT: holding past the spin charge, with magic, makes the big spin): a spin with charge >= GreatSpinCharge
+  (1.0 s), the perk and GreatSpinMagic (12 OoT units = 25 magicka, ootmagic's meter, g_lastMagicka updated) becomes the
+  Great Spin: reach GreatSpinReach 300 (SpinReach 170), GreatSpinDamage 3.0 x a slash (plain spin 1.5), stagger 1.0
+  (plain 0.5); grass cutting uses the same reach. Otherwise a plain spin, logged with its charge time. The 12-unit
+  cost is from memory of OoT's z_player.c, not checked against the decomp.
+- Look: the remake's spin effects are Vfx3 emitter sets in romfs/Effect/static.vsetb (BYML v5; oead can't read it, a
+  minimal reader is in work/greatspin/byml.py): Ply_Attack_Rotation_00/01 (+ _Light_), Ply_ChargeLv2/Lv3_*. Rotation
+  = cylinder-volume emitter "Spin"/"MainEffect" with Glow_Shape_Attack_00_Fi (light streaks) and Noise_Web_00_Fi.
+  tools/export_great_spin_nif.py builds great_spin.nif (GreatSpin_Core band r 1 m x 0.26 m: streaks motion-blurred
+  along the spin x web mask; GreatSpin_Haze band 1.08 m x 0.42 m of web wisps) and great_spin_glow.nif (3 crossed quads
+  along the blade, Glow_Square_Blur_00_Fi), additive BSEffectShader, white textures tinted at run time with OoT's big
+  spin prim/env colours (255,255,170 core / 255,100,0 haze). Swirl: on Link's root at sword height, 55% -> 100% of
+  GreatSpinReach in 0.12 s, core whirls 21 rad/s, haze 12, streaks slide, flash then fade by 0.8 s. Glow: on Weapon_L
+  while B is held past the charge with the perk and the magic (flickers, turns about the blade). Colours are OoT's
+  En_M_Thunder as I remember them; the remake's own Vfx3 colours were not decoded. GreatSpinLook=0 turns the look off.
+- build_assets.py "items" step: extracts the three textures, runs both scripts; install copies the ESP too.
+- Deployed (Skyrim closed): DLL 44014F567DA23F68D71D4EF4BC772007 (DLL+PDB in work/crash_builds/44014f567da2; old DLL
+  kept as .before-greatspin), ESP, NIFs, DDS, INI [GreatSpin] (repo + deployed). The ESP still has to be ticked in MO2.
+  Not tested in game: the perk tree layout and the effect's size/brightness are unseen.
+
+## 2026-11-29 - Epona herself, called by Epona's Song
+- User: "can you port epona from the oot remake into skyrim, and make epona summonable when playing eponas song in
+  skyrim with the ocarina", then mid-task "change it from last ridden horse to epona exclusively".
+- Model: tools/export_epona_nif.py -> mod/meshes/oot/epona/epona.nif (+ epona.json) and mod/textures/oot/epona/*.dds
+  from Model/Animal_Horse_Epona_Adult.Animal_Horse_Epona_Adult.bfres (Switch Toolbox DAE). Her own 158-joint skeleton
+  (OoT axes, metres x 70), lit shapes per material, body split into two 60-bone shapes; mane/tail/fetlock hair, lashes
+  and eye shadow alpha-tested; Mt_Eye_Outer (cornea gloss) dropped; eyes tinted dark brown. Bind-pose preview looked
+  right (white mane and feathered fetlocks, the remake's saddle and breastplate). Size: 2.43 m to the ears, saddle
+  (Saddle_Root) 1.816 m up.
+- Clips: AnimSample on Animal_Horse_Epona_Adult_Animation.anim.bfres (300+ clips) -> work/epona_anims.json;
+  tools/bake_epona_anims.py -> mod/SKSE/Plugins/OoTBridgeEpona.bin ("EPNA" v1, 90 bones, 14 clips, 5.2 MiB). The Root
+  bone is root motion (not written); each clip stores its own speed/turn instead: Gear_1 0.85 m/s, Gear_2 2.78,
+  Gear_3 5.60, Gear_Top 8.33, Move_Back -0.72, Wait_Curve_L/R_Loop +-56 deg/s, Jump_Gear_Top 5.3.
+- Plugin src/epona_horse.inl (included before ocarina.inl; Frame from PlayerUpdateHook after NaviFrame; co-save
+  registered in SKSEPluginLoad, unique ID 'OOTB', record 'EPNA' = her form ID). Epona's Song (adult) now calls only
+  Epona: the first song PlaceObjectAtMe's EponaBaseHorse (Skyrim.esm EncHorseSaddledBrown 00023AB2, persistent),
+  renamed EponaName; later songs move that horse beside/behind Link (EponaCallDistance) facing him, Appear clip, her
+  neigh. Riding her already: just the neigh. Gone, or dead with EponaEssential=0: a new Epona. Essential flag set on
+  her every frame (EponaEssential=1). The lastRiddenMount teleport is gone; child Link's song still calms animals.
+- Look: the NIF hangs under the horse's 3D (OoT->Skyrim axis swap, size fit so her saddle meets the horse's
+  SaddleBone, EponaScale/EponaHeight override); every horse geometry is culled each frame (nodes kept, so the rider
+  still sits on the skeleton). Gait from her measured ground speed: Wait (Wait_Shake after 14 s idle), Gear_1..Top
+  picked by nearest own speed and played at speed/own-speed (0.5-1.8, phase kept between gears), Move_Back,
+  Wait_Curve loops when turning on the spot, Jump_Gear_Top / Free_Fall in the air, Move_Swim. 0.25 s blends.
+- build_assets.py: Epona in the models/extract/anims steps, new "epona" step, meshes/textures oot/epona installed.
+- Deployed (Skyrim closed): DLL EA25F5824F20AE38A61CAA2881168B1A (DLL+PDB in work/crash_builds/ea25f5824f20; old DLL
+  kept as .before-epona), epona.nif, 20 DDS, OoTBridgeEpona.bin, INI [Epona] Epona* keys appended to the deployed INI
+  (its own edits kept). Not tested in game: placing her, the co-save round trip, the saddle fit, culling the horse.
+
+## 2026-11-29 ~03:00 - Z-targeting: every aimed tool goes at the lock-on target
+User: "make sure all project based oot tools are tracking whats locked on with the ztargetting ... i feel like bows
+arent locking on". Cause: holding RT with a ranged tool (bow, slingshot, hook/longshot, boomerang) opened the
+over-the-shoulder aim view after 0.12 s even while Z was held, and FireArrow / AimDirection took that view's ray
+*before* the lock - so locked arrows and seeds flew along the shoulder camera's line (offset right, tilted by the
+lock camera's 0.6x pitch), not at the target.
+- item_tools.inl: `LockedOn()` (the live Z-target: active, alive, loaded) is checked first by FireArrow, AimDirection
+  (slingshot, boomerang throw), MagicArrow (fire/ice/light spell target), ThrowBoomerang (homing) and the boomerang's
+  held-ready pose (shown while locked, as there is no aim view then).
+- FireHookshot: aims via AimDirection (Z-target first, then the aim view - it ignored the view before - else facing);
+  a lock beyond reach is still aimed at and the claw falls short, as in OoT.
+- aim_camera.inl: the RT aim view stays shut while Z-targeting (OoT's locked bow stays in the Z camera); pressing Z
+  mid-aim closes it.
+- Not changed: bombs/bombchus (thrown along Link's facing, which the lock already turns to the target), hammer, Deku
+  Stick/Nuts, Din's/Nayru's/Farore's (not aimed). Not tested in game.
+- 02:50 Song list (user: "like in oot when the song sheet menu is open i can pull up a sub menu to see the inputs for
+  all the songs"): LS (0x40, unused by the remake, so OoT ignores it) toggles it while the ocarina is out (OoT's or
+  the Skyrim-side one); off when the ocarina's away. ocarina.inl: g_songList, Snapshot.list (learned songs:
+  itemmenu::LearnedSongs bits, title, notes, emblem), DrawSongList (dark panel over the upper screen, "Songs" + deco,
+  two columns: crest frame + emblem, title, notes as "xbox <button>" glyphs via NoteButtons()), "(LS) Songs" hint
+  on the sheet. Built clean (after another session's item_tools edit settled), DLL deployed; not seen in game yet.
+- Follow-up: Mt_EyeShadow dropped (its texture is a red-channel shading mask, not a colour; drawn as-is it painted her eyes red). Re-exported and redeployed epona.nif; preview work/epona_preview.png.
+- 03:00 Fire Arrows (user unlocked them in OoT: "make sure fire arrows from oot are added to skyrim"). Checked end to
+  end: IsGet.Item_Arrow_Fire is a real GameData Bool (work/items/gamedata_names.json), so the grid's Fire Arrow cell
+  goes owned as soon as OoT sets it; FireArrow is an RT bow value (bow path, HUD arrow count); OoT magic 4 units;
+  Skyrim.esm 0x12FD0 is SPEL Firebolt (read from the esm). Changed, item_tools.inl: the magic arrow's spell (fire /
+  ice / light) is launched with Projectile::LaunchSpell from the arrow's origin along the arrow's line and held at
+  kArrowSpeed in ArrowFrame (no model, so the flying-arrow copy skips it), instead of CastSpellImmediate, which aimed
+  along Skyrim's own look direction - without a Z-target the bolt and the arrow went different ways. Beams (Lightning
+  Bolt, the Light Arrow fallback) launch along the line without the held speed; the old Skyrim-draw path still casts.
+  Built clean, deployed (Skyrim closed): DLL 2445797EF86913DCE5ED6C57794887DD (DLL+PDB in work/crash_builds/
+  2445797ef869; old DLL kept as .before-firearrow). Not tested in game.
+- Cloth (user: "does epona's hair have proper physics? they should be ported from oot like you did for links
+  clothing"): it had none (the tail stood straight out in her bind pose). tools/export_oot_cloth.py now has
+  export_file(model, bind) and --epona: romfs Phive/Cloth/Animal_Horse_Epona_Adult.bphcl against her DAE bind pose ->
+  mod/SKSE/Plugins/OoTBridgeCloth_Epona.json (48 KB): 9 pieces - TopHair (32 particles, 12 bones), FrontHair, Tail,
+  Tail_Up/Down_L/R (14 particles, 6 bones each), Saddle_Cloth_L/R; collision capsules on Waist, Leg_1/2, Ankle, Neck,
+  Head, Spine_2 (no "Horse"-named shapes, so none filtered). Bind checks: skin 5e-7 m, bones 1.5e-6 m / 6e-6.
+  TopHair's hclCompressibleLink / hclVolume sets and the bend-stiffness sets are not simulated (as for Link).
+- tools/cloth_sim_oot.py: "Epona" mode; now applies the plugin's ClothExtraDamping (env CLOTH_EXTRA_DAMPING, 2.0) and
+  CLOTH_SECONDS. Without it the tail kept swinging; with it (6 s): tail settles hanging (~86 deg from rest), mane lies
+  over the neck (63), saddle flaps 5; run + 180 turn: bounded, tail sways.
+- oot_cloth.inl refactored to run on any model: State carries joints + label; LoadInto(State&, path, label, joints,
+  root, nameToIndex) and Run(State&, root, dt); Link's Load/Simulate are wrappers with the same steps and numbers.
+  epona_horse.inl loads Epona's setup on Build (joints = the NIF's nodes depth-first, by name) and runs it every frame
+  after her pose and placement (root->Update first). INI EponaCloth=1.
+- Width: user said she looks thicker/wider than she should. Checked: bind pose has no bone scales, inverse binds match
+  the joints exactly, the previewer scales x and y alike - the NIF is the remake's mesh at its own proportions (body
+  0.8 m wide, saddle 0.93 m, 2.43 m tall). Clips scale only muscle/neck Ph_ bones a little. Side and 3/4 renders
+  (render_link_preview.py: new RENDER_YAW / RENDER_ASPECT) in work/epona_side.png, work/epona_34.png.
+- Deployed: DLL 4E28CB34CFB651EF752F7F64E50B7203 (work/crash_builds/4e28cb34cfb6), OoTBridgeCloth_Epona.json,
+  EponaCloth=1 in both INIs. Not tested in game.
+
+## 2026-11-29 ~03:10 - Double Defense perk (Light Armor tree), gold-rimmed hearts
+- User: "can you add a high level perk that is the same as the Double Defense upgrade in oot? it would add a gold trim
+  around the hearts just like in oot as well".
+- Perk: tools/make_double_defense_esp.py -> mod/OoTBridgeDoubleDefense.esp (ESL, master Skyrim.esm for 3 keywords, no
+  game data): PERK OoTBridge_DoubleDefense local 0x800, CTDA GetBaseActorValue LightArmor >= 90, two entry points built
+  byte-for-byte like vanilla ones: Mod Incoming Damage (0x24) multiply 0.5, 3 tabs, no conditions (as
+  ghostHalfDamagePerk 0xD205B); Mod Incoming Spell Magnitude (0x29) multiply 0.5 with Spell-tab EPMagic_SpellHasKeyword
+  MagicDamageFire/Frost/Shock OR'd (Elemental Protection 0x58F69's tab 1, without its blocking tab).
+- src/double_defense.inl: InstallPerk at kDataLoaded hangs it in the Light Armor tree as a 2nd child of Matching Set
+  (0x51B17 / by name / root) on the nearest free grid cell (same method as great_spin.inl); sets both entries'
+  BGSEntryPointFunctionDataOneValue to DoubleDefenseFactor (DoubleDefense=0 -> 1.0). Tick: g_hearts.doubleDefense =
+  HasPerk && DoubleDefenseLook; a gain while loaded (not a save load) stamps g_hearts.ddGainNs.
+- The remake's layouts settle which rim is which (Common.blarc: PaHeartGaugeChild*/PaDataFileHeart_00 have
+  P_HeartNormal_* and P_DoubleDefense_* panes, the IsDoubleDefense state, DefenceBorn; HeartFrame_00 belongs to the
+  DoubleDefense pane). So plain hearts lose the gold rim they had since 2026-11-25: make_hud_hearts.py now writes a
+  480x288 atlas - row 0 plain (HeartBaseFrame_00 outline at 60%), row 1 gold rim (HeartFrame_00), row 2 the gain flash
+  (HeartFrameGlow_00, HeartFrame_01). hearts_hud.inl: HeartSrc() picks the row (HUD and the menu header), the gain
+  flash runs heart by heart (0.06 s apart, 1 s each: glow swells, white rim melts into gold); an old 96-high atlas
+  logs a warning and keeps plain hearts.
+- INI [DoubleDefense]: DoubleDefense=1, DoubleDefenseFactor=0.5, DoubleDefenseLook=1 (repo + deployed).
+- Built clean (another session's build at 03:04 compiled these edits); deployed (Skyrim closed): DLL
+  C82CF9B8F8938C5F3895DD33E69D65D0 (work/crash_builds/c82cf9b8f893; old kept as .before-doubledefense), ESP,
+  hearts.dds, INI section. The ESP still has to be ticked in MO2. Not tested in game.
+
+## 2026-11-29 - Navi's little comments in the remake's speech balloon
+- User: "can you have navi make little comments when certain things happen in skyrim like she does in oot with the
+  speech bubbles, these comments shouldnt interrupt gameplay at all just like in oot".
+- The remake's balloon: Common.blarc layout PaBalloonMessage_00 (BFFH) uses W_NaviBase_00 / W_NaviBaseGlow_00..03 with
+  BalloonWindowNavi_00 / BalloonWindowNaviGlow_00 (171x117, white; body x 13-157 y 13-93, tail tip (35,103)),
+  T_Text_00, N_Position_00 / PositionType (it floats by its speaker). BFFH not parsed: colours chosen (dark navy fill
+  0.05 0.10 0.22 at 0.88, edge = NaviColorIdle as added light), checked in an offline composite.
+- New tools/make_navi_balloon.py -> textures/oot/hud/navi_balloon.dds (512x128: fill at 0, edge at 256); build_assets
+  s_sprites runs it. New src/navi_comments.inl (namespace navihints, included after navi_hints.inl): events polled 4x/s
+  while following - enterLocation (chain[0] changes; once per location+comment), combat edge, lockOn (g_lock target
+  changes), kill (last hostile Z-target dies within 15 s), lowHealth (< 25%, re-armed above 50%), night/dawn (20/06
+  outdoors), weather (Sky currentWeather kind snow/rain/cloudy/clear changes outdoors), levelUp, idle (< 60 units of
+  movement, not in combat), swim (ActorState IsSwimming edge). Comments = a "comments" list in the hint files (parsed by
+  ParseHint: + event, chance, cooldown, idleSeconds, targetKeyword, targetRace, targetHostile, weather); the best Score
+  wins, ties at random; NaviCommentGap between any two; one at a time. Balloon drawn in navihints::Draw (3-slice:
+  0-60 with the tail, 60-112 stretched to the text, 112-171), tail tip on Navi's projected position (above Link's head
+  without her), clamped on screen, pops in, fades after 2.5-7 s; hidden by menus, the dialogue window, her hint window.
+  05_Comments.json: 48 comments (race / keyword editor IDs checked in Skyrim.esm). check_navi_hints validates
+  "comments" (events, keys, voices): 319 entries, 0 problems. INI [Navi] NaviComments, NaviCommentGap 20,
+  NaviCommentScale 1.0, NaviCommentFill.
+- CMakeLists: /bigobj (plugin.cpp hit MSVC's section limit, C1128).
+- Deployed (Skyrim closed, fresh build of the shared tree): DLL 3AD5A6F6 (.before-navicomments; DLL+PDB in
+  work/crash_builds), 05_Comments.json, navi_balloon.dds, INI keys merged. Not tested in game.
+
+## 2026-11-29 - Hookshot wall lift: reeled up upright faces to the top
+
+User: "make it so the hookshot can lift me up vertical surfaces". Before, a surface hook pulled Link to the claw and,
+hooked high, he climbed a top only within ~170 u above the claw, else hung and dropped.
+- item_tools.inl PlanWallLift (on arrival at the claw, any surface hook - not big actors): the claw's face must be upright
+  (level rays 30 u above/below the claw meet it within 45 u of each other, near the claw). The face is then walked up
+  from Link's hands (feet + 120) in 40 u steps, 45 u off it, following a lean either way; it ends where a level ray finds
+  no face (or the face steps >80 u back), and FarGroundZ just past the lip gives the top. Refused (old pull/hang/drop):
+  not upright, an overhang (face juts >60 u toward Link in a step, or a ray over his head is blocked), no top within
+  HookshotWallLift above the claw, or no standable top.
+- Pull stage 3: the claw hops to the lip (0.15 s; g_hook.hit moves, the chain stays out), Link's feet follow the walked
+  path at HookshotWallLiftSpeed in Wall_Hit_Hook frame 0 (as flying in), then the existing climb (stage 1,
+  Cliff_Climb_Ed_Hook) onto the top. Low hooks on a wall lift too (a house wall puts Link on the roof).
+- INI [Tools] HookshotWallLift=1500 (0 off), HookshotWallLiftSpeed=800; deployed INI got the two keys (its own values
+  otherwise kept). Built; DLL deployed to "OoT Bridge (test)" (previous kept as %TEMP%\OoTBridgeSkyrim.dll.bak).
+  Not tested in game.
+
+## 2026-11-29 ~03:20 - Great Spin: the extra damage and the extra radius are magic damage
+- User: "can you make the extra damage and radius from great spin do magic damage in skyrim".
+- make_great_spin_esp.py: + MGEF OoTBridge_GreatSpinMagicEffect 0x801 (Value Modifier, Health, flags Hostile |
+  Detrimental | NoDuration | NoArea = 0xA05, resist AV 44 Magic Resistance, skill -1, fire and forget, target actor,
+  no art; DATA 152 bytes, layout checked against Skyrim.esm FireDamageFFAimed / EnchAbsorbHealthFFContact) and SPEL
+  OoTBridge_GreatSpinMagic 0x802 (spell, manual cost 0, FF, target actor, the effect at magnitude 1; SPIT layout checked
+  against Firebolt). Still no masters, no game data.
+- OoTSwordHit: within SpinReach the blade lands a plain spin (engine melee hit + 0.5 x DoDamage; fallback DoDamage
+  1.5 x); the Great Spin's addition, slash x (GreatSpinDamage - 1.5) = 1.5 x by default, goes to greatspin::MagicHit =
+  CastSpellImmediate(spell, target, effectiveness 1, magnitude override = damage, blame player), so Magic Resistance,
+  Spell Absorption, aggression and assault apply. ScanSwing marks actors beyond SpinReach (edge distance) as
+  SwingScan::outer: they get no blade hit and no weapon impact, only the magic damage (and the stagger). Without the
+  spell (old esp): DoDamage x (1 - Magic Resistance, cap 85%). Every magic hit logs "great spin: N magic damage on X
+  (spell; magic resist R%): health a -> b", which shows whether the magnitude override took effect.
+- INI comment (repo + deployed), README. Deployed (Skyrim closed): DLL AFD8CDEF27696E1221E15DDF8E6B3092 (DLL+PDB in
+  work/crash_builds/afd8cdef2769), esp B61341BBA7774B488A5FE3E2314B777B. Not tested in game.
+
+## 2026-11-29 - Simple Tunic: vestless Kokiri tunic meshes on adult and child Link
+- User: port the tunic from the "Simple Tunic" Longshot mods in <OoT>/modbk (adult + young Link; they remove the vest),
+  clothing mesh only, keeping the custom textures already ported (Clothing Retexture tiles).
+- work/simpletunic/extract.py decompresses both; Switch Toolbox exports into work/simpletunic/exported. The mods empty
+  the vest's index buffers, which made DAE.Export throw "Sequence contains no elements": tools/bfres2dae/BfresExport.cs
+  now leaves meshes with no triangles out (logged "empty mesh left out"; rebuilt into the Switch Toolbox folder).
+- Adult (built on the stock model): no Hood_A/Mt_Vest, no Feather; new Hood_B (5800 tris), Angin_Shirt_Rope, hem
+  fringe Hood_Angin_Parts kept (1160), belt = the overhaul's. export_oot_skeleton_nif.py: CLOTHING_MATERIALS now takes
+  every clothing material (Mt_Vest, Mt_Angin, Mt_Angin_Acs, Mt_Leater_Upper, Mt_Angin_Acs_AlphaMask, Mt_Feather) from the
+  clothing DAE (same result for the overhaul, which had none of the last two):
+    OOTR_CLOTHING_DAE=work/simpletunic/exported/Player_Adult.Player_Adult/Player_Adult.dae python -I tools/export_oot_skeleton_nif.py
+  Textures: work/simpletunic/adult_src = work/overhaul/adult_src (retexture tiles) + the mod's Mt_Angin AO/Nrm and
+  Mt_Angin_Acs AO -> only Mt_Angin_d/_n, Mt_Angin_Acs_d, Mt_Angin_Acs_AlphaMask_d change.
+- Child: the mod is built on the stock child, whose body/face/skeleton the 1998 model shares exactly (Skin_Body,
+  eyelids identical; inv-binds equal). New export_child_nif.py --clothing <dae>: Mt_Cloth, Mt_Cloth_Parts(_AlphaMask),
+  Mt_Vest, Mt_Band, Mt_Feather from that DAE; 1998's boots (Mt_Leather) and shoulder belt kept. (The 1998 model was
+  already vestless, but with its own cap/collar and no hem fringe.)
+    python -I tools/export_child_nif.py --source 1998 --clothing work/simpletunic/exported/Player_Child.Player_Child/Player_Child.dae
+  Head_Band 87 bones -> 2 shapes (77 + 51). Textures: the mod's Mt_Cloth AO -> Mt_Cloth_d, Mt_Cloth_Pants_d.
+- Renders: work/simpletunic/renders/{adult,child}_compare.png (before | after). Joint list unchanged.
+- Deployed (Skyrim closed) into mod/ and OoT Bridge (test): linkadult_oot.nif 90db9342, linkchild_oot.nif 4ab5b48d +
+  the 6 textures (backups *.before-simpletunic; old mod/ files in work/simpletunic/backup_mod). Not seen in game.
+
+## 2026-11-29 - Save under the safe field's floor (Lake Hylia fall loop)
+User: saved at Lake Hylia with the safe field off (for the fire arrows), turned it back on, loaded: "link is in a loop
+of falling off the map". reader.log 03:20: map HyruleField_Adult (Lake Hylia is part of the HyruleField map in the
+remake), Link loads at (-91.4, 135.1, 414.4), 15 m under the flat floor (150.4; the flat collision/terrain replace the
+lake), falls to y -60, and the game's void-out puts him back on the saved spot every ~6 s (life 52 -> 48).
+- Treadmill rescue (tools/ootbridge_reader.py): when the game puts Link under the floor (first sample after the field
+  loads, or a position jump = void-out) and a mod in <game>/mods has romfs/TerrainArc/HyruleField_02.tscb (the safe
+  field, any folder name), the reader sends Longshot's teleport to destination 1 (safe spawn, same route as the age
+  switch), retried every 3 s if refused, then the usual landing wait. The only scene-change teleport the reader sends.
+- Offline test (fake game replaying the logged loop): rescue at load, landed at (110.7, 150.4, 90.6); a refused first
+  try is retried 3 s later. Not yet run against the game; the running reader must be restarted to get it.
+- In game (03:27-03:28): the first teleport came back "accepted": false (the reader took ok as success); the retry
+  was accepted while Link was already falling, the scene change's event started mid-fall, and Link fell forever
+  (y -1158 and on, event on) = black screen. Rescue teleport removed: the reader now only logs the problem once per
+  load and names the tool below.
+- tools/fix_save_pos.py (game closed): progress.sav is the TotK-family GameData save (magic 0x01020304, u32 end of
+  hash table at +8, (hash, value) pairs in type groups opened by (0, type); Vector3 = type 10, value = data offset).
+  PlayerStatus.SavePos = 0xc884818d; saved scene String 0x1d6189da (HyruleField_Adult/_Child). Two unnamed Vector3
+  flags (0x960ad56a, 0x8773f02d) held the same position. The tool moves every Vector3 equal to SavePos to the safe
+  spawn (110.7, 150.9, 90.6) when the scene is HyruleField* and SavePos is under the floor; backup
+  progress.sav.before-safepos-<time>. Slot 02 fixed (33 bytes changed, all in the 3 vectors). Slots 01 and 05 (older
+  Lake Hylia saves, y 131.4) fixed too at the user's request. Saves live in <game>/user/save-work/<account>/slot_NN.
+- Correction (user: "im just falling through the map again", 03:35): the edit was made in user/save-work, which
+  Longshot rebuilds from user/save at every game start (save-work rewritten 03:34:57, the edit and the backups placed
+  beside it gone). The real saves: <game>/user/save, a link to X:\Longshot\LongshotLauncher-data\user\save (format
+  string "%s\save\%s" in longshot.exe); the real slots were never changed. fix_save_pos.py now edits user/save,
+  keeps backups in work/save_backups/slot_NN/, and refuses while longshot.exe runs.
+
+## 2026-11-29 - Young Link 3.0: the updated 1998 model, with every child fix carried over
+- User: the young Link mod got updated ("1998 - Young Link 3.0" in <OoT>/mods, replacing "1998 - Link"); port it with
+  all the fixes made for the old one.
+- 3.0 vs the old 1998 (work/yl30/extract.py -> own root work/yl30/extracted, Switch Toolbox export): same skeleton
+  (309 bones, joint list and work/oot_skeleton_child.json byte-identical), same face/body/hair/boots geometry; new cap
+  and collar (Head_Band 5275 tris, Collar 2128), no feather/knot, a flat shoulder strap (1435) and buckle (266), and a
+  new Mt_Leather_Player_Child_Alb in the mod's romfs/Tex (gold buckles, red belt). Every other texture identical.
+- Rebuilt with the same recipe as the deployed old child: Clothing Retexture Angin tiles over the export, Simple Tunic's
+  Mt_Cloth AO, export_child_nif --source 1998 --clothing <Simple Tunic DAE> (so the cap/collar/fringe stay the Simple
+  Tunic ones the user picked; 3.0's strap, buckle, boots and leather texture come through), the 77-bone shape split
+  (Head_Band 77+51, Skin_Body 77+18), make_child_hair.py (adult strands, brows, lash tint). Output textures are
+  byte-identical to the deployed set except the 5 leather-based ones (Mt_Leather, Mt_ShoulderBelt, Mt_Metal,
+  Mt_Fur_Boots(+_AlphaMask) _d). Render: work/yl30/renders/compare.png, compare_yaw.png (old | 3.0).
+- extracted/ and exported/Player_Child_1998.Player_Child now hold 3.0 (old ones + old mod/ child files in
+  work/yl30/old_1998). build_assets.py: --child 1998 now also dumps the mod's romfs/Tex textures over the export.
+- Deployed (Skyrim and Longshot closed) into mod/ and OoT Bridge (test): linkchild_oot.nif 984746df + .json, the 5
+  textures (backups *.before-yl30). Not seen in game.

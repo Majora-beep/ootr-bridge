@@ -1,0 +1,36 @@
+// A template for your own Navi hints (or a location mod's). Copy it to a new name ending in .json, e.g.
+// "50_MyMod.json", in this same folder (Data\SKSE\Plugins\OoTBridgeNaviHints\). Every .json here is loaded, in file
+// name order; a hint with the same "id" as an earlier one replaces it, so files that sort later win.
+//
+// Finding a place's name and ID: set NaviHintDebug=1 in OoTBridgeSkyrim.ini ([Navi]) and press D-pad right there.
+// The SKSE log (OoTBridgeSkyrim.log) then lists the location chain, its keywords and the cell, written the way a hint
+// names them. NaviHintDebug=2 shows the same in Navi's window instead of a hint.
+//
+// Comments like these (// and /* */) are fine in the file.
+{
+  "hints": [
+    {
+      "id": "mymod.bruma",                            // any unique name
+      "location": "MyLocationMod.esp|0x000D62",       // the plugin and form ID shown in xEdit (or the log)
+      "alert": true,                                  // Navi calls out "Hey!" when Link walks in
+      "voice": "Attention",
+      "text": [
+        "This is the first thing Navi says here.",
+        "Press again for this one. {player} is the character's name, {location} the place, {hold} its hold."
+      ]
+    },
+    {
+      "id": "mymod.anycave",
+      "location": "Frostmoon Hollow",                 // an in-game name works too (English names on an English game)
+      "keyword": "LocTypeDungeon",                    // every condition listed must hold
+      "time": "night",
+      "text": "One line is fine too."
+    },
+    {
+      "id": "mymod.questhint",
+      "quest": { "id": "MyQuestEditorID", "running": true, "minStage": 10, "maxStage": 40 },
+      "text": "Shown anywhere while the quest is between stages 10 and 40."
+    },
+    { "id": "general.night", "disable": true }       // removes a hint from 00_General.json
+  ]
+}

@@ -10,6 +10,15 @@
 //   - under the hearts: the magic meter = Skyrim's magicka (Skyrim's own Magicka bar is hidden meanwhile); longer
 //     with more max magicka, like OoT's double magic
 //   - bottom left: the rupee counter = Skyrim's gold
+//   - on the left, under the magic meter, the remake's d-pad (user, 2026-11-28: the HUD should show "the ocarina being
+//     dpad down", then "dpad left is for the ocarina", "the new ui should be on the left side of the screen"): left =
+//     the ocarina (OoT plays it; the song lock sends its effect here), right =
+//     Navi (the remake's own control guide, romfs UI/CtrlGuideSetTable: Navi on Right), down = the boots it puts on
+//     (user, 2026-11-27: "when i hit down on the dpad" the boots; the reader's PlayerStatus.EquipBoot), lit while
+//     they're on; up empty. (OoT's two item shortcut slots, GameData Enum #65 / #125, are not d-pad buttons.)
+//   - while the reader keeps OoT's resources full (unlimited, host flag kUnlimited) the counts shown are still Link's
+//     real ones (the reader's ledger: user, 2026-11-28, "unlimited refills should be on the oot side NOT the skyrim
+//     side"); the bow's count is then Skyrim's arrows (the ones it really shoots; OoT's quiver is kept full)
 // Art: textures\oot\hud\hud.dds (tools/make_oot_hud.py) and the item menu's icons (textures\oot\items\icons.dds,
 // SKSE\Plugins\OoTBridgeItemMenu.txt, the other session's tools/make_item_menu.py).
 
@@ -23,10 +32,48 @@ struct Snapshot {
     std::string rtIcon;      // icon name of the RT item ("" none)
     std::int32_t rtCount = -1;
     bool rtUsable = true;
-    std::wstring action;     // A's word ("" nothing)
+    std::wstring action;     // A's verb ("Mine", "Talk"; "" nothing)
+    std::wstring actionName; // ...and what it is done to ("Iron Ore Vein"; "" none)
+    bool actionCrime = false;  // stealing / trespassing: the verb in red, as Skyrim's prompt
     std::string weaponModel; // X: the equipped Skyrim weapon's model (lower case, under meshes\), "" none
     std::string weaponType;  // ...and its type for the fallback icon ("sword", "mace", "warhammer"...)
+    std::string bowModel;    // the Skyrim bow OoT's bow uses (itemtools::PickBow): its model, as weaponModel ("" none)
+    std::wstring bowName;
+    struct Pad {
+        std::string icon;    // "" = empty
+        std::int32_t count = -1;
+        bool usable = true;
+    };
+    bool dpad = false;       // the d-pad is drawn (the reader's item block is live)
+    Pad up, left, down;      // up the Lens of Truth, left the ocarina, down the boots; right is always Navi (the
+                             // remake's own d-pad, 2026-11-29 redesign)
+    bool bootsOn = false;
+    bool rupee = false;      // the rupee count is up (a few seconds after it changes, as the remake's HUD)
+    // the stamina wheel (user, 2026-11-29: "replace the skyrim stamina bar with a botw/totk/skyward sword style stamina
+    // wheel"): Skyrim's stamina, beside Link on screen, while it isn't full
+    float stamina = 0.0f, staminaMax = 0.0f;
+    float wheelX = 0.0f, wheelY = 0.0f;  // the wheel's centre, shares of the screen
+    float wheelAlpha = 0.0f;             // 0 hidden
+    bool exhausted = false;              // ran dry: red until full again, as in BotW
 };
+
+
+bool IsBowValue(std::string_view value) {
+    return value == "Bow" || value == "FireArrow" || value == "IceArrow" || value == "LightArrow";
+}
+
+// Skyrim arrows of the kind the bow would shoot (the equipped ammo), refreshed a few times a second
+std::int32_t SkyrimArrows(RE::PlayerCharacter* player) {
+    static std::int32_t cached = -1;
+    if (!g_quarterTick && cached != -1) return cached;
+    cached = -1;
+    if (auto* ammo = player->GetCurrentAmmo()) {
+        const auto counts = player->GetInventoryCounts();
+        const auto it = counts.find(ammo);
+        cached = it != counts.end() ? it->second : 0;
+    }
+    return cached;
+}
 std::mutex g_mutex;
 Snapshot g_snap;
 
@@ -39,9 +86,56 @@ void SetSkyrimMagickaHidden(bool hide) {
     constexpr const char* kMeter = "_root.HUDMovieBaseInstance.Magica";
     if (!checked) {
         checked = true;
-        spdlog::info("hud: Skyrim's magicka meter {} ({})", movie->IsAvailable(kMeter) ? "found" : "NOT found", kMeter);
+        spdlog::info("hud: Skyrim's magicka meter {} ({}), stamina meter {}", movie->IsAvailable(kMeter) ? "found" : "NOT found",
+                     kMeter, movie->IsAvailable("_root.HUDMovieBaseInstance.Stamina") ? "found" : "NOT found");
     }
     movie->SetVariable("_root.HUDMovieBaseInstance.Magica._visible", RE::GFxValue(!hide));
+    movie->SetVariable("_root.HUDMovieBaseInstance.Stamina._visible", RE::GFxValue(!hide));  // the stamina wheel's job
+}
+
+// The stamina wheel's state (main thread, every frame): Skyrim's stamina, where Link's head is on screen, the BotW
+// rules - up while stamina is below full (or exhausted), red from running dry until full again, gone ~1 s after full.
+void UpdateWheel(RE::PlayerCharacter* player, Snapshot& s) {
+    static bool exhausted = false;
+    static long long lastLowNs = 0;  // the last frame the stamina was below full (0 = not since loading)
+    static float sx = -1.0f, sy = -1.0f;
+    auto* av = player->AsActorValueOwner();
+    s.stamina = av ? std::max(0.0f, av->GetActorValue(RE::ActorValue::kStamina)) : 0.0f;
+    s.staminaMax = std::max(1.0f, player->GetActorValueMax(RE::ActorValue::kStamina));
+    const bool full = s.stamina >= s.staminaMax - 0.5f;
+    if (s.stamina <= 0.5f && !exhausted) {
+        exhausted = true;
+        spdlog::info("hud: stamina ran out (wheel red until full)");
+    }
+    if (full) exhausted = false;
+    s.exhausted = exhausted;
+    const long long now = NowNs();
+    if (!full) lastLowNs = now;
+    const float sinceLow = lastLowNs ? static_cast<float>(now - lastLowNs) / 1e9f : 1e9f;
+    float alpha = full ? std::clamp(1.0f - (sinceLow - 0.8f) / 0.4f, 0.0f, 1.0f) : 1.0f;  // full again: 0.8 s, then fade
+    // beside Link's head (the follow-mode player is Link): his head on screen, then right of it by a share of the height
+    auto* cam = alpha > 0.0f ? RE::Main::WorldRootCamera() : nullptr;
+    if (cam) {
+        RE::NiPoint3 head = player->GetPosition();
+        head.z += std::clamp(player->GetHeight(), 60.0f, 200.0f) * 0.85f;
+        float x = 0, y = 0, z = 0;
+        if (cam->WorldPtToScreenPt3(head, x, y, z, 1e-5f) && z > 0.0f) {
+            y = 1.0f - y;  // the projection's y runs up
+            if (sx < 0.0f) {
+                sx = x;
+                sy = y;
+            }
+            sx += (x - sx) * 0.35f;  // smoothed: the camera's sway doesn't shake it
+            sy += (y - sy) * 0.35f;
+        } else {
+            alpha = 0.0f;  // behind the camera (first person, a cutscene)
+        }
+    } else if (alpha <= 0.0f) {
+        sx = sy = -1.0f;
+    }
+    s.wheelX = sx;
+    s.wheelY = sy;
+    s.wheelAlpha = sx < 0.0f ? 0.0f : alpha;
 }
 
 // Main thread, every frame.
@@ -78,6 +172,43 @@ void Tick(RE::PlayerCharacter* player, bool loaded, const ootbridge::GuestState&
                 s.rtUsable = slot.usable != 0;
                 break;
             }
+        }
+        if (itemmenu::Unlimited() && IsBowValue(items.rtValue)) {  // OoT's quiver is kept full: Skyrim's arrows count
+            s.rtCount = SkyrimArrows(player);
+            s.rtUsable = s.rtUsable || s.rtCount != 0;
+        }
+    }
+    // the remake's d-pad: left the ocarina, right Navi, down the boots
+    if (items.valid) {
+        s.dpad = true;
+        auto cell = [&](const char* value) -> const ootbridge::ItemSlot* {
+            for (std::uint32_t i = 0; i < std::min<std::uint32_t>(items.slotCount, ootbridge::kMaxItemSlots); ++i) {
+                if (std::strcmp(items.slots[i].value, value) == 0 && items.slots[i].owned) return &items.slots[i];
+            }
+            return nullptr;
+        };
+        const int oc = itemmenu::Ocarina();  // the reader's IsGet.Item_Ocarina_* (an older reader: its grid cell)
+        if (oc == 2) s.left.icon = "Item_Ocarina_Time";
+        else if (oc == 1) s.left.icon = "Item_Ocarina_Fairy";
+        else if (const auto* o = oc < 0 ? cell("Ocarina") : nullptr) s.left.icon = o->icon;
+        // the pair d-pad down puts on; before the reader knows, whichever special boots Link owns
+        const int eq = itemmenu::DpadBoot();
+        const auto* boots = eq == 1 ? cell("HeavyBoot") : eq == 2 ? cell("HoverBoot") : nullptr;
+        if (!boots && eq <= 0) boots = cell("HeavyBoot") ? cell("HeavyBoot") : cell("HoverBoot");
+        if (boots) {
+            s.down.icon = boots->icon;
+            s.down.usable = boots->usable != 0;
+        }
+        s.bootsOn = items.bootsValid && items.boots != 0;
+        if (const auto* lens = cell("GlassTruth")) {  // the remake keeps the Lens of Truth on d-pad up
+            s.up.icon = lens->icon;
+            s.up.usable = lens->usable != 0;
+        }
+        static std::string lastPad = "?";
+        if (const std::string now = s.left.icon + " / " + s.down.icon; now != lastPad) {
+            lastPad = now;
+            spdlog::info("hud: d-pad left {}, right Navi, down {}", s.left.icon.empty() ? "(no ocarina)" : s.left.icon,
+                         s.down.icon.empty() ? "(no boots)" : s.down.icon);
         }
     }
     // RT: a Skyrim shout or power from the Thu'um page (thuum_menu.inl), dimmed while the Thu'um recovers
@@ -116,6 +247,28 @@ void Tick(RE::PlayerCharacter* player, bool loaded, const ootbridge::GuestState&
             }
         }
     }
+    // the bow (user, 2026-11-29: "it should function like how the sword icon does and show the skyrim bow you have
+    // equipped"): the bow OoT's bow fires in Skyrim (item_tools.inl PickBow: the one last used, else the strongest),
+    // looked up a few times a second
+    {
+        static std::string bowModel;
+        static std::wstring bowName;
+        static bool once = false;
+        if (g_quarterTick || !once) {
+            once = true;
+            bowModel.clear();
+            bowName.clear();
+            if (auto* bw = itemtools::PickBow(player); bw && bw->GetModel()) {
+                std::string m = bw->GetModel();
+                std::transform(m.begin(), m.end(), m.begin(), [](unsigned char ch) { return ch == '/' ? '\\' : static_cast<char>(std::tolower(ch)); });
+                if (m.rfind("meshes\\", 0) == 0) m = m.substr(7);
+                bowModel = m;
+                bowName = ootdialogue::Widen(bw->GetName());
+            }
+        }
+        s.bowModel = bowModel;
+        s.bowName = bowName;
+    }
     // the Ocarina is on RT Skyrim-side only too (ocarina.inl plays it); the slot names the Fairy Ocarina or the
     // Ocarina of Time, whichever Link has
     if (itemmenu::RtIsOcarina()) {
@@ -149,11 +302,48 @@ void Tick(RE::PlayerCharacter* player, bool loaded, const ootbridge::GuestState&
     // A: what the action button uses in Skyrim (the follow prompt's target), only while OoT's own A is free
     if (g_promptRef && (guest.status & ootbridge::guest_status::kPromptEmpty)) {
         if (auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(g_promptRef)) {
-            std::string t = ActionText(ref);
-            const auto sp = t.find(' ');
-            if (sp != std::string::npos) t.resize(sp);
-            s.action = ootdialogue::Widen(t.c_str());
+            // Skyrim's own activate text ("Mine\nIron Ore Vein"), as its prompt showed; else ActionText's guess
+            // ("A: Open - Wooden Door")
+            std::string verb, name;
+            RE::BSString text;
+            if (auto* base = ref->GetBaseObject(); base && base->GetActivateText(ref, text) && text.c_str()) {
+                std::string t = text.c_str();
+                for (std::size_t lt; (lt = t.find('<')) != std::string::npos;) {  // markup (font colours)
+                    const auto gt = t.find('>', lt);
+                    t.erase(lt, gt == std::string::npos ? std::string::npos : gt - lt + 1);
+                }
+                const auto nl = t.find('\n');
+                verb = t.substr(0, nl);
+                if (nl != std::string::npos) name = t.substr(nl + 1);
+            }
+            if (verb.empty()) {
+                const std::string t = ActionText(ref);
+                const auto v0 = t.find(": "), dash = t.find(" - ");
+                verb = t.substr(v0 == std::string::npos ? 0 : v0 + 2, dash == std::string::npos ? std::string::npos
+                                                                                               : dash - (v0 + 2));
+                if (dash != std::string::npos) name = t.substr(dash + 3);
+            }
+            s.action = ootdialogue::Widen(verb.c_str());
+            s.actionName = ootdialogue::Widen(name.c_str());
+            s.actionCrime = ref->IsCrimeToActivate();
         }
+    }
+    if (epona::Riding()) {  // on horseback A is Epona's: "Faster" / "Get off"
+        s.action = epona::ActionWord();
+        s.actionName.clear();
+        s.actionCrime = false;
+    }
+    UpdateWheel(player, s);
+    {  // rupees: shown a few seconds after the count changes
+        menuui::LoadData();
+        static std::int32_t lastGold = -1;
+        static long long showUntil = 0;
+        const long long nowNs = NowNs();
+        if (lastGold >= 0 && s.gold != lastGold) {
+            showUntil = nowNs + static_cast<long long>(menuui::L("hud.rupee", 4, 3.0f) * 1e9f);
+        }
+        lastGold = s.gold;
+        s.rupee = nowNs < showUntil;
     }
     if (!meterHidden || g_quarterTick) {  // re-asserted: the HUD may show its meters again on its own
         SetSkyrimMagickaHidden(true);
@@ -261,6 +451,55 @@ void Label(DirectX::SpriteBatch& b, const std::wstring& s, float cx, float cy, f
     ootdialogue::Text(b, f, s, cx - w * 0.5f, cy - f.GetLineSpacing() * sc * 0.5f, sc, col, 1.0f);
 }
 
+// The stamina wheel (BotW / TotK / Skyward Sword): a thick inner wheel for the first StaminaPerWheel, a thin outer ring
+// for the rest (a full circle = PerOuterRing more, or all of it when there is more than that); the outer ring empties
+// first. Green; red while exhausted (pulsing). Segments are one sprite turned round the centre.
+void DrawWheel(DirectX::SpriteBatch& b, const Snapshot& s, float W, float H) {
+    if (s.wheelAlpha <= 0.0f || s.staminaMax <= 0.0f) return;
+    using menuui::L;
+    auto* sheet = menuui::gpu.sheet.Get();
+    const float d = L("hud.wheel", 0, 0.078f) * H;
+    const float cx = s.wheelX * W + L("hud.wheel", 1, 0.085f) * H, cy = s.wheelY * H + L("hud.wheel", 2, -0.02f) * H;
+    const int segs = std::max(8, static_cast<int>(L("hud.wheel", 3, 120.0f)));
+    const float perIn = std::max(1.0f, L("hud.wheel", 4, 100.0f)), perOut = std::max(1.0f, L("hud.wheel", 5, 200.0f));
+    const float canvas = d * 1.27f * 1.04f;  // the sprites' square spans the outer ring (tools/make_oot_menu.py WHEEL)
+    const float a = s.wheelAlpha;
+    const float inCap = std::min(s.staminaMax, perIn), outCap = std::max(0.0f, s.staminaMax - perIn);
+    const float inFrac = std::clamp(s.stamina / inCap, 0.0f, 1.0f);
+    const float outFrac = outCap > 0.0f ? std::clamp((s.stamina - inCap) / std::max(outCap, perOut), 0.0f, 1.0f) : 0.0f;
+    const float outRing = outCap > 0.0f ? std::min(1.0f, outCap / perOut) : 0.0f;  // how much of a circle it spans
+    float pulse = 1.0f;
+    if (s.exhausted) pulse = 0.75f + 0.25f * std::sin(static_cast<float>(NowNs() % 1000000000LL) / 1e9f * 6.2831853f);
+    const DirectX::XMFLOAT3 col = s.exhausted ? DirectX::XMFLOAT3{0.9f * pulse, 0.2f * pulse, 0.14f * pulse}
+                                              : DirectX::XMFLOAT3{0.36f, 0.86f, 0.32f};
+    auto fillRing = [&](const char* key, float frac) {
+        const RECT* r = menuui::S(key);
+        if (!r || frac <= 0.0f) return;
+        const float w = static_cast<float>(r->right - r->left), h = static_cast<float>(r->bottom - r->top);
+        const float scale = canvas / w;
+        const float n = segs * frac;
+        for (int i = 0; i < static_cast<int>(std::ceil(n)); ++i) {
+            const float part = std::min(1.0f, n - i);  // the last segment fades with the remainder
+            b.Draw(sheet, DirectX::XMFLOAT2{cx, cy}, r, menuui::Col(col.x, col.y, col.z, a * part),
+                   6.2831853f * (i + 0.5f) / segs, DirectX::XMFLOAT2{w * 0.5f, h * 0.5f}, scale);
+        }
+    };
+    menuui::Spr(b, "wheel bg inner", cx, cy, canvas, canvas, menuui::Col(1, 1, 1, a));
+    if (outRing > 0.0f) {
+        if (outRing >= 0.999f) {
+            menuui::Spr(b, "wheel bg outer", cx, cy, canvas, canvas, menuui::Col(1, 1, 1, a));
+        } else if (const RECT* r = menuui::S("wheel seg outer")) {  // a partial ring: its backing as far as it goes
+            const float w = static_cast<float>(r->right - r->left), h = static_cast<float>(r->bottom - r->top);
+            for (int i = 0; i < static_cast<int>(segs * outRing); ++i) {
+                b.Draw(sheet, DirectX::XMFLOAT2{cx, cy}, r, menuui::Col(0, 0, 0, 0.45f * a), 6.2831853f * (i + 0.5f) / segs,
+                       DirectX::XMFLOAT2{w * 0.5f, h * 0.5f}, canvas / w);
+            }
+        }
+    }
+    fillRing("wheel seg inner", inFrac);
+    fillRing("wheel seg outer", outFrac);  // already a share of a full circle
+}
+
 void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     if (r.failed) return;
     if (!r.tried && !Load(device)) {
@@ -277,83 +516,144 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     auto* hud = r.hud.Get();
 
     if (aimcam::ShowReticle()) DrawReticle(b, hud, W, H);
+    epona::DrawCarrots(b, device, W, H);  // Epona's carrots, top centre, while riding
+    // 2026-11-29, user: "completely redesign the UI you made to resemble the oot remake even more" (with a screenshot of
+    // the remake's HUD): the remake's own pieces and places, from src/menu_ui.inl's art (tools/make_oot_menu.py).
+    if (!menuui::EnsureArt(device)) return;
+    using menuui::L;
+    auto* sheet = menuui::gpu.sheet.Get();
+    const DirectX::XMVECTORF32 white{{{1, 1, 1, 1}}};
+    DrawWheel(b, s, W, H);
+    const DirectX::XMFLOAT3 kWhite{1, 1, 1}, kGreen{0.5f, 0.95f, 0.38f}, kRed{1.0f, 0.5f, 0.42f};
 
-    // the magic meter, under the hearts
+    // where hearts_hud.inl puts the hearts (INI HeartSize / HeartsX / HeartsY): the magic and the d-pad hang off them
+    const int containers = std::max(1, g_hearts.containers.load());
+    const float size = std::max(8.0f, g_settings.heartSize * H);
+    const int rows = g_hearts.show.load() ? (containers + 9) / 10 : 1;
+    const float hx0 = g_settings.heartsX * W + size * 0.5f;  // the first heart's centre
+    const float lastRow = g_settings.heartsY * H + size * 0.5f + (rows - 1) * size * hearts::kHeartRowStep;
+
+    // the magic meter: the remake's segmented green bar under the hearts, longer with more magicka (OoT's double magic)
+    const float magicY = lastRow + L("hud.magic", 1) * H;
     if (s.magickaMax > 0.0f) {
-        const int containers = std::max(1, g_hearts.containers.load());
-        const float size = std::max(8.0f, g_settings.heartSize * H);
-        const int rows = g_hearts.show.load() ? (containers + 9) / 10 : 0;
-        const float mx = g_settings.heartsX * W, my = g_settings.heartsY * H + rows * size * 0.92f + 0.012f * H;
-        const float mw = 0.20f * H * std::clamp(std::sqrt(s.magickaMax / 100.0f), 1.0f, 2.0f), mh = 0.022f * H;
-        const float frac = std::clamp(s.magicka / s.magickaMax, 0.0f, 1.0f);
-        const DirectX::XMVECTORF32 white{{{1, 1, 1, 1}}};
-        b.Draw(hud, RECT{static_cast<LONG>(mx), static_cast<LONG>(my), static_cast<LONG>(mx + mw), static_cast<LONG>(my + mh)},
-               &kMpBase, white);
-        if (frac > 0.0f) {
-            const RECT src{kMpFill.left, kMpFill.top, kMpFill.left + static_cast<LONG>(512 * frac), kMpFill.bottom};
-            b.Draw(hud, RECT{static_cast<LONG>(mx), static_cast<LONG>(my), static_cast<LONG>(mx + mw * frac),
-                             static_cast<LONG>(my + mh)}, &src, white);
-        }
-        b.Draw(hud, RECT{static_cast<LONG>(mx), static_cast<LONG>(my), static_cast<LONG>(mx + mw), static_cast<LONG>(my + mh)},
-               &kMpFrame, white);
+        const float mh = L("hud.magic", 2) * H, mx = hx0 - size * 0.33f;
+        // as long as Skyrim's max magicka (user, 2026-11-29: "increase or decrease in size depending on the amount of
+        // magicka ... like the hearts do for health"): 100 = half a row of hearts (OoT's magic), 200 = a row (double
+        // magic), on up to 400 (two rows' length); never shorter than a quarter of 100
+        const float unit = L("hud.magic", 3) * H;  // 100 magicka
+        menuui::MagicBar(b, mx, magicY, unit * menuui::MagicLength(s.magickaMax), mh, s.magicka / s.magickaMax, unit);
     }
 
-    // rupees, bottom left
-    {
-        const float rs = 0.055f * H, rx = g_settings.heartsX * W, ry = 0.93f * H;
-        Sprite(b, hud, kNumBase, rx + rs * 0.3f + rs * 1.6f, ry, rs * 3.2f, rs * 0.9f);
-        Sprite(b, hud, kRupee, rx + rs * 0.5f, ry, rs, rs);
-        wchar_t num[16];
-        std::swprintf(num, 16, L"%d", std::max(0, s.gold));
-        const std::wstring n(num);
-        const float px = 0.034f * H;
-        if (ootdialogue::r.text) {
-            const auto& f = *ootdialogue::r.text;
-            const float sc = px / ootdialogue::kTextPx;
-            ootdialogue::Text(b, f, n, rx + rs * 1.05f, ry - f.GetLineSpacing() * sc * 0.5f, sc, {1, 1, 1, 1}, 1.0f);
-        }
+    // the d-pad, under the magic: up the Lens of Truth and down the boots in the remake's shield slots (down's flipped,
+    // lit while the boots are on), left the ocarina, right Navi, the d-pad mark between
+    if (s.dpad) {
+        const float cx = hx0 + (L("hud.dpad", 0) - L("hud.hearts", 0)) * H, cy = magicY + L("hud.dpad", 1) * H;
+        const float arm = L("hud.dpad", 2) * H, side = L("hud.dpad", 3) * H;
+        const float eh = L("hud.dpad.size", 0) * H, is = L("hud.dpad.size", 1) * H, cs = L("hud.dpad.size", 2) * H;
+        const float ew = eh * menuui::Aspect(menuui::S("hud equip"));
+        auto slot = [&](const Snapshot::Pad& pad, float y, bool flip, bool lit) {
+            if (lit) menuui::Spr(b, "hud equip glow", cx, y, ew * 1.2f, eh * 1.2f, white, flip);
+            menuui::Spr(b, "hud equip", cx, y, ew, eh, pad.icon.empty() ? menuui::Col(1, 1, 1, 0.55f) : white, flip);
+            if (!pad.icon.empty()) {
+                menuui::Icon(b, pad.icon, cx, y + (flip ? 0.04f : -0.04f) * eh, ew * 0.84f,
+                             pad.usable ? white : menuui::Col(0.45f, 0.45f, 0.45f, 0.6f));
+            }
+        };
+        slot(s.up, cy - arm, false, false);
+        slot(s.down, cy + arm, true, s.bootsOn);
+        if (!s.left.icon.empty()) menuui::Icon(b, s.left.icon, cx - side, cy, is);
+        menuui::Spr(b, "navi", cx + side, cy, is, is, menuui::Col(1, 1, 1, 0.65f));
+        menuui::Spr(b, "dpad", cx, cy, cs, cs);
     }
 
-    // the buttons, top right
-    const float d = 0.105f * H;
-    const DirectX::XMFLOAT3 green{0.45f, 0.9f, 0.45f}, blue{0.45f, 0.62f, 1.0f}, yellow{1.0f, 0.85f, 0.3f};
-    struct Btn {
-        float x, y;
-        DirectX::XMFLOAT3 col;
+    // top right, the remake's item box: RT's item with its count (green while OoT's stock is kept full), and our X box
+    // for the sword (user, 2026-11-26: "sword is the X button no B"), each with its button under it
+    auto box = [&](const char* key, float& bx, float& by, float& bs) {
+        bs = L(key, 2) * H;
+        bx = W - L(key, 0) * H;
+        by = L(key, 1) * H;
+        menuui::Spr(b, "hud item", bx, by, bs, bs);
     };
-    const Btn bB{W - 0.37f * H, 0.10f * H, green}, bA{W - 0.25f * H, 0.14f * H, blue}, bR{W - 0.11f * H, 0.10f * H, yellow};
-    for (const Btn* k : {&bB, &bA, &bR}) {
-        Sprite(b, hud, kGlow, k->x, k->y, d * 1.05f, d * 1.05f, k->col, 0.35f);
-        Sprite(b, hud, kBase, k->x, k->y, d, d);
-        Sprite(b, hud, kRing, k->x, k->y, d, d, k->col);
+    auto tag = [&](const char* glyph, float bx, float by, float bs) {
+        const RECT* g = menuui::S(glyph);
+        const float th = L("hud.tag", 0) * H;
+        menuui::PutC(b, sheet, g, bx, by + L("hud.tag", 1) * H * (bs / (0.148f * H)), th * menuui::Aspect(g), th);
+    };
+    float bx = 0, by = 0, bs = 0;
+    box("hud.r.rt", bx, by, bs);
+    if (!s.rtIcon.empty()) {
+        menuui::Icon(b, menuui::BowSwap(s.rtIcon), bx, by, bs * 0.66f, s.rtUsable ? white : menuui::Col(0.5f, 0.5f, 0.5f, 0.55f));
+        if (s.rtCount >= 0) {
+            menuui::Digits(b, std::to_string(s.rtCount), bx + bs * 0.36f, by + bs * 0.36f, L("hud.count", 0) * H,
+                           s.rtCount == 0 ? kRed : itemmenu::Unlimited() ? kGreen : kWhite);
+        }
     }
+    tag("btn RT", bx, by, bs);
+    box("hud.r.x", bx, by, bs);
     {
         const RECT* wr = nullptr;
         if (r.weapons && !s.weaponModel.empty()) {
             if (auto it = r.weaponRects.find(s.weaponModel); it != r.weaponRects.end()) wr = &it->second;
             else if (auto jt = r.weaponTypeRects.find(s.weaponType); jt != r.weaponTypeRects.end()) wr = &jt->second;
         }
-        if (wr) {
-            Sprite(b, r.weapons.Get(), *wr, bB.x, bB.y, d * 0.82f, d * 0.82f);
-        } else {
-            Sprite(b, hud, s.child ? kSwordKid : kSwordAdult, bB.x, bB.y, d * 0.78f, d * 0.78f);  // no weapon: OoT's sword
-        }
+        if (wr) menuui::PutC(b, r.weapons.Get(), wr, bx, by, bs * 0.7f, bs * 0.7f);
+        else menuui::Icon(b, s.child ? "Weapon_Sword_Kokiri" : "Weapon_Sword_Master", bx, by, bs * 0.7f);  // no weapon
     }
-    if (!s.action.empty()) Label(b, s.action, bA.x, bA.y, 0.024f * H, {1, 1, 1, 1});
-    if (!s.rtIcon.empty() && r.icons) {
-        const auto it = r.iconRects.find(s.rtIcon);
-        if (it != r.iconRects.end()) {
-            Sprite(b, r.icons.Get(), it->second, bR.x, bR.y, d * 0.78f, d * 0.78f, {1, 1, 1}, s.rtUsable ? 1.0f : 0.4f);
+    tag("btn X", bx, by, bs);
+
+    // A: what the action button does in Skyrim and to what ("Mine  Iron Ore Vein  (A)"), bottom centre on the remake's
+    // fading bar; Skyrim's own prompt is kept empty meanwhile (plugin.cpp UpdatePrompt)
+    if (!s.action.empty()) {
+        const float ay = L("hud.action", 0) * H, ah = L("hud.action", 1) * H, px = L("hud.action", 2) * H;
+        const RECT* bar = menuui::S("action bar");
+        const float gap = px * 0.45f, gw = px * 1.15f;
+        const float vw = menuui::TextW(s.action, px), nw = s.actionName.empty() ? 0.0f : menuui::TextW(s.actionName, px);
+        const float total = vw + (nw > 0.0f ? gap + nw : 0.0f) + gap + gw;
+        menuui::PutC(b, sheet, bar, W * 0.5f, ay, std::max(ah * menuui::Aspect(bar), total + ah * 4.0f), ah);
+        float x = W * 0.5f - total * 0.5f;
+        menuui::Text(b, s.action, x, ay, px, -1, s.actionCrime ? DirectX::XMFLOAT4{1.0f, 0.42f, 0.36f, 1} : DirectX::XMFLOAT4{1, 1, 1, 1});
+        x += vw + gap;
+        if (nw > 0.0f) {
+            menuui::Text(b, s.actionName, x, ay, px, -1, {0.86f, 0.82f, 0.74f, 1});
+            x += nw + gap;
         }
-        if (s.rtCount >= 0) {
-            Label(b, std::to_wstring(s.rtCount), bR.x + d * 0.32f, bR.y + d * 0.3f, 0.022f * H,
-                  s.rtCount == 0 ? DirectX::XMFLOAT4{1.0f, 0.45f, 0.4f, 1} : DirectX::XMFLOAT4{1, 1, 1, 1});
-        }
+        menuui::Spr(b, "btn A", x + gw * 0.5f, ay, gw, gw);
     }
-    const float ls = 0.03f * H;
-    Sprite(b, hud, kLetterX, bB.x - d * 0.38f, bB.y + d * 0.38f, ls, ls, green);  // the sword button is X
-    Sprite(b, hud, kLetterA, bA.x - d * 0.38f, bA.y + d * 0.38f, ls, ls, blue);
-    Label(b, L"RT", bR.x - d * 0.4f, bR.y + d * 0.38f, 0.022f * H, {1.0f, 0.86f, 0.47f, 1});
+
+    // rupees, bottom left, for a few seconds after the count changes (the item menu always shows them)
+    if (s.rupee) {
+        const float rx = L("hud.rupee", 0) * H, ry = L("hud.rupee", 1) * H, rs = L("hud.rupee", 2) * H, dh = L("hud.rupee", 3) * H;
+        const std::string n = menuui::Grouped(s.gold);
+        const float nw = menuui::DigitsWidth(n, dh);
+        menuui::Put(b, sheet, menuui::S("num base"), rx - rs * 0.35f, ry - rs * 0.45f, rs * 1.3f + nw + rs * 0.8f, rs * 0.9f);
+        menuui::Spr(b, "rupee", rx, ry, rs, rs);
+        menuui::Digits(b, n, rx + rs * 0.62f + nw, ry + dh * 0.5f, dh);
+    }
+}
+
+// The Skyrim bow's icon (the item menu's bow cell, the RT box): its model's icon, else the bow type's. Render thread.
+bool BowIcon(ID3D11ShaderResourceView*& tex, RECT& rect, std::wstring& name) {
+    if (!r.weapons) return false;
+    std::string model;
+    {
+        std::lock_guard lock(g_mutex);
+        model = g_snap.bowModel;
+        name = g_snap.bowName;
+    }
+    if (model.empty()) return false;
+    if (auto it = r.weaponRects.find(model); it != r.weaponRects.end()) rect = it->second;
+    else if (auto jt = r.weaponTypeRects.find("bow"); jt != r.weaponTypeRects.end()) rect = jt->second;
+    else return false;
+    tex = r.weapons.Get();
+    return true;
+}
+
+// For the item menu's header (src/menu_ui.inl): the magic and gold this HUD last read.
+void MenuStats(float& magicka, float& magickaMax, int& gold) {
+    std::lock_guard lock(g_mutex);
+    magicka = g_snap.magicka;
+    magickaMax = g_snap.magickaMax;
+    gold = g_snap.gold;
 }
 
 void DrawCallback(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {

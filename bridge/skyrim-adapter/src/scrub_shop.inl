@@ -133,6 +133,10 @@ RE::TESBoundObject* Gold() { return RE::TESForm::LookupByID<RE::TESBoundObject>(
 // world's scene root - not on the player's 3D, where the body hiding would cull him: in front of Link, facing him,
 // popping up out of the ground as the shop opens and sinking back when it closes (as the remake's scrub does).
 RE::NiPointer<RE::NiNode> g_scrub;
+// 2026-11-28 ("the scrub merchant model doesnt appear"): alone on the world's scene root he was never drawn (things hung
+// under Link's own root - drops, the hookshot's chain, Nayru's crystal - are); now under g_link.root like them, his
+// world placement turned into that root's frame every frame. The world root only when Link's model isn't there.
+RE::NiPointer<RE::NiNode> g_scrubHost;
 RE::NiPoint3 g_scrubAt{};
 float g_scrubHeading = 0.0f;
 std::int64_t g_scrubSinceNs = 0;
@@ -153,16 +157,26 @@ void PlaceScrub(float rise) {
     yaw.entry[0][0] = c;    yaw.entry[0][1] = sn;  yaw.entry[0][2] = 0.0f;
     yaw.entry[1][0] = -sn;  yaw.entry[1][1] = c;   yaw.entry[1][2] = 0.0f;
     yaw.entry[2][0] = 0.0f; yaw.entry[2][1] = 0.0f; yaw.entry[2][2] = 1.0f;
-    g_scrub->local.rotate = yaw * conv;
-    g_scrub->local.scale = scale;
     const float height = g_settings.scrubHeight * unitsPerMetre;
-    g_scrub->local.translate = g_scrubAt + RE::NiPoint3{0.0f, 0.0f, -height * (1.0f - rise)};
+    const RE::NiPoint3 at = g_scrubAt + RE::NiPoint3{0.0f, 0.0f, -height * (1.0f - rise)};
+    // the world placement (turn, scale, position) in the host's frame
+    const RE::NiTransform hw = g_scrubHost ? g_scrubHost->world : RE::NiTransform{};
+    const float hs = hw.scale > 1e-6f ? hw.scale : 1.0f;
+    const RE::NiMatrix3 hrT = hw.rotate.Transpose();
+    g_scrub->local.rotate = hrT * (yaw * conv);
+    g_scrub->local.scale = scale / hs;
+    g_scrub->local.translate = (hrT * (at - hw.translate)) / hs;
     RE::NiUpdateData update{};
     g_scrub->Update(update);
 }
 
+RE::NiNode* ScrubHost() {
+    if (g_link.root) return g_link.root.get();
+    return RE::Main::WorldRootNode();
+}
+
 void ShowScrub(RE::PlayerCharacter* player) {
-    auto* world = RE::Main::WorldRootNode();
+    auto* world = ScrubHost();
     if (!world || g_scrub) return;
     auto* node = LoadModelCopy("oot\\npc\\scrub_business.nif");  // relative to Data\meshes
     if (!node) {
@@ -178,19 +192,26 @@ void ShowScrub(RE::PlayerCharacter* player) {
     g_scrubHeading = h + 3.14159265f;  // facing Link
     g_scrubSinceNs = NowNs();
     g_scrubLeaving = false;
-    world->AttachChild(node);
+    world->AttachChild(node, true);
+    g_scrubHost.reset(world);
     PlaceScrub(0.0f);
-    spdlog::info("scrub shop: the scrub pops up in front of Link");
+    spdlog::info("scrub shop: the scrub pops up in front of Link (under {})", g_link.root ? "Link's model" : "the world root");
 }
 
 void RemoveScrub() {
     if (!g_scrub) return;
-    if (auto* world = RE::Main::WorldRootNode()) world->DetachChild(g_scrub.get());
+    if (g_scrubHost) g_scrubHost->DetachChild(g_scrub.get());
     g_scrub.reset();
+    g_scrubHost.reset();
 }
 
 void UpdateScrub() {
     if (!g_scrub) return;
+    if (auto* host = ScrubHost(); host && host != g_scrubHost.get()) {  // Link's model rebuilt (age switch)
+        if (g_scrubHost) g_scrubHost->DetachChild(g_scrub.get());
+        host->AttachChild(g_scrub.get(), true);
+        g_scrubHost.reset(host);
+    }
     const float t = static_cast<float>(NowNs() - g_scrubSinceNs) / 1e9f;
     constexpr float kRise = 0.35f, kSink = 0.3f;
     if (g_scrubLeaving) {

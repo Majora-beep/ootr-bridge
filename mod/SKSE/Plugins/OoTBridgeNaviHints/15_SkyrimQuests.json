@@ -1,0 +1,377 @@
+// Navi's hints for Skyrim's quests, stage by stage: the main quest, the Companions, the College of Winterhold, the
+// Thieves Guild and the Dark Brotherhood. Each hint holds from "minStage" to "maxStage" of its quest (the quest's
+// current stage, the one the journal shows), so Navi says what to do NOW, not the whole quest at once.
+// The stage numbers come from Skyrim.esm itself: each range starts at a stage that writes a journal entry and ends
+// just before the next one. Quests are named "Skyrim.esm|0x......" (the comment gives the quest's name).
+//
+// When you track one of these quests in the journal, its stage hint comes right after Navi's quest-log hint (outside
+// dungeons). Untracked, it still shows after the place's own hints while the quest runs.
+// Format: see 00_General.json and docs/NAVI.md. To add a stage hint for any quest (a mod's too):
+//   { "id": "...", "quest": { "id": "MyMod.esp|0x000D62", "minStage": 20, "maxStage": 39 }, "text": "..." }
+{
+  "hints": [
+    // ---- Main quest ---------------------------------------------------------------------------------------------
+    // Unbound (MQ101)
+    { "id": "mq101.cart", "quest": { "id": "Skyrim.esm|0x03372B", "maxStage": 149 }, "voice": "Think",
+      "text": "We're on a cart to Helgen with the Stormcloaks... Stay calm, Link. Something big is about to happen." },
+    { "id": "mq101.dragon", "quest": { "id": "Skyrim.esm|0x03372B", "minStage": 150, "maxStage": 179 }, "voice": "Attention",
+      "text": "A dragon is burning Helgen! Run, Link! Follow Hadvar or Ralof into the keep!" },
+    { "id": "mq101.keep", "quest": { "id": "Skyrim.esm|0x03372B", "minStage": 180, "maxStage": 899 },
+      "text": ["Grab some gear in the keep, then follow your guide down through the tunnels.",
+               "The caves lead out of Helgen. Careful, there's a bear sleeping in there!"] },
+    // Before the Storm (MQ102)
+    { "id": "mq102.riverwood", "quest": { "id": "Skyrim.esm|0x04E50D", "maxStage": 29 },
+      "text": "Your friend's family lives in Riverwood, down the road past the Guardian Stones. Let's talk to them!" },
+    { "id": "mq102.towhiterun", "quest": { "id": "Skyrim.esm|0x04E50D", "minStage": 30, "maxStage": 99 },
+      "text": "They asked you to warn the Jarl of Whiterun about the dragon. Follow the road north to Whiterun!" },
+    { "id": "mq102.jarl", "quest": { "id": "Skyrim.esm|0x04E50D", "minStage": 100, "maxStage": 159 },
+      "text": "We're in Whiterun! Climb up to Dragonsreach at the top of the city and tell Jarl Balgruuf about the dragon." },
+    // Bleak Falls Barrow (MQ103)
+    { "id": "mq103.farengar", "quest": { "id": "Skyrim.esm|0x0D0800", "maxStage": 49 },
+      "text": "Farengar, the Jarl's court wizard, has work for you. His study is next to the throne room in Dragonsreach." },
+    { "id": "mq103.stone", "quest": { "id": "Skyrim.esm|0x0D0800", "minStage": 50, "maxStage": 189 },
+      "text": ["Farengar wants the Dragonstone from Bleak Falls Barrow, up the mountain above Riverwood.",
+               "The big claw door needs the golden claw. Look at its palm! It shows the order of the symbols.",
+               "Got the Dragonstone? Take it back to Farengar in Dragonsreach!"] },
+    // Dragon Rising (MQ104)
+    { "id": "mq104.reward", "quest": { "id": "Skyrim.esm|0x02610C", "maxStage": 12 },
+      "text": "You brought back the Dragonstone! The Jarl wants to reward you. Talk to him in Dragonsreach." },
+    { "id": "mq104.sighted", "quest": { "id": "Skyrim.esm|0x02610C", "minStage": 13, "maxStage": 39 }, "voice": "Attention",
+      "text": "A dragon was seen near Whiterun! Go with Irileth to the Jarl and hear what he wants to do." },
+    { "id": "mq104.watchtower", "quest": { "id": "Skyrim.esm|0x02610C", "minStage": 40, "maxStage": 79 }, "voice": "Attention",
+      "text": "The dragon is at the Western Watchtower, outside Whiterun! Meet Irileth and the guards there. Shoot it when it flies close!" },
+    { "id": "mq104.corpse", "quest": { "id": "Skyrim.esm|0x02610C", "minStage": 80, "maxStage": 89 }, "voice": "SurpriseS",
+      "text": "The dragon is dead! Go take a closer look at its body..." },
+    { "id": "mq104.dragonborn", "quest": { "id": "Skyrim.esm|0x02610C", "minStage": 90, "maxStage": 159 }, "voice": "SurpriseS",
+      "text": "You took the dragon's soul! The guards say that makes you Dragonborn! Go report back to Jarl Balgruuf." },
+    // The Way of the Voice (MQ105)
+    { "id": "mq105.climb", "quest": { "id": "Skyrim.esm|0x0242BA", "maxStage": 29 },
+      "text": "The Greybeards are calling you! Go to Ivarstead and climb the 7,000 Steps to High Hrothgar. Bundle up, it's cold!" },
+    { "id": "mq105.training", "quest": { "id": "Skyrim.esm|0x0242BA", "minStage": 30, "maxStage": 159 },
+      "text": "The Greybeards are testing your Voice. Learn the Words they teach you and Shout when Arngeir asks!" },
+    // The Horn of Jurgen Windcaller (MQ105Ustengrav)
+    { "id": "mqhorn.ustengrav", "quest": { "id": "Skyrim.esm|0x0713DC", "maxStage": 19 },
+      "text": ["Arngeir wants the Horn of Jurgen Windcaller. It's at the bottom of Ustengrav, in the marshes of Hjaalmarch.",
+               "At Ustengrav's three gates, use Whirlwind Sprint as soon as the stones light up!"] },
+    { "id": "mqhorn.note", "quest": { "id": "Skyrim.esm|0x0713DC", "minStage": 20, "maxStage": 29 }, "voice": "SurpriseS",
+      "text": "The horn is gone! Someone left a note where it should be. Read it!" },
+    { "id": "mqhorn.attic", "quest": { "id": "Skyrim.esm|0x0713DC", "minStage": 30, "maxStage": 59 },
+      "text": "The note says to rent the attic room at the Sleeping Giant Inn in Riverwood. Let's see who's waiting for us!" },
+    // A Blade in the Dark (MQ106)
+    { "id": "mq106.delphine", "quest": { "id": "Skyrim.esm|0x032926", "maxStage": 49 }, "voice": "Think",
+      "text": "So Delphine left that note... and she gave the horn back. Talk to her and find out what she wants!" },
+    { "id": "mq106.kynesgrove", "quest": { "id": "Skyrim.esm|0x032926", "minStage": 50, "maxStage": 149 },
+      "text": "Delphine thinks a dragon will rise near Kynesgrove, in Eastmarch. Go with her to the burial mound!" },
+    { "id": "mq106.answers", "quest": { "id": "Skyrim.esm|0x032926", "minStage": 150, "maxStage": 199 },
+      "text": "The dragon is dead! Now Delphine owes you some answers. Talk to her!" },
+    // Diplomatic Immunity (MQ201)
+    { "id": "mq201.plan", "quest": { "id": "Skyrim.esm|0x035D5F", "maxStage": 39 },
+      "text": "Delphine is working out how to get you into the Thalmor Embassy. Talk to her at the Sleeping Giant Inn." },
+    { "id": "mq201.malborn", "quest": { "id": "Skyrim.esm|0x035D5F", "minStage": 40, "maxStage": 99 },
+      "text": "Meet Delphine's contact Malborn at the Winking Skeever in Solitude. Give him the gear you want smuggled in!" },
+    { "id": "mq201.party", "quest": { "id": "Skyrim.esm|0x035D5F", "minStage": 100, "maxStage": 139 }, "voice": "Think",
+      "text": "At the party, find Malborn and make a distraction so you can slip away. Nobody can see you leave!" },
+    { "id": "mq201.office", "quest": { "id": "Skyrim.esm|0x035D5F", "minStage": 140, "maxStage": 209 }, "voice": "Think",
+      "text": "Search the ambassador's office for anything about the dragons. Stay out of sight, Link!" },
+    { "id": "mq201.escape", "quest": { "id": "Skyrim.esm|0x035D5F", "minStage": 210, "maxStage": 249 }, "voice": "Attention",
+      "text": "The Thalmor are hunting a Blade named Esbern in Riften! Get out of the embassy and tell Delphine." },
+    // A Cornered Rat (MQ202)
+    { "id": "mq202.ask", "quest": { "id": "Skyrim.esm|0x036191", "maxStage": 49 },
+      "text": "Esbern is hiding somewhere in Riften. Brynjolf in the market might know where. So might the Bee and Barb!" },
+    { "id": "mq202.warrens", "quest": { "id": "Skyrim.esm|0x036191", "minStage": 50, "maxStage": 149 }, "voice": "Notice",
+      "text": "Esbern is in the Ratway Warrens under Riften, past the Ragged Flagon. Hurry, the Thalmor are close behind!" },
+    { "id": "mq202.found", "quest": { "id": "Skyrim.esm|0x036191", "minStage": 150, "maxStage": 179 },
+      "text": "Esbern trusts you now! Get him out of the Ratway safely." },
+    // Alduin's Wall (MQ203)
+    { "id": "mq203.escort", "quest": { "id": "Skyrim.esm|0x036192", "maxStage": 59 },
+      "text": "Take Esbern to Delphine in Riverwood. He knows so much about dragons!" },
+    { "id": "mq203.skyhaven", "quest": { "id": "Skyrim.esm|0x036192", "minStage": 60, "maxStage": 279 },
+      "text": ["Alduin's Wall is in Sky Haven Temple, hidden behind Karthspire in the Reach.",
+               "The temple's door only opens for a Dragonborn's blood. Esbern will tell you where."] },
+    // The Throat of the World (MQ204)
+    { "id": "mq204.arngeir", "quest": { "id": "Skyrim.esm|0x02D515", "maxStage": 59 },
+      "text": "Alduin's Wall showed a Shout that beat Alduin long ago. Ask Arngeir at High Hrothgar about it!" },
+    { "id": "mq204.clearskies", "quest": { "id": "Skyrim.esm|0x02D515", "minStage": 60, "maxStage": 99 },
+      "text": "Arngeir will teach you Clear Skies. Shout it to blow away the deadly wind on the path up the mountain!" },
+    { "id": "mq204.paarthurnax", "quest": { "id": "Skyrim.esm|0x02D515", "minStage": 100, "maxStage": 199 }, "voice": "SurpriseS",
+      "text": "Paarthurnax is a dragon?! But he's on our side. Listen to him, Link." },
+    // Elder Knowledge (MQ205)
+    { "id": "mq205.where", "quest": { "id": "Skyrim.esm|0x02D516", "maxStage": 49 }, "voice": "Think",
+      "text": "We need the Elder Scroll the ancient Nords used. Esbern or Arngeir might know who can find it." },
+    { "id": "mq205.college", "quest": { "id": "Skyrim.esm|0x02D516", "minStage": 50, "maxStage": 59 },
+      "text": "Someone at the College of Winterhold might know. Ask Urag gro-Shub in the Arcanaeum!" },
+    { "id": "mq205.septimus", "quest": { "id": "Skyrim.esm|0x02D516", "minStage": 60, "maxStage": 99 },
+      "text": ["Septimus Signus lives in a cave in the ice, north of Winterhold. He knows where the Elder Scroll is.",
+               "The way to the Scroll goes through Alftand and down into Blackreach, to the Tower of Mzark!"] },
+    // Alduin's Bane (MQ206)
+    { "id": "mq206.timewound", "quest": { "id": "Skyrim.esm|0x036193", "maxStage": 99 },
+      "text": "Read the Elder Scroll at the Time-Wound, at the very top of the Throat of the World. Watch the vision closely!" },
+    { "id": "mq206.alduin", "quest": { "id": "Skyrim.esm|0x036193", "minStage": 100, "maxStage": 219 }, "voice": "Attention",
+      "text": "You know Dragonrend! Shout it at Alduin to pull him out of the sky, then strike!" },
+    // The Fallen (MQ301)
+    { "id": "mq301.where", "quest": { "id": "Skyrim.esm|0x044C56", "maxStage": 24 }, "voice": "Think",
+      "text": "Alduin flew away... One of his dragons might know where he went. Ask Paarthurnax or Esbern!" },
+    { "id": "mq301.jarl", "quest": { "id": "Skyrim.esm|0x044C56", "minStage": 25, "maxStage": 29 },
+      "text": "Dragonsreach was built to hold a dragon! Ask Jarl Balgruuf to help you trap one there." },
+    { "id": "mq301.truce", "quest": { "id": "Skyrim.esm|0x044C56", "minStage": 30, "maxStage": 49 }, "voice": "Think",
+      "text": "The Jarl won't help while the war goes on. We need a truce first... Maybe the Greybeards can help." },
+    { "id": "mq301.lure", "quest": { "id": "Skyrim.esm|0x044C56", "minStage": 50, "maxStage": 69 },
+      "text": "Now we need a way to call a dragon into the trap. Paarthurnax or Esbern might know a Shout for that!" },
+    { "id": "mq301.call", "quest": { "id": "Skyrim.esm|0x044C56", "minStage": 70, "maxStage": 199 },
+      "text": "You know Odahviing's name! Shout it from the Dragonsreach porch. When he lands, the trap will close!" },
+    { "id": "mq301.ask", "quest": { "id": "Skyrim.esm|0x044C56", "minStage": 200, "maxStage": 219 },
+      "text": "Odahviing is trapped! Talk to him and find out where Alduin is hiding." },
+    // Season Unending (MQ302)
+    { "id": "mq302.arngeir", "quest": { "id": "Skyrim.esm|0x045923", "maxStage": 14 },
+      "text": "Ask Arngeir to hold a peace council at High Hrothgar. Alduin is a danger to both sides!" },
+    { "id": "mq302.leaders", "quest": { "id": "Skyrim.esm|0x045923", "minStage": 15, "maxStage": 299 },
+      "text": "Arngeir agreed! Now get General Tullius in Solitude and Ulfric Stormcloak in Windhelm to come to the council." },
+    // The World-Eater's Eyrie (MQ303)
+    { "id": "mq303.odahviing", "quest": { "id": "Skyrim.esm|0x046EF0", "maxStage": 99 },
+      "text": "Set Odahviing free and talk to him. He'll fly you to Skuldafn, Alduin's temple high in the mountains!" },
+    { "id": "mq303.skuldafn", "quest": { "id": "Skyrim.esm|0x046EF0", "minStage": 100, "maxStage": 299 },
+      "text": "Climb through Skuldafn to the top. The Dragon Priest's staff opens Alduin's portal to Sovngarde!" },
+    // Sovngarde (MQ304)
+    { "id": "mq304.find", "quest": { "id": "Skyrim.esm|0x046EF1", "maxStage": 49 }, "voice": "SurpriseS",
+      "text": "This is Sovngarde... Alduin is hiding somewhere here. Let's find out how to beat him!" },
+    { "id": "mq304.hall", "quest": { "id": "Skyrim.esm|0x046EF1", "minStage": 50, "maxStage": 199 },
+      "text": "Alduin's mist traps lost souls! Get through it to the Hall of Valor. Tsun guards the bridge... prove yourself!" },
+    // Dragonslayer (MQ305)
+    { "id": "mq305.mist", "quest": { "id": "Skyrim.esm|0x046EF2", "maxStage": 119 }, "voice": "EncourageS",
+      "text": "Shout Clear Skies together with the heroes of Sovngarde to blow away Alduin's mist!" },
+    { "id": "mq305.fight", "quest": { "id": "Skyrim.esm|0x046EF2", "minStage": 120, "maxStage": 199 }, "voice": "EncourageS",
+      "text": "The mist is gone, so Alduin has to fight! Dragonrend, Link! Don't let him fly away!" },
+
+    // ---- The Companions -----------------------------------------------------------------------------------------
+    // Take Up Arms (C00)
+    { "id": "c00.kodlak", "quest": { "id": "Skyrim.esm|0x04B2D9", "maxStage": 19 },
+      "text": "To join the Companions, talk to their leader, Kodlak Whitemane, in Jorrvaskr." },
+    { "id": "c00.tasks", "quest": { "id": "Skyrim.esm|0x04B2D9", "minStage": 20, "maxStage": 99 },
+      "text": "Show the Companions what you can do! Spar with Vilkas out back, then run the errands they give you." },
+    // Proving Honor (C01)
+    { "id": "c01.skjor", "quest": { "id": "Skyrim.esm|0x06E803", "maxStage": 19 },
+      "text": "Skjor wants to talk to you about the next step. Find him in Jorrvaskr." },
+    { "id": "c01.fragment", "quest": { "id": "Skyrim.esm|0x06E803", "minStage": 20, "maxStage": 199 },
+      "text": "Your last trial: bring back a fragment of Wuuthrad, Ysgramor's axe! A Companion will be watching how you fight." },
+    // Brotherhood (C02)
+    { "id": "c02.follow", "quest": { "id": "Skyrim.esm|0x06E804", "maxStage": 199 }, "voice": "Happy",
+      "text": "The Companions are waiting for you! Follow them, Link. I think something important is about to happen!" },
+    // The Silver Hand (C03)
+    { "id": "c03.talk", "quest": { "id": "Skyrim.esm|0x01CEF4", "maxStage": 9 },
+      "text": "Aela and Skjor want to talk to you about a special job." },
+    { "id": "c03.skyforge", "quest": { "id": "Skyrim.esm|0x01CEF4", "minStage": 10, "maxStage": 24 }, "voice": "Think",
+      "text": "Meet Skjor under the Skyforge tonight. It sounds like a secret..." },
+    { "id": "c03.attack", "quest": { "id": "Skyrim.esm|0x01CEF4", "minStage": 25, "maxStage": 199 },
+      "text": "Aela and Skjor want to strike a Silver Hand camp. Those hunters hate werewolves! Stay close to them." },
+    // Blood's Honor (C04)
+    { "id": "c04.kodlak", "quest": { "id": "Skyrim.esm|0x01CEF5", "maxStage": 19 },
+      "text": "Kodlak heard about your missions with Aela. He wants to talk to you." },
+    { "id": "c04.witches", "quest": { "id": "Skyrim.esm|0x01CEF5", "minStage": 20, "maxStage": 199 },
+      "text": "Kodlak wants to be free of the beast blood. Find the Glenmoril Witches near Falkreath and bring back their heads." },
+    // Purity of Revenge (C05)
+    { "id": "c05.revenge", "quest": { "id": "Skyrim.esm|0x06E805", "maxStage": 19 }, "voice": "Attention",
+      "text": "Vilkas wants revenge for Kodlak. Go with him and wipe out the Silver Hand!" },
+    // Glory of the Dead (C06)
+    { "id": "c06.funeral", "quest": { "id": "Skyrim.esm|0x01CEF6", "maxStage": 14 }, "voice": "Think",
+      "text": "Kodlak's funeral is at the Skyforge. We should be there, Link." },
+    { "id": "c06.fragments", "quest": { "id": "Skyrim.esm|0x01CEF6", "minStage": 15, "maxStage": 19 },
+      "text": "Eorlund needs the fragments of Wuuthrad. Bring them to him at the Skyforge." },
+    { "id": "c06.underforge", "quest": { "id": "Skyrim.esm|0x01CEF6", "minStage": 20, "maxStage": 29 },
+      "text": "The Circle is meeting in the Underforge. Go there and decide what to do next." },
+    { "id": "c06.tomb", "quest": { "id": "Skyrim.esm|0x01CEF6", "minStage": 30, "maxStage": 199 },
+      "text": "Take Kodlak's soul to Ysgramor's Tomb, far north in Winterhold. Light the Flame of the Harbinger!" },
+
+    // ---- The College of Winterhold ------------------------------------------------------------------------------
+    // First Lessons (MG01)
+    { "id": "mg01.join", "quest": { "id": "Skyrim.esm|0x01F251", "maxStage": 19 },
+      "text": "This is the College of Winterhold! Talk to Faralda at the bridge if you want to join." },
+    { "id": "mg01.test", "quest": { "id": "Skyrim.esm|0x01F251", "minStage": 20, "maxStage": 29 },
+      "text": "Faralda wants to see some magic! Cast the spell she asks for. If you don't know it, she'll sell it to you." },
+    { "id": "mg01.tour", "quest": { "id": "Skyrim.esm|0x01F251", "minStage": 30, "maxStage": 49 }, "voice": "Happy",
+      "text": "You're in! Find Mirabelle Ervine. She'll show you around the College." },
+    { "id": "mg01.tolfdir", "quest": { "id": "Skyrim.esm|0x01F251", "minStage": 50, "maxStage": 199 },
+      "text": "Tolfdir looks after the new apprentices. Go find him in the Hall of the Elements!" },
+    // Under Saarthal (MG02)
+    { "id": "mg02.go", "quest": { "id": "Skyrim.esm|0x01F252", "maxStage": 24 },
+      "text": "Tolfdir is taking the apprentices to Saarthal, just outside Winterhold. Meet him there!" },
+    { "id": "mg02.arniel", "quest": { "id": "Skyrim.esm|0x01F252", "minStage": 25, "maxStage": 39 },
+      "text": "Help Arniel Gane at the dig. Look around the ruins for enchanted things!" },
+    { "id": "mg02.deeper", "quest": { "id": "Skyrim.esm|0x01F252", "minStage": 40, "maxStage": 69 }, "voice": "Notice",
+      "text": "A hidden passage opened! Follow Tolfdir deeper into Saarthal... and did you see that vision? Something's wrong here." },
+    { "id": "mg02.report", "quest": { "id": "Skyrim.esm|0x01F252", "minStage": 70, "maxStage": 199 },
+      "text": "Tolfdir found a strange orb! Go back to the College and tell the Arch-Mage, Savos Aren." },
+    // Hitting the Books (MG03)
+    { "id": "mg03.mirabelle", "quest": { "id": "Skyrim.esm|0x01F253", "maxStage": 19 },
+      "text": "Tolfdir is still busy at Saarthal. Ask Mirabelle Ervine how to research the orb." },
+    { "id": "mg03.urag", "quest": { "id": "Skyrim.esm|0x01F253", "minStage": 20, "maxStage": 29 },
+      "text": "Talk to Urag gro-Shub in the Arcanaeum. He knows every book in the College!" },
+    { "id": "mg03.fellglow", "quest": { "id": "Skyrim.esm|0x01F253", "minStage": 30, "maxStage": 49 },
+      "text": "An apprentice named Orthorn stole Urag's books and ran off to Fellglow Keep, in Whiterun Hold." },
+    { "id": "mg03.orthorn", "quest": { "id": "Skyrim.esm|0x01F253", "minStage": 50, "maxStage": 59 }, "voice": "Think",
+      "text": "Orthorn is locked up here! He says he'll help you find the books if you set him free." },
+    { "id": "mg03.return", "quest": { "id": "Skyrim.esm|0x01F253", "minStage": 60, "maxStage": 199 },
+      "text": "You have the books! Bring them back to Urag at the College." },
+    // Good Intentions (MG04)
+    { "id": "mg04.tolfdir", "quest": { "id": "Skyrim.esm|0x01F254", "maxStage": 19 },
+      "text": "Urag wants you to tell Tolfdir about the book \"Night of Tears\"." },
+    { "id": "mg04.psijic", "quest": { "id": "Skyrim.esm|0x01F254", "minStage": 20, "maxStage": 39 }, "voice": "Think",
+      "text": "Ancano wants you to follow him. A monk of the Psijic Order is waiting in the Arch-Mage's quarters!" },
+    { "id": "mg04.augur", "quest": { "id": "Skyrim.esm|0x01F254", "minStage": 40, "maxStage": 49 },
+      "text": "The monk says to find the Augur of Dunlain. He lives in the Midden, under the College!" },
+    { "id": "mg04.staff", "quest": { "id": "Skyrim.esm|0x01F254", "minStage": 50, "maxStage": 199 },
+      "text": "The Augur says we need the Staff of Magnus! Tell the Arch-Mage right away." },
+    // Containment (MG05)
+    { "id": "mg05.archmage", "quest": { "id": "Skyrim.esm|0x01F255", "maxStage": 29 }, "voice": "Attention",
+      "text": "Something is wrong with the Eye of Magnus! Find the Arch-Mage and make sure he's safe!" },
+    { "id": "mg05.town", "quest": { "id": "Skyrim.esm|0x01F255", "minStage": 30, "maxStage": 49 }, "voice": "Attention",
+      "text": "Strange creatures are attacking Winterhold! Go protect the town!" },
+    { "id": "mg05.mirabelle", "quest": { "id": "Skyrim.esm|0x01F255", "minStage": 50, "maxStage": 199 },
+      "text": "Winterhold is safe for now. Tell Mirabelle Ervine what happened." },
+    // The Staff of Magnus (MG07)
+    { "id": "mg07.labyrinthian", "quest": { "id": "Skyrim.esm|0x01F257", "maxStage": 49 },
+      "text": "The Staff of Magnus is deep in Labyrinthian, in Hjaalmarch. Only the staff can stop Ancano!" },
+    { "id": "mg07.return", "quest": { "id": "Skyrim.esm|0x01F257", "minStage": 50, "maxStage": 199 }, "voice": "Attention",
+      "text": "You have the Staff of Magnus! Hurry back to the College!" },
+    // The Eye of Magnus (MG08)
+    { "id": "mg08.ancano", "quest": { "id": "Skyrim.esm|0x01F258", "maxStage": 39 }, "voice": "EncourageS",
+      "text": "Use the Staff of Magnus to break Ancano's shield at the Eye. Stop him, Link!" },
+    { "id": "mg08.tolfdir", "quest": { "id": "Skyrim.esm|0x01F258", "minStage": 40, "maxStage": 199 },
+      "text": "Ancano is beaten, but the Eye is still pulsing... Talk to Tolfdir!" },
+
+    // ---- The Thieves Guild --------------------------------------------------------------------------------------
+    // A Chance Arrangement (TG00)
+    { "id": "tg00.scheme", "quest": { "id": "Skyrim.esm|0x021556", "maxStage": 199 }, "voice": "Think",
+      "text": "Brynjolf's scheme: while he keeps the market busy, take Madesi's silver ring from his stall and slip it into Brand-Shei's pocket." },
+    // Taking Care of Business (TG01)
+    { "id": "tg01.flagon", "quest": { "id": "Skyrim.esm|0x01F326", "maxStage": 19 },
+      "text": "Brynjolf said to find him at the Ragged Flagon, deep in the Ratway under Riften." },
+    { "id": "tg01.debts", "quest": { "id": "Skyrim.esm|0x01F326", "minStage": 20, "maxStage": 199 },
+      "text": "Collect from Keerava, Bersi and Haelga in Riften. Find out what each of them cares about most!" },
+    // Loud and Clear (TG02)
+    { "id": "tg02.mercer", "quest": { "id": "Skyrim.esm|0x02154E", "maxStage": 19 },
+      "text": "Brynjolf is taking you to meet the Guild Master. Follow him!" },
+    { "id": "tg02.task", "quest": { "id": "Skyrim.esm|0x02154E", "minStage": 20, "maxStage": 29 },
+      "text": "Mercer Frey runs the Guild. Ask Brynjolf about your first real job!" },
+    { "id": "tg02.goldenglow", "quest": { "id": "Skyrim.esm|0x02154E", "minStage": 30, "maxStage": 199 },
+      "text": "Goldenglow Estate is on an island west of Riften. Burn just three beehives and empty the owner's safe!" },
+    // Dampened Spirits (TG03)
+    { "id": "tg03.maven", "quest": { "id": "Skyrim.esm|0x02154F", "maxStage": 19 },
+      "text": "Maven Black-Briar has a job for you. She's usually at the Bee and Barb in Riften." },
+    { "id": "tg03.mallus", "quest": { "id": "Skyrim.esm|0x02154F", "minStage": 20, "maxStage": 29 },
+      "text": "Meet Mallus Maccius at the Bannered Mare in Whiterun. He has a plan for Honningbrew Meadery." },
+    { "id": "tg03.pests", "quest": { "id": "Skyrim.esm|0x02154F", "minStage": 30, "maxStage": 39 },
+      "text": "Offer to help Sabjorn with his pest problem. That's how we get into the meadery!" },
+    { "id": "tg03.poison", "quest": { "id": "Skyrim.esm|0x02154F", "minStage": 40, "maxStage": 79 }, "voice": "Think",
+      "text": "Poison the nests in the tunnels under the meadery... then pour some of that poison into Sabjorn's mead vat too." },
+    { "id": "tg03.office", "quest": { "id": "Skyrim.esm|0x02154F", "minStage": 80, "maxStage": 199 },
+      "text": "The plan worked! Now search Sabjorn's office to see who paid for all of this." },
+    // Scoundrel's Folly (TG04)
+    { "id": "tg04.mercer", "quest": { "id": "Skyrim.esm|0x021550", "maxStage": 19 },
+      "text": "Talk to Mercer Frey about what we found. Who is the Guild's secret enemy?" },
+    { "id": "tg04.gulumei", "quest": { "id": "Skyrim.esm|0x021550", "minStage": 20, "maxStage": 39 },
+      "text": "Find Gulum-Ei in Solitude. He's usually at the Winking Skeever." },
+    { "id": "tg04.follow", "quest": { "id": "Skyrim.esm|0x021550", "minStage": 40, "maxStage": 199 }, "voice": "Think",
+      "text": "Gulum-Ei won't talk. Follow him quietly and see where he goes... Don't let him spot you!" },
+    // Speaking With Silence (TG05)
+    { "id": "tg05.snowveil", "quest": { "id": "Skyrim.esm|0x021551", "maxStage": 199 },
+      "text": "Meet Mercer Frey at Snow Veil Sanctum, in Winterhold Hold. Karliah might be hiding inside." },
+    // Hard Answers (TG06)
+    { "id": "tg06.enthir", "quest": { "id": "Skyrim.esm|0x021552", "maxStage": 19 },
+      "text": "Gallus's journal is in some kind of code. Enthir at the College of Winterhold might be able to read it." },
+    { "id": "tg06.calcelmo", "quest": { "id": "Skyrim.esm|0x021552", "minStage": 20, "maxStage": 29 },
+      "text": "The journal is in Falmer! Calcelmo, the court wizard in Markarth, knows that language best." },
+    { "id": "tg06.steal", "quest": { "id": "Skyrim.esm|0x021552", "minStage": 30, "maxStage": 39 }, "voice": "Think",
+      "text": "Calcelmo won't share. Sneak into his tower in Understone Keep and find his notes..." },
+    { "id": "tg06.rubbing", "quest": { "id": "Skyrim.esm|0x021552", "minStage": 40, "maxStage": 199 }, "voice": "Discover",
+      "text": "The translation is carved on a huge stone! Make a rubbing of it with paper and charcoal." },
+    // The Pursuit (TG07)
+    { "id": "tg07.flagon", "quest": { "id": "Skyrim.esm|0x021553", "maxStage": 29 },
+      "text": "Go back to the Ragged Flagon with Karliah and show Brynjolf what Gallus's journal says." },
+    { "id": "tg07.vault", "quest": { "id": "Skyrim.esm|0x021553", "minStage": 30, "maxStage": 39 }, "voice": "SurpriseS",
+      "text": "The vault is empty! Mercer must have taken everything..." },
+    { "id": "tg07.riftweald", "quest": { "id": "Skyrim.esm|0x021553", "minStage": 40, "maxStage": 59 },
+      "text": "Search Riftweald Manor, Mercer's house in Riften, for a clue to where he went. Watch out for his guard!" },
+    { "id": "tg07.plans", "quest": { "id": "Skyrim.esm|0x021553", "minStage": 60, "maxStage": 199 },
+      "text": "You found Mercer's plans! Bring them to Brynjolf." },
+    // Trinity Restored (TG08A)
+    { "id": "tg08a.karliah", "quest": { "id": "Skyrim.esm|0x057F99", "maxStage": 19 },
+      "text": "Karliah wants to talk to you and Brynjolf before we go after Mercer." },
+    { "id": "tg08a.stone", "quest": { "id": "Skyrim.esm|0x057F99", "minStage": 20, "maxStage": 39 },
+      "text": "Meet Karliah at the old standing stone outside Riften's south-west gate." },
+    { "id": "tg08a.oath", "quest": { "id": "Skyrim.esm|0x057F99", "minStage": 40, "maxStage": 199 },
+      "text": "Karliah wants you to become a Nightingale! Put on the armor and take the Oath." },
+    // Blindsighted (TG08B)
+    { "id": "tg08b.irkngthand", "quest": { "id": "Skyrim.esm|0x021554", "maxStage": 39 },
+      "text": "Mercer is after the Eyes of the Falmer in Irkngthand, a Dwemer ruin in the Pale. Karliah and Brynjolf are inside!" },
+    { "id": "tg08b.mercer", "quest": { "id": "Skyrim.esm|0x021554", "minStage": 40, "maxStage": 44 }, "voice": "Attention",
+      "text": "Mercer was waiting for us! Be careful, Link. He can turn invisible!" },
+    { "id": "tg08b.flood", "quest": { "id": "Skyrim.esm|0x021554", "minStage": 45, "maxStage": 59 }, "voice": "Attention",
+      "text": "The chamber is flooding! Grab the Skeleton Key and get out of here!" },
+    { "id": "tg08b.safe", "quest": { "id": "Skyrim.esm|0x021554", "minStage": 60, "maxStage": 199 }, "voice": "Ease",
+      "text": "We made it out! Talk to Karliah and Brynjolf." },
+    // Darkness Returns (TG09)
+    { "id": "tg09.sepulcher", "quest": { "id": "Skyrim.esm|0x021555", "maxStage": 29 },
+      "text": "Bring the Skeleton Key back to the Twilight Sepulcher, in Falkreath Hold. You have to go alone..." },
+    { "id": "tg09.guardians", "quest": { "id": "Skyrim.esm|0x021555", "minStage": 30, "maxStage": 199 }, "voice": "Notice",
+      "text": "Gallus says the guardians went mad without the Key. Reach the Ebonmere at the end and put it back!" },
+
+    // ---- The Dark Brotherhood -----------------------------------------------------------------------------------
+    // Innocence Lost (DB01)
+    { "id": "db01.aventus", "quest": { "id": "Skyrim.esm|0x01EA50", "maxStage": 19 }, "voice": "Think",
+      "text": "A boy named Aventus Aretino in Windhelm is calling for the Dark Brotherhood... Let's find out why." },
+    { "id": "db01.grelod", "quest": { "id": "Skyrim.esm|0x01EA50", "minStage": 20, "maxStage": 199 }, "voice": "Think",
+      "text": "Aventus wants Grelod the Kind gone. She runs Honorhall Orphanage in Riften... and she's not kind at all." },
+    // With Friends Like These... (DB02)
+    { "id": "db02.shack", "quest": { "id": "Skyrim.esm|0x01EA51", "maxStage": 39 }, "voice": "Think",
+      "text": "Astrid won't let you go until you choose one of the three captives... I don't like this, Link." },
+    { "id": "db02.door", "quest": { "id": "Skyrim.esm|0x01EA51", "minStage": 40, "maxStage": 199 },
+      "text": "The Sanctuary is hidden in the pine forest near Falkreath. The Black Door wants the words \"Silence, my Brother.\"" },
+    // Mourning Never Comes (DB03)
+    { "id": "db03.muiri", "quest": { "id": "Skyrim.esm|0x01EA52", "maxStage": 19 },
+      "text": "Your first contract: talk to Muiri at the Hag's Cure in Markarth." },
+    { "id": "db03.dufont", "quest": { "id": "Skyrim.esm|0x01EA52", "minStage": 20, "maxStage": 39 },
+      "text": "Alain Dufont is hiding in Raldbthar, a Dwemer ruin in the Pale. Muiri pays extra for Nilsine Shatter-Shield in Windhelm too..." },
+    { "id": "db03.back", "quest": { "id": "Skyrim.esm|0x01EA52", "minStage": 40, "maxStage": 49 },
+      "text": "It's done. Go back to Muiri in Markarth." },
+    { "id": "db03.astrid", "quest": { "id": "Skyrim.esm|0x01EA52", "minStage": 50, "maxStage": 199 },
+      "text": "Report back to Astrid at the Sanctuary." },
+    // Whispers in the Dark (DB04)
+    { "id": "db04.coffin", "quest": { "id": "Skyrim.esm|0x01EA53", "maxStage": 49 }, "voice": "Think",
+      "text": "Astrid wants you to spy on Cicero. Hide inside the Night Mother's coffin... Creepy!" },
+    { "id": "db04.listener", "quest": { "id": "Skyrim.esm|0x01EA53", "minStage": 50, "maxStage": 199 }, "voice": "SurpriseS",
+      "text": "The Night Mother spoke to you! Astrid needs time to think. Nazir has more contracts in the meantime." },
+    // Bound Until Death (DB05)
+    { "id": "db05.wedding", "quest": { "id": "Skyrim.esm|0x01EA54", "maxStage": 199 }, "voice": "Think",
+      "text": "Vittoria Vici's wedding is at the Temple of the Divines in Solitude. There's a bonus if it happens during her speech..." },
+    // Breaching Security (DB06)
+    { "id": "db06.gabriella", "quest": { "id": "Skyrim.esm|0x01EA55", "maxStage": 9 },
+      "text": "Gabriella has your next contract. It's about the Emperor's guards." },
+    { "id": "db06.maro", "quest": { "id": "Skyrim.esm|0x01EA55", "minStage": 10, "maxStage": 199 }, "voice": "Think",
+      "text": "Gaius Maro travels between the cities. Plant the forged letter on him afterwards. Doing it inside a city earns a bonus." },
+    // The Cure for Madness (DB07)
+    { "id": "db07.astrid", "quest": { "id": "Skyrim.esm|0x01EA56", "maxStage": 14 },
+      "text": "Something happened with Cicero while you were gone! Talk to Astrid." },
+    { "id": "db07.dawnstar", "quest": { "id": "Skyrim.esm|0x01EA56", "minStage": 15, "maxStage": 199 }, "voice": "Attention",
+      "text": "Cicero fled to the old Sanctuary in Dawnstar, with Arnbjorn chasing him. Go after them!" },
+    // Recipe for Disaster (DB08)
+    { "id": "db08.festus", "quest": { "id": "Skyrim.esm|0x01EA57", "maxStage": 3 },
+      "text": "Festus Krex has your next target: the famous chef they call the Gourmet." },
+    { "id": "db08.anton", "quest": { "id": "Skyrim.esm|0x01EA57", "minStage": 4, "maxStage": 9 },
+      "text": "Only Anton Virane in Markarth knows who the Gourmet really is." },
+    { "id": "db08.balagog", "quest": { "id": "Skyrim.esm|0x01EA57", "minStage": 10, "maxStage": 199 },
+      "text": "The Gourmet is an Orc named Balagog gro-Nolob, staying at the Nightgate Inn. Take his Writ of Passage!" },
+    // To Kill an Empire (DB09)
+    { "id": "db09.astrid", "quest": { "id": "Skyrim.esm|0x01EA58", "maxStage": 9 },
+      "text": "All the contracts are done. Astrid has your final orders." },
+    { "id": "db09.feast", "quest": { "id": "Skyrim.esm|0x01EA58", "minStage": 10, "maxStage": 69 }, "voice": "Think",
+      "text": "You're the Gourmet now! Go to Castle Dour in Solitude and cook for the Emperor's feast..." },
+    { "id": "db09.trap", "quest": { "id": "Skyrim.esm|0x01EA58", "minStage": 70, "maxStage": 199 }, "voice": "Attention",
+      "text": "It was a trap! Soldiers are attacking the Sanctuary. Hurry back and help!" },
+    // Death Incarnate (DB10)
+    { "id": "db10.sanctuary", "quest": { "id": "Skyrim.esm|0x03CEDA", "maxStage": 199 }, "voice": "Attention",
+      "text": "The Sanctuary is under attack! Help everyone you can, Link!" },
+    // Hail Sithis! (DB11)
+    { "id": "db11.katariah", "quest": { "id": "Skyrim.esm|0x01EA59", "maxStage": 199 }, "voice": "Think",
+      "text": "The real Emperor is on his ship, the Katariah, near Solitude. This is the last contract..." }
+  ]
+}

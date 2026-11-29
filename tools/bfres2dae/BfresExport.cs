@@ -99,8 +99,14 @@ static class BfresExport
                     var settings = new DAE.ExportSettings();
                     settings.ImageExtension = ".png";
                     settings.ExportTextures = false; // already written above
-                    DAE.Export(dae, settings, model, textures, fmdl != null ? fmdl.Skeleton : null);
-                    Console.WriteLine(rel + " -> " + dae + "  (" + model.Objects.Count() + " meshes, " +
+                    // Meshes with no triangles (a mod that hides a part, e.g. the Simple Tunic's vest, empties its
+                    // index buffers) make DAE.Export throw "Sequence contains no elements": leave them out.
+                    var meshes = model.Objects.Where(o => o.vertices.Count > 0 && o.lodMeshes.Count > 0 &&
+                        o.lodMeshes[Math.Min(o.DisplayLODIndex, o.lodMeshes.Count - 1)].faces.Count > 0).ToList();
+                    foreach (var o in model.Objects.Except(meshes)) Console.WriteLine("  empty mesh left out: " + o.Text);
+                    DAE.Export(dae, settings, meshes, model.Materials.ToList(), textures,
+                        fmdl != null ? fmdl.Skeleton : null, null);
+                    Console.WriteLine(rel + " -> " + dae + "  (" + meshes.Count + " meshes, " +
                         (fmdl != null ? fmdl.Skeleton.bones.Count : 0) + " bones, " + textures.Count + " textures)");
                 }
             }

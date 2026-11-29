@@ -17,6 +17,8 @@
 // The simulation runs in Skyrim world space, so the cloth feels Link's real movement through Skyrim; the data is OoT
 // model space (metres, Y up) and goes through the model's root node. Pieces run in file order, so the skirt sees the
 // belt's result (Ph_WaistBelt_1). INI: ClothOoT (1 = this, 0 = the old springs), ClothExtraDamping.
+// The solver works on any model's joints (State: joints, root): Link's is `g`; Epona's mane, tail and saddle flaps
+// (OoTBridgeCloth_Epona.json, src/epona_horse.inl, 2026-11-29) run through LoadInto / Run with their own State.
 
 namespace ootcloth {
 
@@ -69,6 +71,8 @@ struct Cloth {
 struct State {
     bool tried = false, ok = false;
     bool child = false;
+    std::string label;                    // for the log ("adult", "child", "Epona")
+    std::vector<RE::NiAVObject*> joints;  // the model's joint nodes (owned by its tree), parents before children
     std::vector<Cloth> cloths;
     std::size_t jointCount = 0;
     RE::NiNode* boundRoot = nullptr;
@@ -78,6 +82,7 @@ struct State {
     std::uint64_t steps = 0;
     int settle = 0;           // frames since loading
     bool firstStepLogged = false;
+    std::uint64_t lastLog = 0;
 } g;
 
 int JointIndex(const std::string& name) {
@@ -89,12 +94,13 @@ int JointIndex(const std::string& name) {
 
 RE::NiPoint3 P3(const nlohmann::json& a) { return {a[0].get<float>(), a[1].get<float>(), a[2].get<float>()}; }
 
-// Load the setup for Link's current age and tie its bones to the model's joints. False: keep the old springs.
-bool Load(bool child) {
+// Load a cloth setup and tie its bones to a model's joints (JointIndex: name -> index into joints, -1 = none).
+bool LoadInto(State& g, const char* path, std::string label, const std::vector<RE::NiAVObject*>& joints, RE::NiNode* root,
+              const std::function<int(const std::string&)>& JointIndex) {
     g = State{};
     g.tried = true;
-    g.child = child;
-    const char* path = child ? "Data\\SKSE\\Plugins\\OoTBridgeCloth_Child.json" : "Data\\SKSE\\Plugins\\OoTBridgeCloth_Adult.json";
+    g.label = std::move(label);
+    g.joints = joints;
     std::ifstream f(path);
     if (!f) {
         spdlog::warn("cloth: {} not found; the old cloth springs stay", path);
@@ -182,29 +188,37 @@ bool Load(bool child) {
         }
         g.cloths.push_back(std::move(cl));
     }
-    g.jointCount = g_link.joints.size();
-    g.boundRoot = g_link.root.get();
+    g.jointCount = g.joints.size();
+    g.boundRoot = root;
     g.parent.assign(g.jointCount, -1);
     std::unordered_map<RE::NiAVObject*, int> index;
     for (std::size_t i = 0; i < g.jointCount; ++i)
-        if (g_link.joints[i]) index[g_link.joints[i]] = static_cast<int>(i);
+        if (g.joints[i]) index[g.joints[i]] = static_cast<int>(i);
     for (std::size_t i = 0; i < g.jointCount; ++i) {
-        auto* n = g_link.joints[i];
+        auto* n = g.joints[i];
         if (!n || !n->parent) continue;
         const auto it = index.find(n->parent);
         if (it != index.end()) g.parent[i] = it->second;
     }
     g.model.assign(g.jointCount, RE::NiTransform{});
     g.ok = !g.cloths.empty();
-    spdlog::info("cloth: OoT's {} cloth setup loaded: {} pieces{}", child ? "child" : "adult", g.cloths.size(),
+    spdlog::info("cloth: OoT's {} cloth setup loaded: {} pieces{}", g.label, g.cloths.size(),
                  missing ? fmt::format(", {} left out", missing) : std::string());
     return g.ok;
 }
 
+// Link's setup for his current age. False: keep the old springs.
+bool Load(bool child) {
+    const char* path = child ? "Data\\SKSE\\Plugins\\OoTBridgeCloth_Child.json" : "Data\\SKSE\\Plugins\\OoTBridgeCloth_Adult.json";
+    const bool ok = LoadInto(g, path, child ? "child" : "adult", g_link.joints, g_link.root.get(), JointIndex);
+    g.child = child;
+    return ok;
+}
+
 // model-space transforms of every joint from the nodes' locals (parents come first in the joint order)
-void RebuildModel() {
+void RebuildModel(State& g) {
     for (std::size_t i = 0; i < g.jointCount; ++i) {
-        auto* n = g_link.joints[i];
+        auto* n = g.joints[i];
         if (!n) continue;
         const int p = g.parent[i];
         g.model[i] = p >= 0 ? g.model[p] * n->local : n->local;
@@ -212,15 +226,15 @@ void RebuildModel() {
 }
 
 // a bone-space point (OoT metres) of joint ji in world units
-RE::NiPoint3 ToWorld(const RE::NiTransform& rootW, int ji, const RE::NiPoint3& local) {
+RE::NiPoint3 ToWorld(const State& g, const RE::NiTransform& rootW, int ji, const RE::NiPoint3& local) {
     return rootW * (g.model[ji] * (local * kModelUnits));
 }
 
-void Skin(Cloth& c, const RE::NiTransform& rootW) {
+void Skin(const State& g, Cloth& c, const RE::NiTransform& rootW) {
     c.S.resize(c.skin.size());
     for (std::size_t v = 0; v < c.skin.size(); ++v) {
         RE::NiPoint3 p{};
-        for (const auto& e : c.skin[v]) p += ToWorld(rootW, e.joint, e.local) * e.w;
+        for (const auto& e : c.skin[v]) p += ToWorld(g, rootW, e.joint, e.local) * e.w;
         c.S[v] = p;
     }
 }
@@ -246,8 +260,8 @@ void Dist(Cloth& c, const DistLink& l, float u) {
     c.x[l.b] -= corr * (k * wb);
 }
 
-void StepCloth(Cloth& c, const RE::NiTransform& rootW, float dt, float u) {
-    Skin(c, rootW);
+void StepCloth(const State& g, Cloth& c, const RE::NiTransform& rootW, float dt, float u) {
+    Skin(g, c, rootW);
     const std::size_t n = c.parts.size();
     if (!c.live || c.x.size() != n) {
         c.x.resize(n);
@@ -298,7 +312,7 @@ void StepCloth(Cloth& c, const RE::NiTransform& rootW, float dt, float u) {
                 for (std::size_t si = 0; si < c.shapes.size(); ++si) {
                     const auto& sh = c.shapes[si];
                     if (sh.r < 0.0f) continue;
-                    const RE::NiPoint3 A = ToWorld(rootW, sh.joint, sh.a), B = ToWorld(rootW, sh.joint, sh.b);
+                    const RE::NiPoint3 A = ToWorld(g, rootW, sh.joint, sh.a), B = ToWorld(g, rootW, sh.joint, sh.b);
                     const RE::NiPoint3 ab = B - A;
                     const float L2 = ab.Dot(ab);
                     for (std::size_t i = 0; i < n; ++i) {
@@ -347,7 +361,7 @@ RE::NiMatrix3 Orthonormal(RE::NiMatrix3 m) {
 }
 
 // the piece's Ph_ bones from its triangles -> the nodes' locals
-void ApplyBones(Cloth& c, const RE::NiTransform& rootInv) {
+void ApplyBones(State& g, Cloth& c, const RE::NiTransform& rootInv) {
     for (const auto& b : c.bones) {
         RE::NiPoint3 pm[3];
         for (int k = 0; k < 3; ++k) pm[k] = (rootInv * c.x[b.t[k]]) / kModelUnits;  // model metres
@@ -379,11 +393,55 @@ void ApplyBones(Cloth& c, const RE::NiTransform& rootInv) {
             continue;
         }
         const int p = g.parent[b.joint];
-        auto* node = g_link.joints[b.joint];
+        auto* node = g.joints[b.joint];
         node->local = p >= 0 ? g.model[p].Invert() * m : m;
         g.model[b.joint] = m;
     }
 }
+
+// One frame of a loaded setup on its model (root: the node its joints hang under), after the pose went onto the
+// nodes. Shared by Link (Simulate) and Epona (src/epona_horse.inl).
+bool Run(State& g, RE::NiNode* root, float dt) {
+    if (!g.ok || !root) return false;
+    // a fresh model (age switch, reload): let its pose settle a few frames before the cloth starts
+    if (g.settle < 10) {
+        ++g.settle;
+        return true;
+    }
+    const RE::NiTransform rootW = root->world;
+    const RE::NiTransform rootInv = rootW.Invert();
+    const float u = kModelUnits * rootW.scale;  // world units per OoT metre
+    constexpr float kStep = 1.0f / 60.0f;
+    g.acc = std::min(g.acc + std::clamp(dt, 0.0f, 0.25f), 4.0 * kStep);
+    RebuildModel(g);
+    int steps = 0;
+    while (g.acc >= kStep) {
+        g.acc -= kStep;
+        ++steps;
+    }
+    for (auto& c : g.cloths) {
+        if (!g.firstStepLogged && steps > 0) spdlog::info("cloth: first step: {} {}", g.label, c.name);  // a crash names the piece
+        for (int s = 0; s < steps; ++s) StepCloth(g, c, rootW, kStep, u);
+        if (c.live) {
+            ApplyBones(g, c, rootInv);
+            RebuildModel(g);  // later pieces (the skirt after the belt) and their skin see this piece's bones
+        }
+    }
+    if (steps > 0 && !g.firstStepLogged) {
+        g.firstStepLogged = true;
+        spdlog::info("cloth: first step done ({}, {} pieces)", g.label, g.cloths.size());
+    }
+    g.steps += static_cast<std::uint64_t>(steps);
+    RE::NiUpdateData update{};
+    root->Update(update);
+    if (g.steps < g.lastLog) g.lastLog = 0;  // reloaded: the count started over
+    if (g.steps - g.lastLog >= 3600) {
+        g.lastLog = g.steps;
+        spdlog::info("cloth: {} steps of OoT's {} cloth ({} pieces)", g.steps, g.label, g.cloths.size());
+    }
+    return true;
+}
+
 
 // Runs after the pose (and its overlays) went onto the nodes. False: not loaded, the old springs run instead.
 bool Simulate(float dt, bool poseValid) {
@@ -393,44 +451,7 @@ bool Simulate(float dt, bool poseValid) {
         Load(g_linkChild);
     }
     if (!g.ok) return false;
-    // a fresh model (age switch, reload): let its pose settle a few frames before the cloth starts
-    if (g.settle < 10) {
-        ++g.settle;
-        return true;
-    }
-    const RE::NiTransform rootW = g_link.root->world;
-    const RE::NiTransform rootInv = rootW.Invert();
-    const float u = kModelUnits * rootW.scale;  // world units per OoT metre
-    constexpr float kStep = 1.0f / 60.0f;
-    g.acc = std::min(g.acc + std::clamp(dt, 0.0f, 0.25f), 4.0 * kStep);
-    RebuildModel();
-    int steps = 0;
-    while (g.acc >= kStep) {
-        g.acc -= kStep;
-        ++steps;
-    }
-    for (auto& c : g.cloths) {
-        if (!g.firstStepLogged && steps > 0) spdlog::info("cloth: first step: {}", c.name);  // a crash names the piece
-        for (int s = 0; s < steps; ++s) StepCloth(c, rootW, kStep, u);
-        if (c.live) {
-            ApplyBones(c, rootInv);
-            RebuildModel();  // later pieces (the skirt after the belt) and their skin see this piece's bones
-        }
-    }
-    if (steps > 0 && !g.firstStepLogged) {
-        g.firstStepLogged = true;
-        spdlog::info("cloth: first step done ({} pieces)", g.cloths.size());
-    }
-    g.steps += static_cast<std::uint64_t>(steps);
-    RE::NiUpdateData update{};
-    g_link.root->Update(update);
-    static std::uint64_t lastLog = 0;
-    if (g.steps < lastLog) lastLog = 0;  // reloaded: the count started over
-    if (g.steps - lastLog >= 3600) {
-        lastLog = g.steps;
-        spdlog::info("cloth: {} steps of OoT's cloth ({} pieces)", g.steps, g.cloths.size());
-    }
-    return true;
+    return Run(g, g_link.root.get(), dt);
 }
 
 }  // namespace ootcloth

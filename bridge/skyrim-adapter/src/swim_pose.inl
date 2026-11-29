@@ -16,6 +16,15 @@ bool UpperBodyBone(std::string_view n) {
     return false;
 }
 
+bool FaceBone(const std::string& n) {
+    static constexpr const char* kFace[] = {"Face_Root", "Eyeball", "Eyebrow", "Eyelid", "Mouth_Root", "Cheek", "Lip",
+                                            "Nose", "Teeth", "Tongue", "Ph_Eyebrow", "Ph_Eyelid"};
+    for (const char* p : kFace) {
+        if (n.rfind(p, 0) == 0) return true;
+    }
+    return false;
+}
+
 void Overlay(int ci, float t, float w, bool keepRootHeight = true, bool upperOnly = false, bool eyelidsOnly = false) {
     const auto& a = g_mantleAnims;
     if (ci < 0 || w <= 0.0f) return;
@@ -35,6 +44,7 @@ void Overlay(int ci, float t, float w, bool keepRootHeight = true, bool upperOnl
         }
     }
     const auto& c = a.clips[ci];
+    const bool childClip = c.name.rfind("Child_", 0) == 0;  // child Link's own clip: its offsets as they are
     const float dur = c.Duration();
     const float tt = dur > 0.0f ? std::fmod(t, dur) : 0.0f;
     const float ff = std::clamp(tt * c.fps, 0.0f, static_cast<float>(c.frames - 1));
@@ -47,8 +57,12 @@ void Overlay(int ci, float t, float w, bool keepRootHeight = true, bool upperOnl
         if (!node) continue;
         if (upperOnly && !UpperBodyBone(a.bones[b])) continue;
         if (eyelidsOnly && a.bones[b].rfind("Eyelid_", 0) != 0) continue;
+        // adult clips on child Link leave his face alone (2026-11-28: "weird eye thing happens when young link starts
+        // swimming": the adult swim clips' eye/lid/brow/mouth turns on child Link's differently built face)
+        if (g_linkChild && !childClip && !eyelidsOnly && FaceBone(a.bones[b])) continue;
         const float* p0 = &c.data[(f0 * nb + b) * 8];
         const float* p1 = &c.data[(f1 * nb + b) * 8];
+        if (p0[7] < 0.0f) continue;  // no track for this bone in this clip (tools/bake_link_anims.py)
         const MQuat qc = Nlerp({p0[3], p0[4], p0[5], p0[6]}, {p1[3], p1[4], p1[5], p1[6]}, u);
         RE::NiPoint3 pc{(p0[0] + (p1[0] - p0[0]) * u) * kModelUnits, (p0[1] + (p1[1] - p0[1]) * u) * kModelUnits,
                         (p0[2] + (p1[2] - p0[2]) * u) * kModelUnits};
@@ -56,6 +70,14 @@ void Overlay(int ci, float t, float w, bool keepRootHeight = true, bool upperOnl
             pc.x = 0.0f;  // OoT axes: y up (kept: the body hangs below the surface), x/z the stroke's travel (dropped)
             pc.z = 0.0f;
             if (!keepRootHeight) pc.y = 0.0f;
+            // young Link (2026-11-28, user: "child link cant swim"): the adult clip hangs the root 1.38 m under the
+            // surface - his head would be under water; his own size
+            if (g_linkChild && !childClip) pc.y *= kChildClipScale;
+        }
+        // child Link (2026-11-28: "body stretches when playing mantle animations"): the clips are adult Link's, so
+        // their bone offsets would stretch him - only their rotations, his own bone lengths, the hips scaled
+        if (g_linkChild && !childClip && static_cast<int>(b) != a.rootBone) {
+            pc = a.bones[b] == "Skl_Root" ? pc * kChildClipScale : node->local.translate;
         }
         auto& lt = node->local;
         lt.rotate = QuatToMat(Nlerp(MatToQuat(lt.rotate), qc, w));

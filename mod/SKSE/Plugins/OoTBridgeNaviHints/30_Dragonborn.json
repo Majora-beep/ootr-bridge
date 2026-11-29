@@ -1,0 +1,27 @@
+// Navi's hints for Dragonborn (Dragonborn.esm): Solstheim. Without Dragonborn these hints just never show.
+// See 00_General.json for the format and docs/NAVI.md for the details.
+{
+  "hints": [
+    { "id": "db.solstheim", "location": "Dragonborn.esm|0x016E2A", "priority": -450, "voice": "TalkToLink",  // Solstheim
+      "text": ["This is Solstheim! Ash from the Red Mountain covers the south. The Skaal live in the snowy north."] },
+    { "id": "db.ravenrock", "location": "Dragonborn.esm|0x0143B9", "alert": true, "voice": "Attention",  // Raven Rock
+      "text": ["Raven Rock! People here are building something in their sleep... Talk to them, Link."] },
+    { "id": "db.skaal", "location": "Dragonborn.esm|0x0143BB", "alert": true, "voice": "Attention",  // Skaal Village
+      "text": ["The Skaal village! They honor the All-Maker. Storn Crag-Strider knows a lot about the black books."] },
+    { "id": "db.telmithryn", "location": "Dragonborn.esm|0x0143BC", "voice": "SurpriseS",  // Tel Mithryn
+      "text": ["Tel Mithryn! It's a giant mushroom house! Master Neloth is... a little rude."] },
+    { "id": "db.miraak", "location": "Dragonborn.esm|0x0142B6", "voice": "Notice",  // Temple of Miraak
+      "text": ["The Temple of Miraak. Frea knows the way. Miraak's followers are guarding a black book deep inside."] },
+    { "id": "db.apocrypha", "location": "Dragonborn.esm|0x016E2B", "alert": true, "voice": "SurpriseS",  // Apocrypha
+      "text": [
+        "Apocrypha... Hermaeus Mora's realm of forbidden knowledge. Those tentacles are everywhere! Don't let them grab you!",
+        "Read the books on the pedestals to move on. There's always a way forward, Link!"
+      ] },
+    { "id": "db.fahlbtharz", "location": "Dragonborn.esm|0x0142A0", "voice": "Notice",  // Fahlbtharz
+      "text": ["Fahlbtharz! A Dwemer ruin under the ash. Neloth wants something from in here."] },
+    { "id": "db.q.dragonborn", "quest": "Dragonborn.esm|0x017F8E", "voice": "Attention",  // DLC2MQ01 Dragonborn
+      "text": ["Those cultists talked about Miraak... and Solstheim! A ship called the Northern Maiden sails there from Windhelm's docks."] },
+    { "id": "db.q.temple", "quest": "Dragonborn.esm|0x017F8F", "voice": "TalkToLink",  // DLC2MQ02 The Temple of Miraak
+      "text": ["Frea will take you to the Temple of Miraak. Let's go together!"] }
+  ]
+}

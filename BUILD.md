@@ -79,7 +79,7 @@ Do NOT use `anim_preview.py` (Blender armature + PyNifly hkx import): it deforms
   Skyrim assigns no head parts when switching to the Hylian race (root cause not found yet).
 
 ## 6. Install for testing
-Copy `mod/OoTLink.esp`, `mod/meshes`, `mod/textures`, `mod/scripts` to `X:\MOSKYRIM\mods\OoT Link (test)\`.
+Copy `mod/OoTLink.esp`, `mod/meshes`, `mod/textures`, `mod/scripts` to a mod folder of your own in Mod Organizer 2's `mods` folder.
 
 ## 7. Link's own animations (OAR)
 1. Sample: `cd extracted && ../tools/dl-switchtoolbox/SwitchToolbox/AnimSample.exe . ../work/anim_oot/wait.json "^(Wait|Wait_Sword)$" Model/Player_Adult_0*_Animation.anim.bfres ...`

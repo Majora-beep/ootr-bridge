@@ -12,7 +12,7 @@ bones and forward kinematics give sane poses (Cliff_Hold wrists 1.82 m up under 
 at 0.95 m on a 0.9 m ledge, Cliff_Climb_Ed ends with the feet 1.93 m up).
 
 Output (game-derived, stays local: mod/SKSE/Plugins/OoTBridgeLinkAnims.bin, deployed to the user's own install only):
-  "LNKA" u32 version=1, u32 bones, u32 clips; bones x char[32] names;
+  "LNKA" u32 version=1, u32 bones, u32 clips; bones x char[32] names (scale -1 = no track in that clip);
   per clip: char[32] name, u32 frames, f32 fps, f32 rootMotion[3] (last frame's Root translation, metres, OoT axes),
             frames x bones x f32[8] (px py pz qx qy qz qw s) - local transforms, metres, quaternion (x y z w) of the
             column-vector rotation (the live pose stream's convention).
@@ -35,6 +35,8 @@ SRC = ROOT / "work" / "link_climb_anims.json"
 SRC_SWIM = ROOT / "work" / "link_swim_anims.json"
 # The hookshot pull (user, 2026-11-26: "the pull effect and animation dont feel at all like oot"): the remake has no clip
 # for being pulled; it holds Link in Pose_Hook (hookshot raised, aiming), sampled with the pattern "(?i)hook".
+# 2026-11-28 ("port over the animation link does when hes being pulled"): the pull plays the remake's own hookshot
+# clips from the same file - Wall_Hit_Hook (flying in, hanging, dropping) and Cliff_Climb_Ed_Hook (onto a ledge).
 SRC_HOOK = ROOT / "work" / "link_hook_anims.json"
 SRC_AIR = ROOT / "work" / "link_air_anims.json"  # Jump: mid-air body under the hookshot pull's raised arm
 # Face_Blink (face bones only): its shut frame closes Link's eyes when the Skyrim character is dead. Bones a clip has no
@@ -46,12 +48,40 @@ SRC_GET = ROOT / "work" / "link_get_anims.json"
 # Skyrim side keeps the hammer out, so the head pointed forward; held at frame 0 over the arms: src/item_models.inl).
 # Its first 30 frames, from Player_Adult_04_Animation.anim.bfres (the same sampling as the others).
 SRC_HAMMER = ROOT / "work" / "link_hammer_anims.json"
+# The Biggoron Sword's two-handed set (2026-11-29: OoT doesn't take a changed PlayerStatus.EquipWeapon until a reload,
+# so with a Skyrim two-hander in hand the plugin plays these over adult Link's OoT swings): three LSword slashes, a wide
+# one for the spin, the jump attack's landing and Pose_LSword (held). From Player_Adult_02 / 01_Animation.
+SRC_LSWORD = ROOT / "work" / "link_lsword_anims.json"
 SKEL = ROOT / "work" / "oot_skeleton.json"
+# Child Link's own clips (2026-11-28: "child link cannot raise shield" - his crouch behind the shield), sampled from
+# Player_Child_0*_Animation.anim.bfres the same way: written as "Child_<name>", bones he has no track for at the child
+# skeleton's bind; the plugin plays "Child_" clips with their own bone offsets (adult clips get scaled on him).
+SRC_CHILD = ROOT / "work" / "link_child_anims.json"
+SKEL_CHILD = ROOT / "work" / "oot_skeleton_child.json"
+CHILD_CLIPS = ["Guard_Crouch", "Boomerang_Charge_ShieldGuard",
+               # the slingshot (2026-11-28: "child links slingshot has no animations"): raise, aim, shoot, reload
+               "Sling_Attack_Charge_St", "Sling_Attack_Charge", "Sling_Attack_Shoot", "Sling_Attack_Load",
+               # standing behind the shield (2026-11-28: "still doing that crouch/duck thing instead of holding up his shield")
+               "LockOn_Wait_ShieldGuard",
+               # the Deku Stick held one-handed like the sword (2026-11-28: the remake's upright two-hand stick hold read as "the bow animation")
+               "Pose_Sword",
+               # the boomerang held back by his head while aiming (2026-11-29; the ShieldGuard one read as a bow draw)
+               "Boomerang_Charge",
+               # the throw and catch, and the Deku Nut thrown at his feet (2026-11-29: "the actual throw animation is still
+               # shoot a bow", "deku nuts dont have there own animation when playing as child link")
+               "Boomerang_Throw", "Boomerang_Catch", "DekuNut_Throw",
+               # (2026-11-29) the Deku Stick's overhead slam on RT (stored as "Child_DekuStick_Attack_Vertical", 31
+               # characters); bombs lifted, thrown and set down; the bombchu held and set down; the boomerang held
+               "DekuStick_Attack_Vertical1_AdvanceZero", "Lift_Up_Bomb", "Lift_Throw_Bomb", "Lift_Put_Bomb",
+               "Pose_BombChu", "Lift_Put_BombChu", "Pose_Boomerang"]
 OUT = ROOT / "mod" / "SKSE" / "Plugins" / "OoTBridgeLinkAnims.bin"
 FPS = 30.0
 CLIPS = ["Stair_HandClimb_90cm", "Stair_HandClimb_90cm_Sword", "Stair_HandClimb_140cm", "Stair_HandClimb_140cm_Sword",
-         "Cliff_Hold_Jump", "Cliff_Climb_Ed", "Cliff_Climb_Ed_Sword", "Swim_Wait", "Swim_Move", "Pose_Hook", "Jump", "Face_Blink", "Evt_Get",
-         "Wait_Hammer"]
+         "Cliff_Hold_Jump", "Cliff_Climb_Ed", "Cliff_Climb_Ed_Sword", "Swim_Wait", "Swim_Move", "Pose_Hook", "Jump", "Face_Blink", "Evt_Get", "Wall_Hit_Hook", "Cliff_Climb_Ed_Hook",
+         "Wait_Hammer",
+         # the Biggoron Sword (SRC_LSWORD); the Horizontal ones are stored cut to 31 characters
+         "LSword_Attack_Horizontal1_From_L", "LSword_Attack_Horizontal2_From_R", "LSword_Attack_Vertical1_From_L",
+         "LSword_Attack_Horizontal6_From_R", "LSword_Attack_Jump_Land", "Pose_LSword"]
 
 
 def euler_xyz(rx: float, ry: float, rz: float) -> np.ndarray:
@@ -84,34 +114,51 @@ def mat_to_quat(R: np.ndarray) -> np.ndarray:
 
 def main() -> None:
     data = json.loads(SRC.read_text())
-    for extra in (SRC_SWIM, SRC_HOOK, SRC_AIR, SRC_FACE, SRC_GET, SRC_HAMMER):
+    for extra in (SRC_SWIM, SRC_HOOK, SRC_AIR, SRC_FACE, SRC_GET, SRC_HAMMER, SRC_LSWORD):
         if extra.exists():
             data.update(json.loads(extra.read_text()))
-    skel_names = {j["name"] for j in json.loads(SKEL.read_text())}
-    bones = sorted({k.split("|")[0] for c in CLIPS for k in data[c]["bones"]})
+    clips = list(CLIPS)
+    if SRC_CHILD.exists():
+        child_data = json.loads(SRC_CHILD.read_text())
+        for c in CHILD_CLIPS:
+            data["Child_" + c] = child_data[c]
+            clips.append("Child_" + c)
+    skel_names = {j["name"] for j in json.loads(SKEL.read_text())} | {j["name"] for j in json.loads(SKEL_CHILD.read_text())}
+    bones = sorted({k.split("|")[0] for c in clips for k in data[c]["bones"]})
     skel = {j["name"]: np.array(j["local"], np.float64).reshape(4, 4) for j in json.loads(SKEL.read_text())}
+    skel_child = {j["name"]: np.array(j["local"], np.float64).reshape(4, 4) for j in json.loads(SKEL_CHILD.read_text())}
     missing = [b for b in bones if b not in skel_names]
     if missing:
         raise SystemExit(f"animated bones not in Link's skeleton: {missing}")
     if max(len(b) for b in bones) >= 32:
         raise SystemExit("bone name too long for char[32]")
-    out = bytearray(b"LNKA" + struct.pack("<3I", 1, len(bones), len(CLIPS)))
+    # clip names are char[32] too (31 + NUL). 2026-11-28: "Child_Boomerang_Charge_ShieldGuard" (34) was written whole
+    # and shifted the rest of the file - the plugin refused all of it ("cut short": no climbs, swim, hammer hold...).
+    # Longer names are cut to 31; the plugin's lookup compares the first 31 characters.
+    def clip_key(n: str) -> bytes:
+        b = n.encode()
+        if len(b) > 31:
+            print(f"warning: clip name {n!r} is {len(b)} bytes; stored as {b[:31].decode()!r}")
+        return b[:31]
+    keys = [clip_key(c) for c in clips]
+    if len(set(keys)) != len(keys):
+        raise SystemExit("two clip names are the same in their first 31 bytes")
+    out = bytearray(b"LNKA" + struct.pack("<3I", 1, len(bones), len(clips)))
     for b in bones:
         out += b.encode().ljust(32, b"\0")
-    for name in CLIPS:
+    for name in clips:
         tracks = {k.split("|")[0]: np.array(v, np.float64) for k, v in data[name]["bones"].items()}
         frames = min(len(t) for t in tracks.values())
         block = np.zeros((frames, len(bones), 8), np.float32)
         for bi, b in enumerate(bones):
             t = tracks.get(b)
             if t is None:
-                if not name.startswith("Face_"):
-                    raise SystemExit(f"{name}: no track for {b}")
-                L = skel[b]
+                # a bone this clip has no track for (face bones, the other age's bones): its bind pose
+                L = skel_child[b] if (name.startswith("Child_") or b not in skel) and b in skel_child else skel[b]
                 q = mat_to_quat(L[:3, :3] / np.linalg.norm(L[:3, 0]))
                 block[:, bi, :3] = L[:3, 3]
                 block[:, bi, 3:7] = q
-                block[:, bi, 7] = np.linalg.norm(L[:3, 0])
+                block[:, bi, 7] = -1.0  # untracked: the plugin leaves the bone alone (bind kept for reference)
                 continue
             is_quat = bool((t[:, 6] != 1.0).any())
             for f in range(frames):
@@ -130,12 +177,12 @@ def main() -> None:
                 if np.dot(block[f, bi, 3:7], block[f - 1, bi, 3:7]) < 0:
                     block[f, bi, 3:7] *= -1
         root = block[-1, bones.index("Root"), :3]
-        out += name.encode().ljust(32, b"\0") + struct.pack("<If3f", frames, FPS, *root.tolist())
+        out += clip_key(name).ljust(32, b"\0") + struct.pack("<If3f", frames, FPS, *root.tolist())
         out += block.tobytes()
         print(f"{name}: {frames} frames, root motion {np.round(root, 3).tolist()} m")
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_bytes(bytes(out))
-    print(f"{len(bones)} bones, {len(CLIPS)} clips -> {OUT} ({len(out) / 1e6:.1f} MB)")
+    print(f"{len(bones)} bones, {len(clips)} clips -> {OUT} ({len(out) / 1e6:.1f} MB)")
 
 
 if __name__ == "__main__":

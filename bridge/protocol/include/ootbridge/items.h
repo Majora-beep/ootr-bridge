@@ -7,13 +7,16 @@
 // Host -> reader: `requestValue` then `requestSeq` (+1 per request); the reader answers in ackSeq / ackResult.
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 namespace ootbridge {
 
 inline constexpr const wchar_t* kItemsMappingName = L"Local\\OoTBridge_Items_v1";
 inline constexpr std::uint32_t kItemsMagic = 0x4D455449;  // "ITEM"
-inline constexpr std::uint32_t kItemsVersion = 1;
+inline constexpr std::uint32_t kItemsVersion = 1;  // the song lock fields (2026-11-28) were appended, not versioned:
+                                                   // older hosts map less and never see them; a host built with them
+                                                   // checks the mapping's length (an older reader's block ends before)
 inline constexpr std::uint32_t kMaxItemSlots = 32;
 
 struct ItemSlot {              // one cell of the menu grid (tools/item_menu_catalog.json order)
@@ -24,7 +27,8 @@ struct ItemSlot {              // one cell of the menu grid (tools/item_menu_cat
     std::uint8_t owned;        // Link has it
     std::uint8_t usable;       // owned and usable at Link's current age (OoT greys the rest)
     std::uint8_t ageBlocked;   // 1 = adult can't use it, 2 = child can't
-    std::uint8_t pad;
+    std::uint8_t capacity;     // ammo cells: the bag's capacity (the largest owned); 0 = unknown / none / not ammo
+                               // (was padding: older readers leave it 0; 2026-11-29, enemy drops skip full bags)
 };
 static_assert(sizeof(ItemSlot) == 112);
 
@@ -48,8 +52,26 @@ struct ItemsBlock {
     char requestValue[24];
     std::atomic<std::uint32_t> ackSeq;  // reader: the last requestSeq handled
     std::int32_t ackResult;             // 1 done (verified by read-back), 0 refused, -1 write failed
-    std::uint32_t reserved;
+    std::uint32_t reserved;             // count requests ("add <stock> <delta>"): the new count
+    // appended 2026-11-28, reader -> host: the song lock (tools/make_song_lock.py, Longshot mod "OoTBridge Song Lock"). While the host
+    // follows, the reader holds a GameData flag on that turns OoT's song effects (warps, Sun's Song, Storms, Epona,
+    // Saria, Pierre) and Farore's Wind off; OoT Link still plays the song on OoT's own ocarina, and the reader passes
+    // it on here so the host does its effect.
+    std::uint8_t songLock;              // 1 = the flag is on in OoT now
+    std::uint8_t ootSongSeq;            // +1 each time OoT played a song under the lock
+    std::uint8_t ootSong;               // that song, Ocarina_00.msbt order (0 Zelda's Lullaby .. 11 Prelude of Light,
+                                        // 12 Scarecrow's Song); written before ootSongSeq
+    std::uint8_t songLockValid;         // 1 = the reader found the lock's flags (songLock / ootSong mean something)
+    // appended 2026-11-28, reader -> host: unlimited resources, the boots d-pad down puts on, OoT's shortcut slots
+    std::uint8_t unlimited;             // 1 = the reader keeps OoT's ammo, magic and life full (host flag kUnlimited)
+    std::uint8_t shortcutsValid;        // 1 = equipBoot / shortcut1 / shortcut2 are known
+    std::uint8_t equipBoot;             // the boots d-pad down puts on (PlayerStatus.EquipBoot): 0 none, 1 Iron, 2 Hover
+    std::uint8_t ocarina;               // OoT's ocarina (d-pad left): 0 none, 1 Fairy Ocarina, 2 Ocarina of Time
+    char shortcut1[24];                 // OoT's two item shortcut slots (RT item enum values, "Empty" = none; GameData
+    char shortcut2[24];                 // Enum #65 / #125). Not d-pad buttons; which button uses them isn't known
 };
-static_assert(sizeof(ItemsBlock) == 56 + 32 * 112 + 40);  // slots at +56, requestSeq at +3640
+static_assert(sizeof(ItemsBlock) == 56 + 32 * 112 + 96);  // slots at +56, requestSeq at +3640, songLock at +3680
+static_assert(offsetof(ItemsBlock, songLock) == 3680);
+static_assert(offsetof(ItemsBlock, shortcut1) == 3688);
 
 }  // namespace ootbridge

@@ -72,6 +72,10 @@ MODELS = {
     "boomerang": "Item_Boomerang.Item_Boomerang",
     "dekustick": "Item_DekuStick.Item_DekuStick",
     "dekuseed": "Item_DekuSeed.Item_Shootable_DekuSeed",
+    # the ocarinas in Link's hands while OoT's ocarina is out (user, 2026-11-29: "will the ocarina appear in links hands
+    # in skyrim when i press the dpad button? last time it wasnt")
+    "ocarina_fairy": "Item_Ocarina_Fairy.Item_Ocarina_Fairy",
+    "ocarina_time": "Item_Ocarina_Time.Item_Ocarina_Time",
 }
 SHADER_FILES = ["ExternalBinaryString.bfres"]
 
@@ -328,8 +332,18 @@ HAND_ITEMS = [
          notes="Boomerang (child). In the sword hand; also drawn spinning in flight (item_models.inl)."),
     dict(name="dekustick", model="dekustick", parts=None, joint="Weapon_L", origin=(0.0, 0.0, 0.0), attach="joint",
          notes="Deku Stick (child). Held like the sword in Weapon_L; model frame = joint frame."),
+    # the ocarinas (2026-11-29): rigid on the model's Skl_Root, origin mid-body, mouthpiece +Y. FK of the remake's
+    # Ocarina_Child_StartWait puts the mouthpiece 4 cm from Link's upper lip on Weapon_L (6 cm off to his right on
+    # Weapon_R), the other hand on its far end; Weapon_L is also the remake's SubToolEquippedBoneName.
+    dict(name="ocarina_fairy", model="ocarina_fairy", parts=None, joint="Weapon_L", origin=(0.0, 0.0, 0.0),
+         attach="joint", notes="Fairy Ocarina, in Link's hands while OoT's ocarina is out. Model frame = joint frame."),
+    dict(name="ocarina_time", model="ocarina_time", parts=None, joint="Weapon_L", origin=(0.0, 0.0, 0.0),
+         attach="joint", notes="Ocarina of Time, in Link's hands while OoT's ocarina is out. Model frame = joint frame."),
     dict(name="dekuseed", model="dekuseed", parts=None, joint="Weapon_R", origin=(0.0, 0.0, 0.0), attach="world",
          notes="The slingshot's Deku Seed in flight (Item_Shootable_DekuSeed); placed in the world by item_models.inl."),
+    # 2026-11-28: a half turn on the hand (read from the idle poses' right hand at -Z) swung the hammer "backwards" in
+    # game; FK of the remake's two-handed slam (Player_Adult_02 LSword_Attack_Vertical1) brings the head (+Z, as here)
+    # down onto the ground 1.9 m in front of Link, the turned one under his feet. So no turn: model frame = joint frame.
     dict(name="hammer", model="hammer", parts=None, joint="Weapon_L", origin=(0.0, 0.0, 0.0), attach="joint",
          notes="Megaton Hammer. Player_Adult EquipmentUserParam WeaponEquippedBoneName = Weapon_L and the equipped "
                "actor Weapon_Hammer is a Weapon_Lsword_Base weapon (held like the sword). Model frame = joint frame: "
@@ -461,8 +475,9 @@ def templates():
     return _TMPL
 
 
-def write_nif(path: Path, root_name: str, parts: list, m: dict, emit=None) -> list:
-    """emit: (r, g, b, mult) makes every shape self-lit in that colour (the bomb's red fuse flash)."""
+def write_nif(path: Path, root_name: str, parts: list, m: dict, emit=None, two_sided=False) -> list:
+    """emit: (r, g, b, mult) makes every shape self-lit in that colour (the bomb's red fuse flash).
+    two_sided: every shape drawn from both sides (thin leaves: the grass clippings)."""
     _, cloth, feather = templates()
     path.parent.mkdir(parents=True, exist_ok=True)
     nif = pynifly.NifFile()
@@ -490,6 +505,8 @@ def write_nif(path: Path, root_name: str, parts: list, m: dict, emit=None) -> li
             for k, v in enumerate((0.55, 0.85, 1.0, 1.0)):
                 q.Emissive_Color[k] = v
             q.Emissive_Mult = 1.0
+        if two_sided:
+            q.Shader_Flags_2 |= SF2_DOUBLE_SIDED
         if emit is not None:
             q.Shader_Flags_1 |= SF1_OWN_EMIT
             for k, v in enumerate((*emit[:3], 1.0)):
@@ -705,6 +722,8 @@ def main() -> None:
         report[it["name"]] = {"nif": str(path.relative_to(ROOT)), "joint": it["joint"], "check": chk, "shapes": shapes}
         items[it["name"]] = [{"nif": MESH_PREFIX + path.name, "joint": it["joint"], "attach": it["attach"],
                               "origin_in_model_m": list(it["origin"]), "size_m": chk["size_m"], "notes": it["notes"]}]
+        if it.get("local_rotate"):
+            items[it["name"]][0]["local_rotate"] = it["local_rotate"]
         # 2026-11-26: a half turn about X (from a forward-kinematics reading of Wait_Hammer) made the hammer
         # upside down in game (user photo: head on the ground, pommel above the hands): the model frame is the joint
         # frame as the notes say, no "local_rotate"

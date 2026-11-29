@@ -29,6 +29,8 @@ inline constexpr std::uint32_t kPromptEmpty = 1u << 6;  // v2: OoT's action butt
 inline constexpr std::uint32_t kCameraPitch = 1u << 7;  // v2: cameraPitch is valid
 inline constexpr std::uint32_t kAction = 1u << 8;       // v2: action / actionSeq / actionFlags are valid
 inline constexpr std::uint32_t kSwordHits = 1u << 9;    // v2: hitSeq is valid (the reader watches OoT's sword hitbox)
+inline constexpr std::uint32_t kOcarinaOut = 1u << 11;  // (2026-11-28) OoT's ocarina is out (d-pad left: GameData Enum
+                                                        // #126, the full-screen UI, reads "Ocarina")
 inline constexpr std::uint32_t kStickTurned = 1u << 10; // v2: the reader feeds OoT the pad's left stick turned by the
                                                         // host's stickTurn (host flag kStickTurn): the host keeps its
                                                         // own camera, stick directions follow it
@@ -48,6 +50,13 @@ inline constexpr std::uint8_t kGuard = 1u << 0;     // shield up
 inline constexpr std::uint8_t kSwordOut = 1u << 1;  // sword in hand
 inline constexpr std::uint8_t kSwordKnown = 1u << 2;  // kSwordOut is measured (from the shield hand's grip in the pose)
 inline constexpr std::uint8_t kSwordLive = 1u << 3;   // OoT's sword hitbox is live right now (valid with kAction)
+// (2026-11-29, Great Spin perk) how long the sword button (OoT's B) has been held, in quarter seconds, capped at 7
+// (1.75 s): counts up while it is held and keeps the last hold's length after release until the next press, so a spin
+// attack that starts on the release carries its charge time.
+inline constexpr std::uint8_t kChargeShift = 4;
+inline constexpr std::uint8_t kChargeMask = 0x7u << kChargeShift;
+inline constexpr float kChargeUnit = 0.25f;           // seconds per step
+inline constexpr std::uint8_t kCharging = 1u << 7;    // the sword button is held right now (a spin may be charging)
 }  // namespace guest_action_flags
 
 namespace host_flags {
@@ -56,6 +65,11 @@ inline constexpr std::uint8_t kFollowing = 1u << 1;  // v2: follow mode drives t
 inline constexpr std::uint8_t kWantsPad = 1u << 0;  // v2: the host game has the controller (its menu, or focused and not following): brain holds OoT's input
 inline constexpr std::uint8_t kStickTurn = 1u << 2;  // v2: stickTurn is valid: while set, the brain turns the pad's left
                                                      // stick by it before OoT reads it (guest status kStickTurned)
+inline constexpr std::uint8_t kUnlimited = 1u << 3;  // (2026-11-28) with kFollowing: the brain keeps OoT Link's owned ammo
+                                                     // at bag capacity and his magic and life full (items.h unlimited)
+inline constexpr std::uint8_t kSneakWalk = 1u << 4;  // (2026-11-29) the host's character sneaks: the brain feeds OoT the
+                                                     // pad's left stick capped to a walk (guest status kStickTurned), so
+                                                     // Link walks instead of running in place at the host's sneak pace
 }  // namespace host_flags
 
 struct GuestState {

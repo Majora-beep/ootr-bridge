@@ -40,8 +40,8 @@ Amiibo, SinkLure, NormalLure)
 | Enum index | Hash | Saved | Tag at (seen) | Value seen | Meaning |
 |---|---|---|---|---|---|
 | 59 | 3157446180 | yes | 0x108be45320 | Bow / Hammer | **RT item**. Verified both ways: OoT's menu changes it, and writing it switches the item (Hammer written -> HUD showed the hammer and RT swung it; Bow written back, arrows intact). A runtime copy at 0x107ee740fc follows by itself. |
-| 65 | 2684524599 | yes | 0x108be45470 | FaroreWind | a shortcut slot (the HUD's left column shows Farore's Wind at the bottom); button not identified yet |
-| 125 | 1810784301 | yes | 0x108be46188 | Empty | another shortcut slot (probably) |
+| 65 | 2684524599 | yes | 0x108be45470 | FaroreWind / Boomerang | an item shortcut slot; not a d-pad button (the d-pad: left ocarina, right Navi, down boots); its button isn't known |
+| 125 | 1810784301 | yes | 0x108be46188 | Empty | the other item shortcut slot (not a d-pad button) |
 | 68, 74 | 1995988589, 807369653 | no | | Empty, BottleA | runtime only (menu state?) |
 
 Bottle contents: the 13-value enums right after the RT record (60..64: GreenPotion, Fairy, RedPotion, Empty, Empty).
@@ -126,3 +126,17 @@ and previews (each piece in its joint frame, and pieces on Link's bind pose) to 
 - Boots are cut into rigid pieces by skin weight (each triangle to the piece with most weight); the hover boots'
   animated wings (Wing_L/R) and the iron boots' rings are frozen at bind pose. Hookshot chain and emissive maps
   (hookshot _Emc, bomb/bombchu _Emm) are left out.
+
+## The song lock (built 2026-11-28)
+
+OoT's own ocarina while following: the Longshot mod "OoTBridge Song Lock" (tools/make_song_lock.py) patches
+Dm_SY_Ocarina.bfevfl and WarpEvent.bfevfl so that while the Bool `DreamWorld_Scrub_Dream_SoldItem03` (#570) is on, a
+song only plays (no warp, Sun's Song, Storms, Epona, Saria, Pierre) and writes its number + 1 to the Int
+`Lostwood_HitTargetOfDekuScrub_NumOfConsecutiveHit` (#862), and Farore's Wind is refused. Both flags are unsaved and
+reset on every scene change. The reader holds the Bool on while the host follows and passes the song on in items.h
+(`songLock`, `ootSongSeq`, `ootSong`, `songLockValid`, appended at +3680); the Skyrim plugin does the song's effect
+(src/ocarina.inl PollOoTSong, INI [Ocarina]). Din's Fire and Nayru's Love have no event flow and still play in OoT.
+
+PlayerStatus Ints (2026-11-28): #962 CurrentRupee, #963 Life, #964 MaxLife (quarter hearts), #965 MP, #967 MPMax
+(the remake's magic is OoT units x 10: 480 = double magic). The reader keeps owned ammo, MP and Life full while the host
+follows with host flag kUnlimited (ItemWatch._unlimited).

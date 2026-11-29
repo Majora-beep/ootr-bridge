@@ -17,8 +17,13 @@ int Boots();  // item_tools.inl: 0 his own, 1 Iron Boots, 2 Hover Boots
 
 namespace swim {
 
-constexpr float kSwimDepth = 80.0f;   // Skyrim units (about 1.15 m): water this deep under Link makes him swim
-constexpr float kSwimLeave = 62.0f;   // ...and shallower than this he stands again (hysteresis)
+// adult Link; child Link x0.645 (SwimEnter/SwimLeave). 2026-11-28 (user: "while swimming if link gets too close to the
+// ground he walks underwater"): was 80 / 62 for both ages - he stood up 0.89 m deep, child Link entirely under water
+constexpr float kSwimDepth = 70.0f;   // Skyrim units (1.0 m): water this deep under Link makes him swim
+constexpr float kSwimLeave = 50.0f;   // ...and shallower than this (0.71 m, waist) he stands again (hysteresis)
+bool LinkIsChild();  // plugin.cpp (g_linkChild is defined after this file)
+inline float SwimEnter() { return kSwimDepth * (LinkIsChild() ? 0.645f : 1.0f); }
+inline float SwimLeave() { return kSwimLeave * (LinkIsChild() ? 0.645f : 1.0f); }
 constexpr float kSwimSpeed = 0.45f;   // share of OoT's walking/running pace while swimming
 constexpr float kBlendSeconds = 0.3f;
 
@@ -84,7 +89,7 @@ float DepthAt(RE::PlayerCharacter* player, const RE::NiPoint3& at, float& surfac
     if (!WaterAt(player, at, surface)) return 0.0f;
     if (surface < at.z - 400.0f) return 0.0f;  // water far below (a lake under a bridge)
     if (surface > at.z + 200.0f) return 0.0f;  // water far above (a cave under a lake, a cell's default level)
-    if (LandNear(player, at, surface, g_active ? kSwimLeave : kSwimDepth)) return 0.0f;  // walkable ground: not deep
+    if (LandNear(player, at, surface, g_active ? SwimLeave() : SwimEnter())) return 0.0f;  // walkable ground: not deep
     return std::max(0.0f, surface - BottomZ(player, at.x, at.y, surface, at.z));
 }
 
@@ -132,7 +137,7 @@ bool StepInWater(RE::PlayerCharacter* player, RE::NiPoint3& from, RE::NiPoint3& 
     // the surface must be near Link (user, 2026-11-26: Link swam "above ground if ground was on top of water"): from
     // land he wades in (surface up to ~1.4 m above his feet), swimming he is on it
     const bool nearLink = surface - from.z > -60.0f && surface - from.z < 140.0f;
-    const bool deep = nearLink && depth > (g_active ? kSwimLeave : kSwimDepth);
+    const bool deep = nearLink && depth > (g_active ? SwimLeave() : SwimEnter());
     if (!deep) {
         return false;  // land (or a wade): CheckStep from Link's own height (the surface while swimming) finds the bank
     }
@@ -162,7 +167,7 @@ void UnderWaterTick(RE::PlayerCharacter* player, RE::NiPoint3& at, float dt) {
     const bool iron = Iron();
     if (!g_bed) {
         // in deep water at the surface (swimming, or just wading in) with the Iron Boots on: down he goes
-        if (!iron || !(g_active || (WaterAt(player, at, surface) && DepthAt(player, at, surface) > kSwimDepth &&
+        if (!iron || !(g_active || (WaterAt(player, at, surface) && DepthAt(player, at, surface) > SwimEnter() &&
                                     std::abs(at.z - surface) < 60.0f))) {
             return;
         }
@@ -204,7 +209,7 @@ void Tick(RE::PlayerCharacter* player, RE::NiPoint3& at, float linkSpeed, bool f
     if (following && player && !g_bed) {
         float surface = 0.0f;
         const float depth = DepthAt(player, at, surface);
-        want = depth > (g_active ? kSwimLeave : kSwimDepth) && std::abs(at.z - surface) < 60.0f;
+        want = depth > (g_active ? SwimLeave() : SwimEnter()) && std::abs(at.z - surface) < 60.0f;
         if (want) g_surface = surface;
     }
     if (want != g_active) {

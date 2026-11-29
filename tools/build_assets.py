@@ -16,7 +16,7 @@ install's romfs\\ (the folder names in these examples are made up).
 Options: --child vanilla|1998 (child Link's model: the remake's own, default, or the "1998 - Link" Longshot mod, whose
 Player_Child .bfres.zs you give with --child-1998-bfres), --plugin (also build OoTBridgeSkyrim.dll with Visual Studio),
 --safe-field <dir> (also build the OoTBridge Safe Field Longshot mod into <dir>, e.g. <game>\\mods\\OoTBridge Safe
-Field), --force (redo exports even when outputs are newer than their sources).
+Field, and the OoTBridge Song Lock mod beside it), --force (redo exports even when outputs are newer than their sources).
 
 Needs: Windows, Python 3.10+ with numpy, pillow, zstandard and oead (pip install numpy pillow zstandard oead), the .NET
 Framework 4.8 compiler that ships with Windows, Longshot v3.2.0, Skyrim SE 1.7.104 (weapon icons only). Switch Toolbox
@@ -51,19 +51,27 @@ PYN_URL = "https://github.com/BadDogSkyrim/PyNifly/releases/download/V30.3.0/io_
 CSC = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
 
 # romfs Model/<name>.bfres.zs exported to exported/<name>/ by Switch Toolbox
-LINK_MODELS = ["Player_Adult.Player_Adult", "Player_Child.Player_Child", "Npc_Navi.Npc_Navi"]
+LINK_MODELS = ["Player_Adult.Player_Adult", "Player_Child.Player_Child", "Npc_Navi.Npc_Navi",
+               "Animal_Horse_Epona_Adult.Animal_Horse_Epona_Adult"]  # Epona: src/epona_horse.inl
 # Link's clips the plugin plays: the CLIPS list in tools/bake_link_anims.py (read from there, so new clips are picked
 # up), sampled from every adult animation file below (each clip lives in exactly one of them).
 LINK_ANIM_FILES = ["Player_Adult_01_Animation.anim.bfres", "Player_Adult_02_Animation.anim.bfres",
                    "Player_Adult_03_Animation.anim.bfres", "Player_Adult_04_Animation.anim.bfres",
                    "Player_Adult_Cba_Animation.anim.bfres"]
+# young Link's own clips (bake_link_anims.py CHILD_CLIPS: his shield, slingshot, boomerang, stick, bombs)
+CHILD_ANIM_FILES = ["Player_Child_01_Animation.anim.bfres", "Player_Child_02_Animation.anim.bfres",
+                    "Player_Child_03_Animation.anim.bfres", "Player_Child_04_Animation.anim.bfres",
+                    "Player_Child_Cba_Animation.anim.bfres"]
 NAVI_ANIMS = "Npc_Navi_Animation.anim.bfres"
+EPONA_ANIMS = "Animal_Horse_Epona_Adult_Animation.anim.bfres"
 
 # What the bridge mod installs (relative to mod/). Link's race NIFs (meshes/oot/link/adult) belong to the separate
 # race mod and are not part of the bridge.
-INSTALL = ["meshes/oot/items", "meshes/oot/link/bridge", "meshes/oot/navi", "meshes/oot/npc",
+INSTALL = ["meshes/oot/items", "meshes/oot/link/bridge", "meshes/oot/navi", "meshes/oot/npc", "meshes/oot/epona",
+           "textures/oot/epona",
            "textures/oot/hud", "textures/oot/items", "textures/oot/link/adult", "textures/oot/link/child",
-           "textures/oot/navi", "textures/oot/ui", "sound/oot", "SKSE/Plugins"]
+           "textures/oot/navi", "textures/oot/ui", "sound/oot", "SKSE/Plugins", "meshes/oot/fx", "textures/oot/fx",
+           "OoTBridgeGreatSpin.esp", "OoTBridgeDoubleDefense.esp"]
 
 
 # ------------------------------------------------------------------------------------------------ helpers
@@ -105,7 +113,7 @@ def newer(dst: Path, src: Path) -> bool:
 
 def load_config(a: argparse.Namespace) -> dict:
     cfg = json.loads(CFG.read_text()) if CFG.exists() else {}
-    for key in ("game", "skyrim_data", "install", "child", "child_1998_bfres", "safe_field"):
+    for key in ("game", "skyrim_data", "install", "child", "child_1998_bfres", "safe_field", "hearts_mod"):
         v = getattr(a, key)
         if v is not None:
             cfg[key] = str(v)
@@ -209,7 +217,7 @@ def s_extract(cfg: dict, a) -> None:
     n = 0
     for m in LINK_MODELS:
         n += decompress(rf / "Model" / f"{m}.bfres.zs", EXTRACTED / "Model" / f"{m}.bfres", a.force)
-    for f in [*LINK_ANIM_FILES, NAVI_ANIMS]:
+    for f in [*LINK_ANIM_FILES, *CHILD_ANIM_FILES, NAVI_ANIMS, EPONA_ANIMS]:
         n += decompress(rf / "Model" / f"{f}.zs", EXTRACTED / "Model" / f, a.force)
     if cfg["child"] == "1998":
         src = Path(cfg.get("child_1998_bfres") or "")
@@ -257,11 +265,21 @@ def bfres2dae(models: list[str], force: bool) -> None:
 
 
 def s_models(cfg: dict, a) -> None:
-    step_title("models", "Link (adult, child) and Navi -> Collada + PNG textures (Switch Toolbox)")
+    step_title("models", "Link (adult, child), Navi and Epona -> Collada + PNG textures (Switch Toolbox)")
     models = list(LINK_MODELS)
     if cfg["child"] == "1998":
         models.append("Player_Child_1998.Player_Child")
     bfres2dae(models, a.force)
+    if cfg["child"] == "1998":
+        # the mod's own textures (romfs/Tex beside its romfs/Model; "1998 - Young Link 3.0" ships its leather albedo
+        # there) replace the stock PNGs the export pulled from your romfs
+        mod_tex = Path(cfg["child_1998_bfres"]).resolve().parent.parent / "Tex"
+        out = EXPORTED / "Player_Child_1998.Player_Child"
+        for zs in sorted(mod_tex.glob("*.bntx.zs")):
+            bntx = EXTRACTED / "Tex_child_1998" / zs.name[:-3]
+            decompress(zs, bntx, True)
+            run([STB / "BntxDump.exe", bntx, out], cwd=STB, stdout=subprocess.DEVNULL)
+            log(f"  {zs.name[:-8]}: the 1998 mod's own texture")
 
 
 def s_ui(cfg: dict, a) -> None:
@@ -284,23 +302,23 @@ def s_ui(cfg: dict, a) -> None:
 CLIP_FRAMES = {"Wait_Hammer": 30}  # the hammer hold uses frame 0
 
 
-def link_clips() -> list[str]:
+def link_clips(name: str = "CLIPS") -> list[str]:
+    """A clip list from tools/bake_link_anims.py (CLIPS: adult, CHILD_CLIPS: young Link's own)."""
     import ast
     tree = ast.parse((TOOLS / "bake_link_anims.py").read_text(encoding="utf-8"))
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "CLIPS" for t in node.targets):
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets):
             return ast.literal_eval(node.value)
-    raise SystemExit("no CLIPS list in tools/bake_link_anims.py")
+    raise SystemExit(f"no {name} list in tools/bake_link_anims.py")
 
 
-def s_anims(cfg: dict, a) -> None:
-    step_title("anims", "sample Link's and Navi's clips the plugin plays (AnimSample)")
+def sample_clips(clips: list[str], files: list[str], tag: str) -> dict[str, dict]:
+    """Sample the named clips from these animation files (the first file that has a clip wins)."""
     tmp = WORK / "build"
     tmp.mkdir(parents=True, exist_ok=True)
-    clips = link_clips()
     rx = "^(" + "|".join(clips) + ")$"
     found: dict[str, dict] = {}
-    for f in LINK_ANIM_FILES:
+    for f in files:
         out = tmp / f"anims_{f.split('.')[0]}.json"
         run([STB / "AnimSample.exe", EXTRACTED, out, rx, f"Model/{f}"], cwd=STB, stdout=subprocess.DEVNULL)
         for c, v in json.loads(out.read_text()).items():
@@ -310,15 +328,28 @@ def s_anims(cfg: dict, a) -> None:
             found.setdefault(c, v)
     lost = [c for c in clips if c not in found]
     if lost:
-        raise SystemExit(f"clips not found in Link's animation files: {lost}")
-    # bake_link_anims.py reads work/link_climb_anims.json (+ optional extra files); clips already there are kept
-    p = WORK / "link_climb_anims.json"
+        raise SystemExit(f"clips not found in {tag}'s animation files: {lost}")
+    return found
+
+
+def merge_json(p: Path, found: dict) -> None:
+    """bake_link_anims.py reads these work files; clips already there are kept unless sampled again."""
     have = json.loads(p.read_text()) if p.exists() else {}
     have.update(found)
     p.write_text(json.dumps(have))
+
+
+def s_anims(cfg: dict, a) -> None:
+    step_title("anims", "sample Link's, Navi's and Epona's clips the plugin plays (AnimSample)")
+    clips = link_clips()
+    merge_json(WORK / "link_climb_anims.json", sample_clips(clips, LINK_ANIM_FILES, "adult Link"))
+    child = link_clips("CHILD_CLIPS")
+    merge_json(WORK / "link_child_anims.json", sample_clips(child, CHILD_ANIM_FILES, "young Link"))
     run([STB / "AnimSample.exe", EXTRACTED, WORK / "navi_anims.json", ".*", f"Model/{NAVI_ANIMS}"], cwd=STB,
         stdout=subprocess.DEVNULL)
-    log(f"  {len(clips)} Link clips, Navi's set")
+    run([STB / "AnimSample.exe", EXTRACTED, WORK / "epona_anims.json", ".*", f"Model/{EPONA_ANIMS}"], cwd=STB,
+        stdout=subprocess.DEVNULL)
+    log(f"  {len(clips)} adult Link clips, {len(child)} of young Link's, Navi's and Epona's sets")
 
 
 def s_skeleton(cfg: dict, a) -> None:
@@ -354,7 +385,15 @@ def s_link(cfg: dict, a) -> None:
     child_src = "Player_Child_1998.Player_Child" if cfg["child"] == "1998" else "Player_Child.Player_Child"
     py("convert_textures.py", EXPORTED / child_src, MOD / "textures" / "oot" / "link" / "child")
     py("export_child_nif.py", "--source", cfg["child"])
+    py("make_child_hair.py")  # the adult's real hair strands on the child's hair cards (after convert_textures.py)
     py("bake_link_anims.py")
+
+
+def s_epona(cfg: dict, a) -> None:
+    step_title("epona", "Epona's model, animations and cloth (Epona's Song calls her)")
+    py("export_epona_nif.py")
+    py("bake_epona_anims.py")
+    py("export_oot_cloth.py", "--epona")  # her mane, tail and saddle flaps (OoTBridgeCloth_Epona.json)
 
 
 def s_navi(cfg: dict, a) -> None:
@@ -367,7 +406,27 @@ def s_items(cfg: dict, a) -> None:
     step_title("items", "Link's tools (hammer, hookshot, bombs, boots, slingshot, ...) and the Business Scrub")
     py("export_item_nifs.py")
     py("export_hook_parts.py")
+    py("export_sling_nif.py")   # the slingshot skinned to its band bones (after export_item_nifs.py)
+    py("export_drop_nifs.py")   # OoT pickups for broken things, and the arrow on the string
     py("export_scrub_nif.py")
+    # Nayru's Love crystal: the remake's iridescent noise texture on an octahedron (tools/export_nayru_nif.py)
+    nayru = "Noise_Perlin_Nayru_00_Fc.bntx"
+    bntx = EXTRACTED / "Tex" / nayru
+    png = WORK / "nayru" / "png"
+    if decompress(romfs(cfg) / "Tex" / f"{nayru}.zs", bntx, a.force) or not (png / "Noise_Perlin_Nayru_00_Fc.png").exists():
+        run([STB / "BntxDump.exe", bntx, png], cwd=STB, stdout=subprocess.DEVNULL)
+    py("export_nayru_nif.py")
+    # the Great Spin: the remake's spin attack streaks / wisps / blade glow on a whirl band and the blade
+    # (tools/export_great_spin_nif.py), and the perk's own plugin (tools/make_great_spin_esp.py, no game data)
+    gs_png = WORK / "greatspin" / "png"
+    gs_png.mkdir(parents=True, exist_ok=True)
+    for t in ("Glow_Shape_Attack_00_Fi", "Noise_Web_00_Fi", "Glow_Square_Blur_00_Fi"):
+        bntx = EXTRACTED / "Tex" / f"{t}.bntx"
+        if decompress(romfs(cfg) / "Tex" / f"{t}.bntx.zs", bntx, a.force) or not (gs_png / f"{t}.png").exists():
+            run([STB / "BntxDump.exe", bntx, gs_png], cwd=STB, stdout=subprocess.DEVNULL)
+    py("export_great_spin_nif.py")
+    py("make_great_spin_esp.py")
+    py("make_double_defense_esp.py")  # the Double Defense perk's plugin (Light Armor tree, no game data)
 
 
 def s_cloth(cfg: dict, a) -> None:
@@ -376,17 +435,45 @@ def s_cloth(cfg: dict, a) -> None:
 
 
 def s_sounds(cfg: dict, a) -> None:
-    step_title("sounds", "Link's voice, item-get fanfares, the ocarina")
+    step_title("sounds", "Link's voice, item-get fanfares, the ocarina, Navi's voice")
     py("make_link_voices.py")
+    py("make_navi_sounds.py")  # her hint voice (src/navi_hints.inl)
     py("make_item_get_sounds.py")
+    py("make_drop_sounds.py")
     py("export_ocarina.py", "--data")  # notes and songs, plus the song list (OoTBridgeOcarina.json) and hud/ocarina.dds
+
+
+def hearts_mod_dir(cfg: dict, a) -> Path:
+    """A Longshot heart mod (--hearts-mod "<mod folder name>"): its Common bntx dumped to PNGs, for the HUD hearts.
+    Done in the sprites step so `--only sprites` gets the mod's hearts too; another mod name dumps again."""
+    name = "Common.Product.100.Nin_Ounce_NVN2.bntx"
+    src = Path(cfg["game"]) / "mods" / cfg["hearts_mod"] / "romfs" / "UI" / "Layout2Archive" / f"{name}.zs"
+    if not src.is_file():
+        raise SystemExit(f"--hearts-mod: {src} not found (give the mod's folder name under <game>\\mods)")
+    bntx = EXTRACTED / "hearts_mod" / name
+    hearts = EXPORTED / "UI_Common_hearts"
+    stamp = hearts / ".done"
+    fresh = decompress(src, bntx, a.force)
+    if fresh or a.force or not stamp.exists() or stamp.read_text() != cfg["hearts_mod"]:
+        shutil.rmtree(hearts, ignore_errors=True)
+        run([STB / "BntxDump.exe", bntx, hearts], cwd=STB, stdout=subprocess.DEVNULL)
+        stamp.write_text(cfg["hearts_mod"])
+    log(f"  hearts from the Longshot mod \"{cfg['hearts_mod']}\"")
+    return hearts
 
 
 def s_sprites(cfg: dict, a) -> None:
     step_title("sprites", "HUD, hearts, compass, item menu, dialogue window, lock-on arrow, scrub shop text")
-    py("make_hud_hearts.py")
+    if cfg.get("hearts_mod"):
+        py("make_hud_hearts.py", "--src", str(hearts_mod_dir(cfg, a)))
+    else:
+        py("make_hud_hearts.py")
+    py("make_horse_hud.py")  # Epona's carrot gauge (src/epona_ride.inl)
     py("make_item_menu.py")
     py("make_oot_hud.py")
+    py("make_oot_menu.py")  # the remake-style item menu and HUD (src/item_menu.inl, src/oot_hud.inl)
+    py("make_navi_icon.py")  # Navi's HUD icon (src/navi_hints.inl)
+    py("make_navi_balloon.py")  # her comment balloon (src/navi_comments.inl)
     py("make_oot_compass.py")
     py("make_dialogue_ui.py")
     py("make_lockon_arrow.py")
@@ -425,6 +512,8 @@ def s_safe_field(cfg: dict, a) -> None:
     py("make_flat_collision.py", "150.4", out)
     py("make_safe_volumes.py", out)
     py("make_safe_bounds.py", out)
+    # OoT's songs and Farore's Wind only play while the bridge follows (their effects happen in Skyrim)
+    py("make_song_lock.py", str(Path(out).parent / "OoTBridge Song Lock"))
 
 
 def s_install(cfg: dict, a) -> None:
@@ -439,7 +528,7 @@ def s_install(cfg: dict, a) -> None:
         src = MOD / rel
         if not src.exists():
             continue
-        for f in src.rglob("*"):
+        for f in ([src] if src.is_file() else src.rglob("*")):
             if f.is_file() and ".before-" not in f.name:
                 t = dst / f.relative_to(MOD)
                 t.parent.mkdir(parents=True, exist_ok=True)
@@ -449,7 +538,8 @@ def s_install(cfg: dict, a) -> None:
 
 
 STEPS = [("prereqs", s_prereqs), ("extract", s_extract), ("models", s_models), ("ui", s_ui), ("anims", s_anims),
-         ("skeleton", s_skeleton), ("link", s_link), ("navi", s_navi), ("items", s_items), ("cloth", s_cloth),
+         ("skeleton", s_skeleton), ("link", s_link), ("navi", s_navi), ("epona", s_epona),
+         ("items", s_items), ("cloth", s_cloth),
          ("sounds", s_sounds), ("sprites", s_sprites), ("weapons", s_weapons), ("plugin", s_plugin),
          ("safe_field", s_safe_field), ("install", s_install)]
 OPTIONAL = {"plugin"}   # only with --plugin (or --only plugin)
@@ -462,6 +552,8 @@ def main() -> None:
     ap.add_argument("--install", help="copy the result into this MO2 mod folder")
     ap.add_argument("--child", choices=["vanilla", "1998"])
     ap.add_argument("--child-1998-bfres", dest="child_1998_bfres")
+    ap.add_argument("--hearts-mod", dest="hearts_mod",
+                    help="take the HUD hearts from this Longshot mod (its folder name under <game>\\mods)")
     ap.add_argument("--safe-field", dest="safe_field", help="build the Longshot safe-field mod into this folder")
     ap.add_argument("--plugin", action="store_true", help="also build OoTBridgeSkyrim.dll")
     ap.add_argument("--only", default="", help="comma list of steps to run")
@@ -486,8 +578,10 @@ def main() -> None:
             continue
         if name in OPTIONAL and not a.plugin and name not in only:
             continue
+        t1 = time.time()
         fn(cfg, a)
-    log(f"\nDone in {time.time() - t0:.0f} s. Output: {MOD}")
+        log(f"  ({name}: {(time.time() - t1) / 60:.1f} min)")
+    log(f"\nDone in {(time.time() - t0) / 60:.0f} min. Output: {MOD}")
 
 
 if __name__ == "__main__":

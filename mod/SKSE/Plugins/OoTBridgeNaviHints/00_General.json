@@ -1,0 +1,353 @@
+// Navi's general hints (OoT Bridge). Press D-pad right while following and Navi gives the best hint for where Link is.
+//
+// This file holds the hints that work ANYWHERE, including places added by other mods:
+//   - hints with no "location" at all (tips she can give anywhere), and
+//   - hints by location keyword (LocTypeDungeon, LocTypeDraugrCrypt, ...). Location mods put these same vanilla
+//     keywords on their own places, so a new mod's crypt or city gets these hints without a file of its own.
+//
+// Edit freely: change a "text", add lines to its list (each press gives the next one), or add hints of your own.
+// Changes are picked up on the next press, no restart needed. The full format is in docs/NAVI.md; in short:
+//   "location"   location name, editor ID or "Plugin.esp|0x123456"; also matches everything inside it
+//   "keyword"    a location keyword's editor ID, e.g. "LocTypeDungeon"
+//   "cell" / "worldspace" / "interior": true|false
+//   "quest"      a quest that must be running, or {"id": ..., "running"/"completed": true|false, "minStage", "maxStage"}
+//   "age": "child"|"adult", "time": "day"|"night", "combat": true|false, "minLevel", "maxLevel"
+//   "priority"   added to how specific the hint is (the most specific hint comes first)
+//   "alert"      Navi calls out ("Hey!") when Link walks in and the hint is unread
+//   "voice"      her voice clip group: Attention, TalkToLink, TalkPositive, Think, Notice, Discover, Greeting,
+//                QuestionS, EncourageS, SurpriseS, Happy, Ease, TalkEnd, or "none"
+//   "text"       one hint, or a list of them; {player}, {location} and {hold} are filled in
+// To change one of these in your own file instead (so updates don't overwrite you), use the same "id" in a file that
+// sorts later (e.g. 90_MyHints.json); "disable": true with an "id" removes a hint.
+{
+  // How Navi words the quest you track in the journal (her first hint, outside dungeons). Any quest works, mods' too:
+  // the text comes from the quest's shown objective. {quest} = its name, {objective} = the objective, {target} = one of
+  // the target sentences ({where} = the marker's location, {direction} = north / south-west / ..., {distance}).
+  // "targetNoWhere" is used when the marker is in the place Link is already in, "targetInside" when Link is indoors.
+  "questLog": {
+    "text": "Listen, Link! For \"{quest}\": {objective}. {target}",
+    "target": "It's in {where}, {direction} of here, about {distance} away!",
+    "targetNoWhere": "It's {direction} of here, about {distance} away!",
+    "targetInside": "It's in {where}.",
+    "targetHere": "It's really close, Link! Look around!",
+    "optional": "{objective} (if you want)",
+    "voice": "TalkToLink"
+  },
+  "hints": [
+    // ---- anywhere: the bridge's own controls -------------------------------------------------------------------
+    {
+      "id": "general.controls",
+      "voice": "TalkToLink",
+      "text": [
+        "Hey, Link! Hold the Z button to lock on with me. I'll fly over whoever you're watching, and you'll circle them!",
+        "Hold the Back button to open your item grid. You can put any of your OoT items on RT from there.",
+        "Your hearts don't fill back up on their own here! Smash pots, barrels and crates. Sometimes hearts or magic fall out!",
+        "Let's sneak! Click the left stick in. We'll be slower, but much quieter.",
+        "Play songs on your Ocarina! Zelda's Lullaby calms angry people, and the Sun's Song can skip the night.",
+        "Epona's Song calls your horse to you. Saria's Song shows you which way to go... like a little light!",
+        "The Song of Storms can make it rain... or clear the sky if it's already raining!",
+        "Dragons, giants, mammoths... Skyrim is so big! If you get lost, open the map and set a marker."
+      ]
+    },
+    {
+      "id": "general.skyrim",
+      "voice": "Think",
+      "priority": -10,
+      "text": [
+        "Iron ingots, leather strips... A blacksmith's forge can make you new gear. A grindstone sharpens weapons!",
+        "Find a bed and rest! Sleeping in a bed you own or rent makes you Well Rested.",
+        "Eat something warm when you're cold! Stew is the best in snowy places.",
+        "Listen, Link! Spell tomes teach magic. Read one and the spell is yours forever.",
+        "Standing stones give you a blessing. You can only have one at a time, so choose carefully!",
+        "Link, did you know you can pick flowers and mushrooms? Mix them at an alchemy lab to make potions!",
+        "Word Walls teach Words of Power. Killing dragons gives you souls to unlock those Shouts!"
+      ]
+    },
+
+    // ---- anywhere, by situation --------------------------------------------------------------------------------
+    {
+      "id": "general.combat",
+      "combat": true,
+      "voice": "Attention",
+      "text": [
+        "Watch out! Lock on with Z so you won't lose track of it!",
+        "Keep your shield up and strike when it stops attacking!",
+        "Low on hearts? Drink a potion from your items or get back to safety!"
+      ]
+    },
+    {
+      "id": "general.night",
+      "time": "night",
+      "interior": false,
+      "voice": "Notice",
+      "text": [
+        "It's dark, Link... Vampires and undead like the night. Play the Sun's Song if you'd rather wait for morning!",
+        "Look up! Can you see the lights in the sky? That's the aurora!"
+      ]
+    },
+    {
+      "id": "general.child",
+      "age": "child",
+      "voice": "TalkPositive",
+      "text": [
+        "You're young again, Link! Some grown-up items won't work... Play the Song of Time to grow up again."
+      ]
+    },
+
+    // ---- places of a kind (works in modded locations too) ------------------------------------------------------
+    {
+      "id": "kind.dungeon",
+      "keyword": "LocTypeDungeon",
+      "voice": "Notice",
+      "priority": -50,
+      "text": [
+        "A dungeon! Look for pressure plates and tripwires on the floor... Traps hurt!",
+        "The best treasure is usually at the very end, near the boss. There's often a shortcut back out, too!"
+      ]
+    },
+    {
+      "id": "kind.draugr",
+      "keyword": "LocTypeDraugrCrypt",
+      "voice": "Notice",
+      "text": [
+        "This is an old Nordic tomb... Those draugr lying in the alcoves might wake up. Be careful!",
+        "See that door with the rings? Look for the symbols nearby... or on the palm of a golden claw!",
+        "Draugr hate fire! And at the end of tombs like this, there's often a Word Wall."
+      ]
+    },
+    {
+      "id": "kind.dwemer",
+      "keyword": "LocTypeDwarvenAutomatons",
+      "voice": "Notice",
+      "text": [
+        "A Dwemer ruin! Those machines don't feel poison and can't be paralyzed. Shock spells work well, though!",
+        "Dwemer metal scraps can be smelted into ingots. Watch out for the spheres in the pipes... and the big centurions!"
+      ]
+    },
+    {
+      "id": "kind.falmer",
+      "keyword": "LocTypeFalmerHive",
+      "voice": "Notice",
+      "text": [
+        "Falmer... They're blind, but they hear everything! Sneak, Link!",
+        "Watch out for Chaurus! Their poison stings."
+      ]
+    },
+    {
+      "id": "kind.vampire",
+      "keyword": "LocTypeVampireLair",
+      "voice": "Attention",
+      "text": [
+        "Vampires! Fire and sunlight hurt them. If you catch their disease, pray at a shrine or drink a cure potion right away!"
+      ]
+    },
+    {
+      "id": "kind.warlock",
+      "keyword": "LocTypeWarlockLair",
+      "voice": "Notice",
+      "text": [
+        "Mages live here... Watch the floor for glowing runes! They explode when you step on them.",
+        "Necromancers can raise the dead. Defeat the mage first!"
+      ]
+    },
+    {
+      "id": "kind.bandits",
+      "keyword": "LocTypeBanditCamp",
+      "voice": "Notice",
+      "text": [
+        "Bandits! They usually keep a lookout. Their chief has the best loot!"
+      ]
+    },
+    {
+      "id": "kind.forsworn",
+      "keyword": "LocTypeForswornCamp",
+      "voice": "Notice",
+      "text": [
+        "Forsworn! The Briarhearts have a heart of briar. Taking it while sneaking will defeat them in one go!"
+      ]
+    },
+    {
+      "id": "kind.hagraven",
+      "keyword": "LocTypeHagravenNest",
+      "voice": "Notice",
+      "text": [
+        "A hagraven lives here... They throw fireballs! Keep your distance or close in fast."
+      ]
+    },
+    {
+      "id": "kind.dragonlair",
+      "keyword": "LocTypeDragonLair",
+      "voice": "Attention",
+      "alert": true,
+      "text": [
+        "Hey! A dragon could be here! When it lands, strike! Use your bow while it's flying!",
+        "Don't forget, Link! Defeating a dragon gives you its soul!"
+      ]
+    },
+    {
+      "id": "kind.dragonpriest",
+      "keyword": "LocTypeDragonPriestLair",
+      "voice": "Notice",
+      "text": [
+        "A Dragon Priest might be sleeping deep inside. They're really strong... and they wear powerful masks!"
+      ]
+    },
+    {
+      "id": "kind.giant",
+      "keyword": "LocTypeGiantCamp",
+      "voice": "Attention",
+      "text": [
+        "Giants! They're peaceful unless you get too close. One hit from that club can send you flying!"
+      ]
+    },
+    {
+      "id": "kind.animals",
+      "keyword": "LocTypeAnimalDen",
+      "voice": "Notice",
+      "text": [
+        "Something lives in here... Trolls heal themselves, but fire stops them!"
+      ]
+    },
+    {
+      "id": "kind.were",
+      "keyword": ["LocTypeWerewolfLair", "LocTypeWerebearLair"],
+      "voice": "Attention",
+      "text": [
+        "I hear howling... Werewolves are fast. Silver weapons work best on them!"
+      ]
+    },
+    {
+      "id": "kind.spriggan",
+      "keyword": "LocTypeSprigganGrove",
+      "voice": "Notice",
+      "text": [
+        "Spriggans! They protect the forest. They can heal themselves and call animals... Use fire!"
+      ]
+    },
+    {
+      "id": "kind.mine",
+      "keyword": "LocTypeMine",
+      "voice": "Discover",
+      "text": [
+        "Look at those ore veins! Find a pickaxe and mine them. You can smelt the ore into ingots."
+      ]
+    },
+    {
+      "id": "kind.fort",
+      "keyword": "LocTypeMilitaryFort",
+      "voice": "Notice",
+      "priority": -20,
+      "text": [
+        "An old fort... Soldiers or bandits could be inside. Look out for archers on the walls!"
+      ]
+    },
+    {
+      "id": "kind.shipwreck",
+      "keyword": "LocTypeShipwreck",
+      "voice": "Discover",
+      "text": [
+        "A shipwreck! The chests might be underwater... Too bad we can't use the Iron Boots here!"
+      ]
+    },
+    {
+      "id": "kind.city",
+      "keyword": "LocTypeCity",
+      "voice": "TalkPositive",
+      "priority": -100,
+      "text": [
+        "A big city! There are lots of shops and people to talk to. Someone might need your help!",
+        "The Jarl rules the hold from the palace. The steward might even sell you a house!",
+        "Be careful, Link! Taking things here isn't like smashing pots in Kakariko. The guards will notice!"
+      ]
+    },
+    {
+      "id": "kind.town",
+      "keyword": ["LocTypeTown", "LocTypeSettlement"],
+      "voice": "TalkPositive",
+      "priority": -100,
+      "text": [
+        "A little town! Talk to people. Someone may have a job for you or need help."
+      ]
+    },
+    {
+      "id": "kind.inn",
+      "keyword": "LocTypeInn",
+      "voice": "TalkPositive",
+      "text": [
+        "An inn! Ask the innkeeper for rumors and rent a room to get some rest."
+      ]
+    },
+    {
+      "id": "kind.store",
+      "keyword": "LocTypeStore",
+      "voice": "Happy",
+      "text": [
+        "A shop! Sell the things you don't need. Merchants get more gold every couple of days."
+      ]
+    },
+    {
+      "id": "kind.temple",
+      "keyword": "LocTypeTemple",
+      "voice": "Ease",
+      "text": [
+        "A temple. Praying at the shrine cures diseases and gives you a blessing!"
+      ]
+    },
+    {
+      "id": "kind.castle",
+      "keyword": "LocTypeCastle",
+      "voice": "TalkToLink",
+      "text": [
+        "This is where the Jarl lives. Mind your manners, Link! The court wizard might have work for you."
+      ]
+    },
+    {
+      "id": "kind.playerhouse",
+      "keyword": "LocTypePlayerHouse",
+      "voice": "Happy",
+      "text": [
+        "If this is your house, Link, anything you keep in its chests is safe!"
+      ]
+    },
+    {
+      "id": "kind.farm",
+      "keyword": "LocTypeFarm",
+      "voice": "TalkPositive",
+      "text": [
+        "A farm! Farmers will pay you for helping harvest crops. Just like Lon Lon Ranch!"
+      ]
+    },
+    {
+      "id": "kind.orc",
+      "keyword": "LocTypeOrcStronghold",
+      "voice": "Notice",
+      "text": [
+        "An Orc stronghold. They don't let strangers in until you've earned their respect!"
+      ]
+    },
+    {
+      "id": "kind.jail",
+      "keyword": "LocTypeJail",
+      "voice": "Think",
+      "text": [
+        "Oh, Link... You can serve your time, or try to pick the lock. Your things are in the evidence chest!"
+      ]
+    },
+    {
+      "id": "kind.cemetery",
+      "keyword": "LocTypeCemetery",
+      "voice": "Think",
+      "text": [
+        "A Hall of the Dead... It's quiet here. Just like the Kakariko graveyard."
+      ]
+    },
+    {
+      "id": "kind.lumbermill",
+      "keyword": "LocTypeLumberMill",
+      "voice": "TalkPositive",
+      "text": [
+        "A lumber mill! You can chop firewood and sell it to the owner."
+      ]
+    }
+  ]
+}

@@ -16,6 +16,7 @@ memory (MODLOG 2026-11-22), so the plugin runs the same setup itself. Per cloth 
 Everything is in OoT model space (metres, Y up), bones by name.
 
     python -I tools/export_oot_cloth.py            -> mod/SKSE/Plugins/OoTBridgeCloth_Adult.json, _Child.json
+    python -I tools/export_oot_cloth.py --epona    -> mod/SKSE/Plugins/OoTBridgeCloth_Epona.json (her mane, tail...)
 """
 from __future__ import annotations
 
@@ -60,15 +61,22 @@ def r(x, n=6):
 
 
 def export(age: str) -> dict:
-    tf = H.TagFile(ROMFS / "Phive" / "Cloth" / f"Player_{age}.Nin_Ounce_NVN2.bphcl")
+    bind = {j["name"]: np.array(j["world"], dtype=np.float64) for j in json.loads(SKELETONS[age].read_text())}
+    out = export_file(f"Player_{age}", bind)
+    out["age"] = age
+    return out
+
+
+def export_file(model: str, bind: dict) -> dict:
+    """One model's Phive/Cloth/<model>.bphcl against its bind pose (joint name -> world 4x4, metres, OoT axes)."""
+    tf = H.TagFile(ROMFS / "Phive" / "Cloth" / f"{model}.Nin_Ounce_NVN2.bphcl")
     D = tf.deref
     variants = D(tf.item(1)[0]["namedVariants"])
     cloth_c = D(next(v for v in variants if v["className"] == "hclClothContainer")["variant"])
     anim_c = D(next(v for v in variants if v["className"] == "hkaAnimationContainer")["variant"])
     skels = {D(s)["name"]: D(s) for s in D(anim_c["skeletons"])}
-    bind = {j["name"]: np.array(j["world"], dtype=np.float64) for j in json.loads(SKELETONS[age].read_text())}
     collidables = [D(c) for c in D(cloth_c["collidables"])]
-    out = {"age": age, "source": f"Phive/Cloth/Player_{age}.bphcl", "units": "OoT model space, metres, Y up",
+    out = {"source": f"Phive/Cloth/{model}.bphcl", "units": "OoT model space, metres, Y up",
            "cloths": []}
     worst = {"skin": 0.0, "bone_pos": 0.0, "bone_rot": 0.0}
     for cd_ref in D(cloth_c["clothDatas"]):
@@ -256,13 +264,29 @@ def export(age: str) -> dict:
             "ranges": ranges, "bendlinks": bendlinks, "bends": bends, "shapes": shapes, "bones": bones})
         print(f"  {name}: {n_part} particles ({len(fixed)} fixed), {len(skin_list)} skin vertices, links {len(links)}, "
               f"stretch {len(stretch)}, ranges {len(ranges)}, bends {len(bends)}, shapes {len(shapes)}, bones {len(bones)}")
-    print(f"{age}: checks at bind: skin {worst['skin']:.2e} m, bone position {worst['bone_pos']:.2e} m, "
+    print(f"{model}: checks at bind: skin {worst['skin']:.2e} m, bone position {worst['bone_pos']:.2e} m, "
           f"bone rotation {worst['bone_rot']:.2e}")
     return out
 
 
+def export_epona() -> None:
+    """Epona's mane, tail, saddle cloth... (src/epona_horse.inl), against the bind pose of her NIF's DAE."""
+    spec = _ilu.spec_from_file_location("eponanif", HERE / "export_epona_nif.py")
+    E = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(E)
+    E.NV.DAE = E.DAE
+    bind = {j["name"]: j["world"] for j in E.NV.joints()}
+    data = export_file("Animal_Horse_Epona_Adult", bind)
+    path = OUT / "OoTBridgeCloth_Epona.json"
+    path.write_text(json.dumps(data, separators=(",", ":")))
+    print(f"-> {path} ({path.stat().st_size // 1024} KB)")
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    if "--epona" in sys.argv:
+        export_epona()
+        return
     for age in ("Adult", "Child"):
         if not SKELETONS[age].exists():
             print(f"{age}: no skeleton json; skipped")

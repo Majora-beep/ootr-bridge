@@ -42,10 +42,13 @@ ST_CAMERA_PITCH = 128  # cameraPitch is valid
 ST_ACTION = 256        # action/actionSeq/actionFlags are valid (filled once OoT's attack state is found)
 ST_SWORD_HITS = 512    # hitSeq is valid: +1 each time OoT's sword hitbox goes live (the host times its hits to it)
 ST_STICK_TURNED = 1024  # the reader feeds OoT the pad's left stick turned by the host's stickTurn (StickTurn)
+ST_OCARINA_OUT = 2048  # OoT's ocarina is out (ItemWatch: Enum #126 = "Ocarina"); guest_status::kOcarinaOut
 ACT_GUARD, ACT_SWORD_OUT, ACT_SWORD_KNOWN, ACT_SWORD_LIVE = 1, 2, 4, 8  # guest_action_flags::
 HOST_WANTS_PAD = 1  # host_flags::kWantsPad: the host game has the controller; hold OoT's input
 HOST_FOLLOWING = 2  # host_flags::kFollowing: follow mode drives the host; the pad's Back opens the host's menu
 HOST_STICK_TURN = 4  # host_flags::kStickTurn: host.stickTurn is valid; turn the left stick by it for OoT
+HOST_UNLIMITED = 8  # host_flags::kUnlimited: with kFollowing, keep OoT's ammo / magic / life full (ItemWatch._unlimited)
+HOST_SNEAK_WALK = 16  # host_flags::kSneakWalk: the host sneaks; feed OoT the left stick capped to a walk (StickTurn)
 
 
 class BackWatch:
@@ -513,27 +516,57 @@ class PoseStream:
         threading.Thread(target=self._run, daemon=True).start()
 
     GRIP_FILE = HERE.parent / "work" / "bridge" / "shield_grip_R.json"
+    GRIP_FILE_CHILD = HERE.parent / "work" / "bridge" / "shield_grip_R_child.json"
     GRIP_IN, GRIP_OUT = 5.0, 12.0  # degrees: below = gripping, above = not; in between keeps the last state
+    GRIP_LEARN_MAX = 20.0  # a learned child grip may differ this much at most from the remake's (else: a tool pose)
+    # child Link's grip as OoT really holds it, learned the first time he attacks while the check (the remake's
+    # Wait_Sword_Shield f0, GRIP_FILE_CHILD) says "away": an attack means the sword is out (2026-11-28)
+    GRIP_FILE_CHILD_LIVE = HERE.parent / "work" / "bridge" / "shield_grip_R_child_live.json"
 
     def _sword_check(self, P, rec):
         import json
         import numpy as np
-        if getattr(P, "SKELETON_FILE", "oot_skeleton.json") != "oot_skeleton.json":
-            self.sword_known = False  # the grip reference is adult Link's hand
-            return
+        # one reference per skeleton: adult (live capture) / child (the remake's Player_Child Wait_Sword_Shield f0; 2026-11-28,
+        # child Link had no check, so his weapon went away only on the plugin's 10 s no-swing timer: "sheathing ... delay")
+        skel = getattr(P, "SKELETON_FILE", "oot_skeleton.json")
+        grip_file = self.GRIP_FILE if skel == "oot_skeleton.json" else (
+            self.GRIP_FILE_CHILD_LIVE if self.GRIP_FILE_CHILD_LIVE.exists() else self.GRIP_FILE_CHILD)
+        if getattr(self, "_grip_for", None) != skel:
+            self._grip_for = skel
+            self._grip = None
+            self.sword_known = False
         if self._grip is None:
             try:
-                ref = json.loads(self.GRIP_FILE.read_text())["joints"]
+                ref = json.loads(grip_file.read_text())["joints"]
                 names = [j["name"] for j in P.SKELETON]
                 idx = [names.index(n) for n in ref]
                 self._grip = (idx, np.array([ref[n] for n in ref]))
             except (OSError, ValueError, KeyError) as e:
-                log(f"sword check off: {self.GRIP_FILE} unusable ({e})")
+                log(f"sword check off: {grip_file} unusable ({e})")
                 self._grip = False
         if not self._grip:
             return
         idx, ref = self._grip
         R = P.local_matrices(rec[idx].astype(np.float64), True)[:, :3, :3]
+        if getattr(self, "learn_grip", False):
+            self.learn_grip = False
+            # only a refinement of the reference grip (2026-11-28: one was "learned" at 22:03:41 right after slingshot
+            # shots - the tool-holding hand, up to 28 deg off - and from then on child Link's sword never counted as
+            # out: "child link also isnt drawing his weapons in skyrim after using a tool")
+            t0 = np.einsum("kij,kij->k", R, ref)
+            dev0 = float(np.degrees(np.arccos(np.clip((t0 - 1.0) / 2.0, -1.0, 1.0))).max())
+            if dev0 > self.GRIP_LEARN_MAX:
+                log(f"sword check: attack pose not learned as child Link's grip ({dev0:.1f} deg off the reference; a "
+                    f"tool in hand?)")
+            elif skel != "oot_skeleton.json" and not self.sword_out:
+                names = [j["name"] for j in P.SKELETON]
+                self.GRIP_FILE_CHILD_LIVE.write_text(json.dumps({
+                    "about": "child Link's shield-hand joints (local rotation matrices) during an OoT attack, live "
+                             "(tools/ootbridge_reader.py PoseStream._sword_check)",
+                    "joints": {names[i]: R[k].tolist() for k, i in enumerate(idx)}}, indent=1))
+                self._grip = (idx, R.copy())
+                ref = self._grip[1]
+                log(f"sword check: child grip learned from an attack -> {self.GRIP_FILE_CHILD_LIVE.name}")
         t = np.einsum("kij,kij->k", R, ref)
         dev = float(np.degrees(np.arccos(np.clip((t - 1.0) / 2.0, -1.0, 1.0))).max())
         want = True if dev < self.GRIP_IN else False if dev > self.GRIP_OUT else self.sword_out
@@ -663,13 +696,28 @@ class Treadmill:
     When Link drops below the floor (he walked off the map), he is to be moved back to the centre in one frame, by
     writing his position (self.snapper, from tools/link_teleport.py once a working method is found; needs
     HOS_CONTROL_MEM=rw). Never Longshot's scene-change teleport (user, 2026-11-23): its load screen and walk-in make
-    Link play animations, which breaks the passthrough. Until the instant move exists, this only logs.
+    Link play animations, which breaks the passthrough. Until the instant move exists, this only logs. A save from
+    outside the safe field (e.g. Lake Hylia, part of the HyruleField map) puts Link under the floor for good: the
+    reader names tools/fix_save_pos.py for it.
 
     Every event start or position jump is written to the log with Link's path at full rate (the last 6 s), so the
     floor's real edges can be mapped. Own connection, background thread, polls 20 times a second."""
 
     LOOKAHEAD = 0.5   # s
     TRACE = 6.0       # s of path kept for the fall log
+
+    @staticmethod
+    def safe_field_installed() -> bool:
+        """True when a Longshot mod in <game>/mods carries the flattened Hyrule Field terrain (the Safe Field, any
+        folder name). Without it Lake Hylia's real ground is back and nothing is under any floor."""
+        try:
+            spec = importlib.util.spec_from_file_location("ootr_paths", HERE / "ootr_paths.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            mods = mod.game() / "mods"
+        except (SystemExit, OSError):
+            return True  # game folder unknown: assume the usual setup (the safe field is how the bridge is played)
+        return any(mods.glob("*/romfs/TerrainArc/HyruleField_02.tscb"))
 
     def __init__(self, radius: float, floor: float, centre=None, enabled: bool = True):
         import collections
@@ -683,6 +731,11 @@ class Treadmill:
         self.snapper = None  # instant move: snapper(control, (x, y, z)) -> bool; none found yet (link_teleport.py)
         self.trace = collections.deque()
         self.prev_event = False
+        # Save under the floor (user, 2026-11-29: saved at Lake Hylia with the safe field off, then loaded with it on:
+        # "link is in a loop of falling off the map"). In the remake Lake Hylia is part of the HyruleField map, its
+        # ground (~135 m) lies under the flat floor (150.4 m), and the game's void-out puts Link back on the saved spot
+        # every time. The reader only says so (once per load); tools/fix_save_pos.py moves the save onto the floor.
+        self.rescue_wanted = False
         if enabled:
             threading.Thread(target=self._run, daemon=True).start()
 
@@ -709,11 +762,13 @@ class Treadmill:
                 if not m.startswith("HyruleField") or not pos or g.get("loading"):
                     loaded_at = None
                     self.trace.clear()
+                    self.rescue_wanted = False
                     time.sleep(0.25)
                     continue
                 x, y, z = (float(v) for v in pos)
                 ev = bool(g.get("event"))
                 # the trace, and a log entry for every fall / event / jump in position
+                fresh = not self.trace  # first sample since the field loaded
                 jump = bool(self.trace) and math.dist(self.trace[-1][1:4], (x, y, z)) > 10.0
                 self.trace.append((now, x, y, z, ev))
                 while self.trace and now - self.trace[0][0] > self.TRACE:
@@ -722,6 +777,16 @@ class Treadmill:
                     self._dump_trace(f"{'event started' if ev else 'Link moved'} at ({x:.1f}, {y:.1f}, {z:.1f}), "
                                      f"life {g.get('life')}" + (" (position jump)" if jump else ""))
                 self.prev_event = ev
+                # the game put Link under the floor (a save or restart point from outside the safe field)
+                under = y < self.floor - 0.3
+                # No teleport here: sent while Link was falling, Longshot's scene change hung on a black screen
+                # (2026-11-29 03:28). The fix is the save itself: tools/fix_save_pos.py, with the game closed.
+                if under and (fresh or jump) and not self.rescue_wanted:
+                    if self.safe_field_installed():
+                        self.rescue_wanted = True  # warned for this load
+                        log(f"treadmill: the game put Link at ({x:.1f}, {y:.1f}, {z:.1f}), "
+                            f"{self.floor - y:.1f} m under the safe field's floor: this save is from outside the safe "
+                            f"field (e.g. Lake Hylia). Close OoT and run: python -I tools/fix_save_pos.py --all")
                 if ev:
                     time.sleep(0.1)
                     continue
@@ -804,7 +869,7 @@ class AttackWatch:
     SEARCH_SPAN = 16  # MiB on each side, nearest first
     FLAGS, ANIM, HIT, COLL = 0x5C, 0x5D, 0x3190, 0x33E0
     ANIM_SLASH, ANIM_JUMP = 0x30, 0x08
-    BTN_GUARD = 0x04
+    BTN_GUARD, BTN_B = 0x04, 0x02
     NAMES = ("", "slash", "stab", "spin attack", "jump attack")
 
     def __init__(self):
@@ -859,8 +924,10 @@ class AttackWatch:
                     coll = self._read(c, addr + self.COLL, 1)[0]
                 except OSError:
                     continue
-                # collider state: 1 idle, 3/4 live, 6 seen 2026-11-26 (sword away, standing); small values only
-                if hit in (0, 1) and 1 <= coll <= 8:
+                # collider state: 1 idle, 3/4 live, 6 seen 2026-11-26 (sword away, standing), 10 after a child ->
+                # adult switch (2026-11-28: 1..8 rejected the real block for good, "when switching between young and
+                # adult link, attack tracking breaks"); the other position copies read 0
+                if hit in (0, 1) and 1 <= coll <= 31:
                     return addr
         return None
 
@@ -876,20 +943,37 @@ class AttackWatch:
                     spec.loader.exec_module(mod)
                     c = mod.Control()
                 game = self.game
-                if not game or game.get("loading") or not game.get("pos") or game.get("age") != "adult":
+                # both ages (2026-11-28: adult only before, so child Link's swings had no OoT timing and his shield
+                # no R flag - "child link attacks arent matching skyrims", "cannot raise shield"); the block is
+                # looked for again after an age switch (its old copy stops checking out)
+                if not game or game.get("loading") or not game.get("pos") or game.get("age") not in ("adult", "child"):
                     self.valid = False
                     time.sleep(0.1)
                     continue
+                if game.get("age") != getattr(self, "_age", None):
+                    self._age = game.get("age")
+                    self.block = None
                 if self.block is None:
                     if time.perf_counter() < next_search:
                         time.sleep(0.2)
                         continue
                     t = time.perf_counter()
-                    self.block = self._find(c, game["pos"], float(game.get("facing", 0.0)))
-                    log(f"attack watch: player block {'found at guest %#x' % self.block if self.block else 'not found'} "
-                        f"({time.perf_counter() - t:.1f} s)")
+                    self.block = None
+                    last = getattr(self, "_last_block", None)
+                    if last:  # the block usually stays put across loads and age switches: that one first
+                        try:
+                            if self._matches(self._read(c, last, 0x60), game["pos"], float(game.get("facing", 0.0)), 0.05)                                     and self._read(c, last + self.HIT, 1)[0] in (0, 1):
+                                self.block = last
+                        except OSError:
+                            pass
                     if self.block is None:
-                        next_search = time.perf_counter() + 5.0
+                        self.block = self._find(c, game["pos"], float(game.get("facing", 0.0)))
+                    if self.block:
+                        self._last_block = self.block
+                    log(f"attack watch: {game.get('age')} player block "
+                        f"{'found at guest %#x' % self.block if self.block else 'not found'} ({time.perf_counter() - t:.1f} s)")
+                    if self.block is None:  # 1 s, not 5: right after an age switch the first tries fall in the load
+                        next_search = time.perf_counter() + 1.0  # (2026-11-28: tracking came back ~12 s after a switch)
                         continue
                     prev_anim, prev_hit = 0, 0
                 b = self._read(c, self.block, 0x60)
@@ -922,6 +1006,19 @@ class AttackWatch:
                     log(f"attack watch: sword hitbox live ({self.NAMES[self.action]}, hit {self.hit_seq})")
                 # guest_action_flags::kGuard, and kSwordLive while OoT's sword hitbox is live (hosts time hits to it)
                 self.flags = (1 if btn & self.BTN_GUARD else 0) | (8 if hit else 0)
+                # kCharge/kCharging (2026-11-29, the host's Great Spin perk): how long B has been held, quarter
+                # seconds (max 7), counting while held and kept after release until the next press, so the spin that
+                # starts on the release carries its charge time
+                now = time.perf_counter()
+                held = bool(btn & self.BTN_B)
+                if held and not getattr(self, "_b_held", False):
+                    self._b_since = now
+                if held:
+                    self._charge = now - self._b_since
+                elif getattr(self, "_b_held", False):
+                    log(f"attack watch: B held {self._charge:.2f} s")
+                self._b_held = held
+                self.flags |= (min(7, int(getattr(self, "_charge", 0.0) / 0.25)) << 4) | (0x80 if held else 0)
                 prev_anim, prev_hit = anim, hit
                 self.valid = True
                 self.beat = time.perf_counter()
@@ -936,13 +1033,13 @@ class AttackWatch:
 
 # ---- OoT item menu (bridge/protocol/include/ootbridge/items.h, docs/ITEMS.md) ---------------------------------------
 ITEMS_SHM_NAME = "Local\\OoTBridge_Items_v1"
-ITEMS_MAGIC, ITEMS_VERSION, MAX_ITEM_SLOTS = 0x4D455449, 1, 32
+ITEMS_MAGIC, ITEMS_VERSION, MAX_ITEM_SLOTS = 0x4D455449, 1, 32  # song lock fields appended (items.h)
 
 
 class ItemSlotC(ctypes.Structure):
     _fields_ = [("value", ctypes.c_char * 24), ("icon", ctypes.c_char * 40), ("name", ctypes.c_char * 40),
                 ("count", ctypes.c_int32), ("owned", ctypes.c_uint8), ("usable", ctypes.c_uint8),
-                ("ageBlocked", ctypes.c_uint8), ("pad", ctypes.c_uint8)]
+                ("ageBlocked", ctypes.c_uint8), ("capacity", ctypes.c_uint8)]
 
 
 class ItemsBlockC(ctypes.Structure):
@@ -952,10 +1049,15 @@ class ItemsBlockC(ctypes.Structure):
                 ("songsLo", ctypes.c_uint8), ("songsHi", ctypes.c_uint8), ("songsValid", ctypes.c_uint8),
                 ("boots", ctypes.c_uint8), ("bootsValid", ctypes.c_uint8), ("slots", ItemSlotC * MAX_ITEM_SLOTS),
                 ("requestSeq", ctypes.c_uint32), ("requestValue", ctypes.c_char * 24), ("ackSeq", ctypes.c_uint32),
-                ("ackResult", ctypes.c_int32), ("reserved", ctypes.c_uint32)]
+                ("ackResult", ctypes.c_int32), ("reserved", ctypes.c_uint32),
+                ("songLock", ctypes.c_uint8), ("ootSongSeq", ctypes.c_uint8), ("ootSong", ctypes.c_uint8),
+                ("songLockValid", ctypes.c_uint8), ("unlimited", ctypes.c_uint8), ("shortcutsValid", ctypes.c_uint8),
+                ("equipBoot", ctypes.c_uint8), ("ocarina", ctypes.c_uint8), ("shortcut1", ctypes.c_char * 24),
+                ("shortcut2", ctypes.c_char * 24)]
 
 
-assert ctypes.sizeof(ItemSlotC) == 112 and ctypes.sizeof(ItemsBlockC) == 3680 and ItemsBlockC.requestSeq.offset == 3640
+assert ctypes.sizeof(ItemSlotC) == 112 and ctypes.sizeof(ItemsBlockC) == 3736 and ItemsBlockC.requestSeq.offset == 3640
+assert ItemsBlockC.songLock.offset == 3680 and ItemsBlockC.shortcut1.offset == 3688
 
 
 def map_items_block(name: str = ITEMS_SHM_NAME) -> ItemsBlockC:
@@ -1074,8 +1176,56 @@ class ItemWatch:
         h = mm3(b"PlayerStatus.EquipBoot")
         self.equip_boot_i = s64.index(h) if h in s64 else None
         self.boots_prev = None
+        # the song lock (tools/make_song_lock.py, Longshot mod "OoTBridge Song Lock"): while the host follows, this
+        # Bool is held on so OoT's songs only play (no warp, no Sun's Song...) and Farore's Wind is refused; OoT then
+        # writes the song it heard to the Int (song + 1), which is passed to the host and zeroed
+        lock = load("make_song_lock")
+        self.lock_i = idx["Bool"].get(mm3(lock.LOCK_FLAG.encode()))
+        self.song_int_i = idx["Int"].get(mm3(lock.SONG_INT.encode()))
+        self.song_names = lock.MELODIES
+        self.lock_on, self.lock_write_failed = None, False
+        # unlimited resources while following (user, 2026-11-28: "link had unlimited resources while in the safe field,
+        # so there is never the issue in skyrim where link cant do something because he doesnt have the actual resource
+        # in OOT"): owned ammo at bag capacity, OoT's magic (PlayerStatus.MP, remake units: x10) and life at their maxima
+        self.status_i = {k: idx["Int"].get(mm3(f"PlayerStatus.{k}".encode())) for k in ("MP", "MPMax", "Life", "MaxLife")}
+        self.unl_cells = {"Bomb": "Bomb", "Arrow": "Bow", "DekuSeed": "SlingShot", "DekuNut": "DekuNut",
+                          "DekuStick": "DekuStick", "Bombchu": "Bombchu"}
+        self.unl_on, self.unl_logged, self.unl_failed = None, set(), False
+        # the ledger (user, 2026-11-28: "unlimited refills should be on the oot side NOT the skyrim side"): while OoT is
+        # kept full, Link's real counts of these live here; OoT using one takes it off, the host's adds (drops, the
+        # scrub shop) put them on, and the grid shows them, so the Skyrim side still runs out. Arrows aren't in it
+        # (Skyrim's bow shoots Skyrim's arrows); magic and life are Skyrim's magicka and health on that side.
+        self.ledger_cells = {"Bomb": "Bomb", "Bombchu": "Bombchu", "DekuSeed": "SlingShot", "DekuNut": "DekuNut",
+                             "DekuStick": "DekuStick"}
+        self.ledger, self.ledger_seen, self.ledger_start = None, {}, 0.0
+        # OoT's two item shortcut slots (Enum #65, #125; not d-pad buttons - the remake's d-pad: left the ocarina,
+        # right Navi (romfs UI/CtrlGuideSetTable), down the boots) and the boots d-pad down puts on, for the host's HUD
+        self.shortcut_i = [idx["Enum"].get(h) for h in (2684524599, 1810784301)]
+        self.shortcut_vals = [{mm3(str(v).encode()): str(v) for v in enums[i]["RawValues"]} if i is not None else {}
+                              for i in self.shortcut_i]
+        self.shortcut_prev = None
+        # OoT's full-screen UI (Enum #126: None, ItemMenu, ..., Ocarina, ...): "Ocarina" while d-pad left has the ocarina
+        # out (probed 2026-11-28: Left -> "Ocarina" within 0.3 s, B -> "None")
+        self.ui_i = idx["Enum"].get(1468875233)
+        self.ui_vals = {mm3(str(v).encode()): str(v) for v in enums[self.ui_i]["RawValues"]} if self.ui_i is not None else {}
+        self.ocarina_out = False
+        # which ocarina Link has (d-pad left; out of the item grid since 2026-11-28)
+        self.ocarina_i = [idx["Bool"].get(mm3(f"IsGet.Item_Ocarina_{k}".encode())) for k in ("Fairy", "Time")]
+        # Link's sword and shield and the other age's (user, 2026-11-28: child Link couldn't draw his sword or shield;
+        # probed live: child with EquipWeapon Weapon_Sword_Master / EquipShield Weapon_Shield_Mirror, the Kokiri Sword
+        # and Deku Shield left in AnotherEraEquip* - Longshot's age toggle loads the other age without OoT's Door of
+        # Time swap). _era_fix swaps them as OoT does.
+        self.era_i = {}
+        for k in ("EquipWeapon", "EquipShield", "AnotherEraEquipWeapon", "AnotherEraEquipShield"):
+            hk = mm3(f"PlayerStatus.{k}".encode())
+            self.era_i[k] = s64.index(hk) if hk in s64 else None
+        self.era_request, self.era_done, self.era_hold_until = None, False, 0.0
+        # owned swords (IsGet.<name>), for the host's "equip <sword>" requests (Biggoron Sword with a Skyrim two-hander)
+        self.sword_get_i = {n: idx["Bool"].get(mm3(f"IsGet.{n}".encode()))
+                            for n in ("Weapon_Sword_Kokiri", "Weapon_Sword_Master", "Weapon_Sword_Biggoron")}
         log(f"item watch: {sum(1 for c in cells if c)} menu items, RT item = Enum #{self.rt_index}, "
-            f"{sum(1 for i in self.song_i if i is not None)}/12 song flags")
+            f"{sum(1 for i in self.song_i if i is not None)}/12 song flags, song lock flags "
+            f"{'found' if self.lock_i is not None and self.song_int_i is not None else 'MISSING'}")
 
     def _locate(self, c):
         """Find the Bool / Int tables (first tagged record) and every Enum record's tag, by scanning for the tags."""
@@ -1169,10 +1319,220 @@ class ItemWatch:
             self.arrow_write_failed = True
             log(f"item watch: couldn't put OoT's arrows back ({w1.get('message') or w2.get('message') or back})")
 
+    def _write_record(self, c, typ: str, i: int, value: int) -> bool:
+        """One GameData Bool (byte at +0x16, copy +0x17) or Int (s32 at +0x1C, copy +0x20) := value; the record's
+        tag checked first, both copies read back."""
+        if typ == "Bool":
+            rec, tag, off, fmt = self.bases["Bool"] + i * 24, self.TAG_BOOL, 0x16, "<BB"
+            data = struct.pack("<BB", value, value)
+        else:
+            rec, tag, off, fmt = self.bases["Int"] + i * 40, self.TAG_INT, 0x1C, "<ii"
+            data = struct.pack("<i", value)
+        if struct.unpack_from("<Q", self._read(c, rec, 8), 0)[0] != tag:
+            return False
+        if typ == "Bool":
+            ok = c.call("mem_write", addr=rec + off, hex=data.hex()).get("ok")
+        else:
+            ok = c.call("mem_write", addr=rec + off, hex=data.hex()).get("ok") and                 c.call("mem_write", addr=rec + off + 4, hex=data.hex()).get("ok")
+        return bool(ok) and struct.unpack(fmt, self._read(c, rec + off, struct.calcsize(fmt))) == (value, value)
+
+    def _song_lock(self, c, ival, bval):
+        """Hold the song lock flag on while the host follows (off otherwise; OoT resets it on every scene change, so it
+        is put back), and pass on a song OoT played under the lock (host fields ootSong / ootSongSeq)."""
+        blk = self.blk
+        if self.lock_i is None or self.song_int_i is None:
+            blk.songLockValid = 0
+            return
+        want = self._following()
+        on = bval(self.lock_i)
+        if on != want:
+            if self._write_record(c, "Bool", self.lock_i, 1 if want else 0):
+                on = want
+            elif not self.lock_write_failed:
+                self.lock_write_failed = True
+                log("item watch: couldn't write the song lock flag (HOS_CONTROL_MEM=rw in longshot_env.txt?)")
+        if want != self.lock_on:
+            self.lock_on = want
+            log(f"item watch: song lock {'on: OoT songs only play, Skyrim does their effects; Farore refused' if want else 'off: OoT songs work as usual'}"
+                f"{'' if on == want else ' (flag not written)'}")
+        song = ival(self.song_int_i)
+        if song:
+            if self._write_record(c, "Int", self.song_int_i, 0):
+                if 1 <= song <= len(self.song_names):
+                    blk.ootSong = song - 1
+                    blk.ootSongSeq = (blk.ootSongSeq + 1) & 0xFF
+                    log(f"item watch: OoT played {self.song_names[song - 1]} under the song lock -> host "
+                        f"(seq {blk.ootSongSeq})")
+                else:
+                    log(f"item watch: song lock value {song} out of range; ignored")
+            else:
+                log("item watch: couldn't zero the song lock's song value; ignored")
+        blk.songLock = 1 if on else 0
+        blk.songLockValid = 1
+
+    def _host_flags(self) -> int:
+        h = read_host(self.host_blk) if self.host_blk is not None else None
+        return h.hostFlags if h is not None else 0
+
+    LEDGER_FILE = HERE.parent / "work" / "bridge" / "ledger.json"
+
+    # menu cell value -> its stock ("add" request name), for the cells' bag capacity (ItemSlot.capacity)
+    SLOT_STOCK = {"SlingShot": "DekuSeed", "Bow": "Arrow", "Bomb": "Bomb", "DekuNut": "DekuNut",
+                  "DekuStick": "DekuStick", "Bombchu": "Bombchu"}
+
+    def _slot_cap(self, value: str, bval) -> int:
+        """The bag capacity the host's enemy drops check (oot_drops.inl): 0 = not ammo, no bag, or unknown."""
+        stock = self.SLOT_STOCK.get(value)
+        stocks = getattr(self, "stocks", None)
+        if not stock or not stocks or stock not in stocks:
+            return 0
+        try:
+            return max(0, min(255, self._cap(stock, bval)))
+        except Exception:
+            return 0
+
+    def _cap(self, stock, bval) -> int:
+        i, bags, cap = self.stocks[stock]
+        return max([cap] + [bcap for bi, bcap in bags if bval(bi)])
+
+    def _ledger_save(self, open_: bool):
+        try:
+            self.LEDGER_FILE.parent.mkdir(parents=True, exist_ok=True)
+            self.LEDGER_FILE.write_text(json.dumps({"open": open_, "longshot_start": self.ledger_start,
+                                                    "counts": self.ledger or {}}))
+        except OSError as e:
+            log(f"item watch: ledger not saved ({e})")
+
+    def _ledger_open(self, c, ival):
+        """Unlimited on: the ledger starts from OoT's real counts - or, when the reader restarted within the same
+        Longshot run (OoT is already full then), from the ledger file it left."""
+        start = time.time() - float(c.call("status").get("uptime") or 0.0)
+        live = {s: ival(self.stocks[s][0]) for s in self.ledger_cells if self.stocks.get(s, (None,))[0] is not None}
+        counts, src = dict(live), "OoT's counts"
+        try:
+            d = json.loads(self.LEDGER_FILE.read_text())
+            if d.get("open") and abs(float(d.get("longshot_start", 0)) - start) < 15:
+                counts.update({k: int(v) for k, v in d.get("counts", {}).items() if k in counts})
+                src = "the ledger file (the reader restarted in this Longshot run)"
+        except (OSError, ValueError):
+            pass
+        self.ledger, self.ledger_seen, self.ledger_start = counts, live, start
+        self._ledger_save(True)
+        log(f"item watch: ledger opened from {src}: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+
+    def _ledger_close(self, c, bval):
+        """Unlimited off: OoT's counts become Link's real ones again (the ledger written back)."""
+        back = []
+        for s, n in (self.ledger or {}).items():
+            i = self.stocks[s][0]
+            n = max(0, min(n, self._cap(s, bval)))
+            if self._write_record(c, "Int", i, n):
+                back.append(f"{s} {n}")
+        log(f"item watch: ledger closed, OoT's counts put back: {', '.join(back) or 'none'}")
+        self.ledger = None
+        self._ledger_save(False)
+
+    def _ledger_track(self, ival, bval):
+        """OoT's count of each ledger stock against what we last saw / wrote: a drop = Link used some (taken off the
+        ledger), a rise = he picked some up in OoT (put on)."""
+        changed = False
+        for s in self.ledger:
+            n, seen = ival(self.stocks[s][0]), self.ledger_seen.get(s)
+            if seen is not None and n != seen:
+                before = self.ledger[s]
+                self.ledger[s] = max(0, min(before + (n - seen), self._cap(s, bval)))
+                if self.ledger[s] != before:
+                    changed = True
+                    log(f"item watch: ledger: OoT {'used' if n < seen else 'got'} {abs(n - seen)} {s} -> Link has "
+                        f"{self.ledger[s]}")
+            self.ledger_seen[s] = n
+        if changed:
+            self._ledger_save(True)
+
+    def _unlimited(self, c, ival, bval, rows):
+        """While the host follows and asks for it (kUnlimited): every owned ammo stock at its bag's capacity, OoT's
+        magic and life at their maxima, each written only when below (Int value + copy, tag checked, read back) - in
+        OoT only: the grid (the host's side) shows the ledger's real counts. Returns rows with those counts."""
+        blk = self.blk
+        want = self._following() and bool(self._host_flags() & HOST_UNLIMITED)
+        if want != self.unl_on:
+            self.unl_on = want
+            log(f"item watch: unlimited resources {'on (OoT kept full; Skyrim keeps Link real counts)' if want else 'off'}")
+        blk.unlimited = 1 if want else 0
+        if not want:
+            if self.ledger is not None:  # rows were read while OoT was still full: this once, the ledger's counts
+                real = {cell: self.ledger[s] for s, cell in self.ledger_cells.items() if s in self.ledger}
+                rows = [r if not r or r[0] not in real else (r[0], r[1], r[2], real[r[0]], *r[4:]) for r in rows]
+                self._ledger_close(c, bval)
+            return rows
+        if self.ledger is None:
+            self._ledger_open(c, ival)
+        self._ledger_track(ival, bval)
+        owned = {r[0]: r[4] for r in rows if r}
+        fills = []
+        for stock, cell in self.unl_cells.items():
+            i, bags, cap = self.stocks.get(stock, (None, [], 0))
+            if i is None or not owned.get(cell):
+                continue
+            cap = max([cap] + [bcap for bi, bcap in bags if bval(bi)])
+            if cap > 0 and ival(i) < cap:
+                fills.append((stock, i, ival(i), cap))
+        st = self.status_i
+        for cur, top in (("MP", "MPMax"), ("Life", "MaxLife")):
+            if st[cur] is not None and st[top] is not None and 0 < ival(st[top]) and ival(st[cur]) < ival(st[top]):
+                fills.append((cur, st[cur], ival(st[cur]), ival(st[top])))
+        for name, i, n, top in fills:
+            if self._write_record(c, "Int", i, top):
+                if name == "Arrow":
+                    self.arrows_prev = top  # not a "shot" for _keep_arrows
+                if name in self.ledger_seen:
+                    self.ledger_seen[name] = top  # our own write: not a pickup
+                if name not in self.unl_logged:  # once per stock, then quietly
+                    self.unl_logged.add(name)
+                    log(f"item watch: unlimited: OoT {name} {n} -> {top} (further refills not logged)")
+            elif not self.unl_failed:
+                self.unl_failed = True
+                log(f"item watch: unlimited: couldn't write OoT's {name} (HOS_CONTROL_MEM=rw?)")
+        # the host sees the real counts
+        real = {cell: self.ledger[s] for s, cell in self.ledger_cells.items() if s in self.ledger}
+        return [r if not r or r[0] not in real else (r[0], r[1], r[2], real[r[0]], *r[4:]) for r in rows]
+
+    def _shortcuts(self, c, eval_, bval):
+        blk = self.blk
+        out = self.ui_i is not None and self.ui_vals.get(eval_(self.ui_i)) == "Ocarina"
+        if out != self.ocarina_out:
+            self.ocarina_out = out
+            log(f"item watch: OoT's ocarina {'out' if out else 'put away'}")
+        fairy, time_ = (i is not None and bval(i) for i in self.ocarina_i)
+        blk.ocarina = 2 if time_ else 1 if fairy else 0
+        if None in self.shortcut_i:
+            blk.shortcutsValid = 0
+            return
+        vals = [self.shortcut_vals[k].get(eval_(i), "Empty") for k, i in enumerate(self.shortcut_i)]
+        boot = ""
+        if self.bases.get("String64") and self.equip_boot_i is not None:
+            boot = self._read_s64(c, self.equip_boot_i) or ""
+        blk.equipBoot = 1 if "HeavyBoot" in boot else 2 if "HoverBoot" in boot else 0
+        blk.shortcut1, blk.shortcut2 = vals[0].encode()[:23], vals[1].encode()[:23]
+        blk.shortcutsValid = 1
+        if vals + [boot] != self.shortcut_prev:
+            self.shortcut_prev = vals + [boot]
+            log(f"item watch: OoT's shortcut slots {vals[0]} / {vals[1]}; d-pad down's boots {boot or 'none'}")
+
     def _publish(self, c):
         ival, bval, eval_ = self._snapshot(c)
         self._keep_arrows(c, ival)
-        adult = (c.call("status").get("game") or {}).get("age") != "child"
+        self._song_lock(c, ival, bval)
+        self._shortcuts(c, eval_, bval)
+        game = c.call("status").get("game") or {}
+        adult = game.get("age") != "child"
+        if self.era_request:  # the age toggle is about to go out: the target age's gear first
+            self._era_fix(c, self.era_request == "adult", f"switching to {self.era_request}")
+            self.era_request, self.era_done = None, True
+            self.era_hold_until = time.perf_counter() + 20.0  # the old age may still show until the switch loads
+        elif (game.get("age") in ("adult", "child") and not game.get("loading") and not game.get("event")
+              and time.perf_counter() >= self.era_hold_until):
+            self._era_fix(c, adult, "the wrong age's gear")
         rt = self.value_of_hash.get(eval_(self.rt_index), "")
         rows = []
         for cell in self.cells:
@@ -1189,6 +1549,7 @@ class ItemWatch:
             count = ival(cell["count_i"]) if cell.get("count_i") is not None else -1
             blocked = 1 if (adult and cell["age"] == "child") else 2 if (not adult and cell["age"] == "adult") else 0
             rows.append((value, icon, name, count, owned, owned and not blocked, blocked))
+        rows = self._unlimited(c, ival, bval, rows)
         blk = self.blk
         blk.seq += 1
         blk.slotCount = len(rows)
@@ -1205,9 +1566,11 @@ class ItemWatch:
             s = blk.slots[k]
             if r is None:
                 s.value, s.icon, s.name, s.count, s.owned, s.usable, s.ageBlocked = b"", b"", b"", -1, 0, 0, 0
+                s.capacity = 0
             else:
                 s.value, s.icon, s.name = r[0].encode()[:23], r[1].encode()[:39], r[2].encode()[:39]
                 s.count, s.owned, s.usable, s.ageBlocked = r[3], int(r[4]), int(r[5]), r[6]
+                s.capacity = self._slot_cap(r[0], bval)
         blk.valid = 1
         blk.tick += 1
         blk.seq += 1
@@ -1218,6 +1581,9 @@ class ItemWatch:
         if self.boot_active_i is None or self.equip_boot_i is None or not self.bases.get("String64"):
             return 0, 0
         active = bval(self.boot_active_i)
+        if getattr(self, "boot_pending", None) and not active:
+            self._write_equip_boot(c, self.boot_pending)
+            self.boot_pending = None
         name = ""
         if active:
             rec = self._read(c, self.bases["String64"] + self.equip_boot_i * self.S64_SIZE, self.S64_VALUE + 64)
@@ -1230,6 +1596,103 @@ class ItemWatch:
                 f"{f' ({name})' if name else ''}")
             self.boots_prev = boots
         return boots, 1
+
+    # what each age can use (OoT: the Kokiri Sword and Deku Shield are child-only, the Master / Biggoron Sword and
+    # Mirror Shield adult-only, the Hylian Shield both)
+    ADULT_ONLY = {"Weapon_Sword_Master", "Weapon_Sword_Biggoron", "Weapon_Sword_BrokenBiggoron", "Weapon_Shield_Mirror"}
+    CHILD_ONLY = {"Weapon_Sword_Kokiri", "Weapon_Shield_Deku"}
+
+    def _usable(self, name: str, adult: bool) -> bool:
+        return not (adult and name in self.CHILD_ONLY) and not (not adult and name in self.ADULT_ONLY)
+
+    def _read_s64(self, c, i):
+        """A String64 record's value (None if its tag doesn't check out)."""
+        rec = self._read(c, self.bases["String64"] + i * self.S64_SIZE, 0xC4 + 64)
+        if struct.unpack_from("<Q", rec, 0)[0] != self.TAG_S64:
+            return None
+        return rec[self.S64_VALUE:self.S64_VALUE + 64].split(b"\0")[0].decode("ascii", "replace")
+
+    def _write_s64(self, c, i, value: str) -> bool:
+        """String64 record i := value (value at +0x74 and its copy at +0xC4, NUL-padded over the old string); tag
+        checked first, both read back."""
+        rec = self.bases["String64"] + i * self.S64_SIZE
+        head = self._read(c, rec, 0xC4 + 64)
+        if struct.unpack_from("<Q", head, 0)[0] != self.TAG_S64 or len(value) >= 64:
+            return False
+        cur = head[self.S64_VALUE:self.S64_VALUE + 64].split(b"\0")[0]
+        data = (value.encode("ascii") + b"\0").ljust(len(cur) + 1, b"\0").hex()
+        w1 = c.call("mem_write", addr=rec + self.S64_VALUE, hex=data)
+        w2 = c.call("mem_write", addr=rec + 0xC4, hex=data)
+        back = self._read(c, rec, 0xC4 + 64)
+        return bool(w1.get("ok") and w2.get("ok") and back[self.S64_VALUE:].split(b"\0")[0] == value.encode()
+                    and back[0xC4:].split(b"\0")[0] == value.encode())
+
+    def _era_fix(self, c, adult: bool, why: str) -> None:
+        """Equipped sword / shield Link can't use at this age, and the other age's one he can (or none): swapped, as
+        OoT's Door of Time does."""
+        if not self.bases.get("String64") or None in self.era_i.values():
+            return
+        for kind in ("Weapon", "Shield"):
+            ci, oi = self.era_i[f"Equip{kind}"], self.era_i[f"AnotherEraEquip{kind}"]
+            cur, other = self._read_s64(c, ci), self._read_s64(c, oi)
+            if cur is None or other is None or self._usable(cur, adult) or not self._usable(other, adult):
+                continue
+            ok = self._write_s64(c, ci, other) and self._write_s64(c, oi, cur)
+            log(f"item watch: {'adult' if adult else 'child'} Link's {kind.lower()}: {cur or '-'} <-> {other or '-'} "
+                f"({why}): {'done' if ok else 'FAILED'}")
+
+    def _equip_sword(self, c, name: str) -> int:
+        """Host's "equip <sword>" (user, 2026-11-28: "Link should use biggoron sword animations when 2 handed weapons are
+        equipped" - OoT picks its sword animations from PlayerStatus.EquipWeapon): EquipWeapon := name, if Link owns it
+        and his age can use it. 1 done (read back), 0 refused, -1 write failed."""
+        i = self.era_i.get("EquipWeapon")
+        # the host sends the short name ("Biggoron": requestValue holds 23 characters, and "equip
+        # Weapon_Sword_Biggoron" arrived cut short - 2026-11-29); a full or cut-off full name is matched by prefix
+        if name not in self.sword_get_i:
+            hits = [n for n in self.sword_get_i if n == f"Weapon_Sword_{name}" or (len(name) > 13 and n.startswith(name))]
+            name = hits[0] if len(hits) == 1 else name
+        if i is None or not self.bases.get("String64") or name not in self.sword_get_i:
+            log(f"item watch: host asked to equip {name!r} - not a sword the reader knows (or no EquipWeapon record)")
+            return 0
+        gi = self.sword_get_i[name]
+        if gi is not None:
+            rec = self._read(c, self.bases["Bool"] + gi * 24, 24)
+            if struct.unpack_from("<Q", rec, 0)[0] != self.TAG_BOOL or not rec[0x16]:
+                log(f"item watch: host asked for {name} - Link doesn't have it")
+                return 0
+        adult = (c.call("status").get("game") or {}).get("age") != "child"
+        if not self._usable(name, adult):
+            return 0
+        cur = self._read_s64(c, i)
+        if cur == name:
+            return 1
+        ok = self._write_s64(c, i, name)
+        log(f"item watch: OoT's EquipWeapon {cur} -> {name} (host): {'done' if ok else 'FAILED'}")
+        return 1 if ok else -1
+
+    def request_era(self, target: str) -> None:
+        """Main loop, before it sends an age toggle: put the target age's sword and shield on first."""
+        self.era_done = False
+        self.era_request = target
+
+    def _write_equip_boot(self, c, value: str) -> None:
+        """PlayerStatus.EquipBoot (String64: value at +0x74, copy at +0xC4, 64 bytes each, NUL-terminated) := value;
+        tag checked, both written, read back."""
+        rec = self.bases["String64"] + self.equip_boot_i * self.S64_SIZE
+        head = self._read(c, rec, self.S64_VALUE + 64)
+        if struct.unpack_from("<Q", head, 0)[0] != self.TAG_S64:
+            log("item watch: EquipBoot record failed its check; not written")
+            return
+        cur = head[self.S64_VALUE:].split(b"\0")[0].decode("ascii", "replace")
+        if cur == value:
+            return
+        data = (value.encode("ascii") + b"\0").ljust(len(cur) + 1, b"\0").hex()
+        w1 = c.call("mem_write", addr=rec + self.S64_VALUE, hex=data)
+        w2 = c.call("mem_write", addr=rec + 0xC4, hex=data)
+        back = self._read(c, rec, 0xC4 + 64)
+        ok = (w1.get("ok") and w2.get("ok") and back[self.S64_VALUE:].split(b"\0")[0] == value.encode()
+              and back[0xC4:].split(b"\0")[0] == value.encode())
+        log(f"item watch: OoT's EquipBoot {cur} -> {value}: {'done' if ok else 'FAILED'}")
 
     def _add_count(self, c, req: str) -> tuple[int, int]:
         """"add <stock> <delta>": the Int StockNum += delta, clamped to 0..the bag's capacity (the largest bag owned),
@@ -1248,6 +1711,15 @@ class ItemWatch:
             rec = self._read(c, self.bases["Bool"] + bi * 24, 24)
             if struct.unpack_from("<Q", rec, 0)[0] == self.TAG_BOOL and rec[0x16]:
                 cap = max(cap, bcap)
+        if self.ledger is not None and stock in self.ledger:  # unlimited: OoT is full; Link's real count is here
+            if cap <= 0:
+                log(f"item watch: {stock}: no bag owned; refused")
+                return 0, self.ledger[stock]
+            cur = self.ledger[stock]
+            self.ledger[stock] = max(0, min(cap, cur + delta))
+            self._ledger_save(True)
+            log(f"item watch: host added {delta:+d} {stock} to the ledger: {cur} -> {self.ledger[stock]} (cap {cap})")
+            return 1, self.ledger[stock]
         rec = self.bases["Int"] + i * 40
         head = self._read(c, rec, 0x24)
         if struct.unpack_from("<Q", head, 0)[0] != self.TAG_INT:
@@ -1280,6 +1752,11 @@ class ItemWatch:
             blk.ackResult = result
             blk.ackSeq = seq
             return
+        if want.startswith("equip "):
+            blk.reserved = 0
+            blk.ackResult = self._equip_sword(c, want[6:].strip())
+            blk.ackSeq = seq
+            return
         # "Empty" is allowed too: the Dusklight host's menu clears OoT's RT when the player picks an item only TP can
         # use at Link's age (the boomerang as adult, 2026-11-26), so OoT doesn't fire something else on RT meanwhile
         ok = want == "Empty" or any(r and r[0] == want and r[5] for r in rows)
@@ -1300,6 +1777,11 @@ class ItemWatch:
                     back = self._read(c, tag + 0x1C, 8)
                     result = 1 if struct.unpack("<II", back) == (self.rt_values[want],) * 2 else -1
                     log(f"item watch: host asked for {want} on RT -> {'done' if result == 1 else 'read-back differs'}")
+                    if result == 1 and want in ("HeavyBoot", "HoverBoot"):
+                        # OoT puts on the boots its EquipBoot names, not the RT item: our menu putting Iron Boots on RT
+                        # left EquipBoot at Hover Boots, so RT put Hover Boots on (2026-11-28). Written when the
+                        # special boots are off (_boots).
+                        self.boot_pending = "Armor_Adult_" + want
             else:
                 log("item watch: RT item record failed its check; not written")
         else:
@@ -1547,6 +2029,7 @@ class StickTurn:
     camera - p, so the stick turns by -stickTurn. Own connection and thread; ~100 Hz."""
 
     DEADZONE = 7849 / 32767.0  # XInput's left-stick deadzone
+    SNEAK_WALK = 0.4           # stick cap while the host sneaks (kSneakWalk): Link walks, never runs
     RENEW = 0.08               # resend an unchanged stick this often (it lasts FRAMES game frames)
     FRAMES = 12
 
@@ -1563,16 +2046,22 @@ class StickTurn:
         threading.Thread(target=self._run, daemon=True).start()
 
     def _turn(self):
-        """stickTurn while the host is alive and asks for it, else None."""
+        """(stickTurn, stick cap) while the host is alive and asks for either, else None. Sneaking (kSneakWalk,
+        2026-11-29: Skyrim's sneak had Link's run cycle sliding at half pace) caps the stick to a walk, unturned unless
+        kStickTurn is also set."""
         h = read_host(self.blk)
         if h is None or not h.tick:
             return None
         now = time.perf_counter()
         if h.tick != self.host_tick:
             self.host_tick, self.host_seen = h.tick, now
-        if now - self.host_seen > 0.5 or not (h.hostFlags & HOST_STICK_TURN):
+        if now - self.host_seen > 0.5:
             return None
-        return float(h.stickTurn)
+        turn = (h.hostFlags & HOST_STICK_TURN) != 0
+        sneak = (h.hostFlags & HOST_SNEAK_WALK) != 0
+        if not turn and not sneak:
+            return None
+        return (float(h.stickTurn) if turn else 0.0), (self.SNEAK_WALK if sneak else 1.0)
 
     def _stick(self):
         st = self._State()
@@ -1591,8 +2080,8 @@ class StickTurn:
         last, last_at = None, 0.0
         while True:
             try:
-                turn = self._turn()
-                if turn is None:
+                want = self._turn()
+                if want is None:
                     if self.active and c is not None:
                         # hand the stick back: a neutral, non-exclusive stick for one frame, then OoT reads the pad
                         c.call("stick", stick="L", x=0, y=0, frames=1, exclusive=False)
@@ -1606,15 +2095,21 @@ class StickTurn:
                     mod = importlib.util.module_from_spec(spec)
                     spec.loader.exec_module(mod)
                     c = mod.Control()
+                turn, cap = want
                 x, y = self._stick()
+                m = math.hypot(x, y)
+                if m > cap:
+                    x, y = x * cap / m, y * cap / m
                 cd, sd = math.cos(turn), math.sin(turn)
                 tx, ty = round(x * cd - y * sd, 3), round(y * cd + x * sd, 3)
                 now = time.perf_counter()
                 if (tx, ty) != last or now - last_at > self.RENEW:
                     c.call("stick", stick="L", x=tx, y=ty, frames=self.FRAMES, exclusive=True)
                     last, last_at = (tx, ty), now
-                if not self.active:
-                    log(f"stick turn: on (left stick turned {math.degrees(turn):.0f} deg for OoT, host camera free)")
+                if not self.active or cap != getattr(self, "_cap", cap):
+                    log(f"stick turn: on (left stick turned {math.degrees(turn):.0f} deg for OoT, host camera free"
+                        + (f", capped to {cap:.2f}: sneaking" if cap < 1.0 else "") + ")")
+                self._cap = cap
                 self.active = True
                 time.sleep(0.01)
             except Exception as e:  # incl. EOFError when OoT restarts
@@ -1638,7 +2133,7 @@ def run_control(blk: Block, treadmill: dict | None = None, throttle: BackgroundT
     pose = PoseStream()
     tm = Treadmill(**(treadmill or {}))
     stick = StickTurn(blk, BackWatch(blk))
-    ItemWatch(blk)
+    items = ItemWatch(blk)
     while True:
         try:
             f = open(PIPE, "r+b", buffering=0)
@@ -1740,11 +2235,17 @@ def run_control(blk: Block, treadmill: dict | None = None, throttle: BackgroundT
                 if atk.valid and time.perf_counter() - getattr(atk, "beat", 0.0) < 0.5 and not game.get("loading"):
                     g.action, g.actionSeq, g.actionFlags, g.hitSeq = atk.action, atk.seq, atk.flags, atk.hit_seq
                     status |= ST_ACTION | ST_SWORD_HITS
+                    if atk.seq != getattr(pose, "_atk_seen", atk.seq) and game.get("age") == "child" \
+                            and not pose.sword_out and not PoseStream.GRIP_FILE_CHILD_LIVE.exists():
+                        pose.learn_grip = True  # OoT swung: the sword is out, whatever the grip check said
+                    pose._atk_seen = atk.seq
                 if pose.sword_known and not game.get("loading"):
                     g.actionFlags |= ACT_SWORD_KNOWN | (ACT_SWORD_OUT if pose.sword_out else 0)
                     status |= ST_ACTION
                 if stick.active:
                     status |= ST_STICK_TURNED
+                if getattr(items, "ocarina_out", False) and getattr(items, "beat", 0.0) > time.perf_counter() - 2.0:
+                    status |= ST_OCARINA_OUT
                 g.status = status
                 write_guest(blk, g)
 
@@ -1780,10 +2281,16 @@ def run_control(blk: Block, treadmill: dict | None = None, throttle: BackgroundT
                                and game.get("age") in ("adult", "child"))
                     if settled and now_t - age_state["last_sent"] >= 12.0:
                         target = "child" if game.get("age") == "adult" else "adult"
-                        f.write(b'{"id":"age","cmd":"age"}\n')
-                        age_state["pending"] = False
-                        age_state["last_sent"] = now_t
-                        log(f"age switch: sent (Link {game.get('age')} -> {target})")
+                        # the target age's sword and shield first (item watch, ~0.25 s; sent anyway after 1.5 s)
+                        if items is not None and age_state.get("era") is None:
+                            items.request_era(target)
+                            age_state["era"], age_state["era_at"] = "asked", now_t
+                        if items is None or items.era_done or now_t - age_state.get("era_at", 0.0) > 1.5:
+                            f.write(b'{"id":"age","cmd":"age"}\n')
+                            age_state["pending"] = False
+                            age_state["last_sent"] = now_t
+                            age_state["era"] = None
+                            log(f"age switch: sent (Link {game.get('age')} -> {target})")
                 del host_fresh
                 if throttle:
                     throttle.note_host(h.tick if h is not None else 0, now_t)
@@ -1800,7 +2307,7 @@ def run_control(blk: Block, treadmill: dict | None = None, throttle: BackgroundT
                     log(f"guest frame {g.tick} status {status:#x} link=({g.linkPos.x:.2f}, {g.linkPos.y:.2f}, "
                         f"{g.linkPos.z:.2f}) facing={game.get('facing')} camera={game.get('camera')} pitch="
                         f"{'%.1f' % math.degrees(cam.pitch) if cam.pitch is not None else '-'} event={game.get('event')} "
-                        f"attacks={'%d (last %s%s)' % (atk.seq, AttackWatch.NAMES[atk.action] or '-', ', shield up' if atk.flags else '') if atk.valid else 'off'} | {hs}")
+                        f"attacks={'%d (last %s%s)' % (atk.seq, AttackWatch.NAMES[atk.action] or '-', ', shield up' if atk.flags & 1 else '') if atk.valid else 'off'} | {hs}")
         except (OSError, ValueError) as e:
             log(f"control bridge lost ({e.__class__.__name__}: {e}); reconnecting")
         finally:

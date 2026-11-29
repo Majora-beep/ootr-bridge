@@ -6,7 +6,7 @@ Per step (fixed 1/60 s): skin the reference mesh from the body bones -> fixed pa
 and Havok's damping -> standard links, stretch links, local range (stay within the radius of the skinned reference
 vertex), capsules/spheres on bones (per-particle masks) -> each Ph_ bone from its triangle.
 
-    python -I tools/cloth_sim_oot.py [Adult|Child]
+    python -I tools/cloth_sim_oot.py [Adult|Child|Epona]
 """
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 STEP = 1.0 / 60.0
+EXTRA_DAMPING = float(__import__("os").environ.get("CLOTH_EXTRA_DAMPING", "2.0"))  # INI ClothExtraDamping
+SECONDS = float(__import__("os").environ.get("CLOTH_SECONDS", "3.0"))
 
 
 class Cloth:
@@ -55,6 +57,7 @@ class Cloth:
             self.prev = self.x.copy()
         # verlet
         keep = (1.0 - self.damp) ** dt if self.damp < 1 else 0.0
+        keep *= math.exp(-EXTRA_DAMPING * dt)  # the plugin's ClothExtraDamping on top of Havok's
         vel = (self.x - self.prev) * keep
         self.prev = self.x.copy()
         moving = self.im > 0
@@ -159,10 +162,18 @@ def angle(Ra, Rb):
 
 def run(age, motion):
     setup = json.loads((ROOT / "mod" / "SKSE" / "Plugins" / f"OoTBridgeCloth_{age}.json").read_text())
-    skel = json.loads((ROOT / "work" / ("oot_skeleton.json" if age == "Adult" else "oot_skeleton_child.json")).read_text())
-    bind = {j["name"]: np.array(j["world"]) for j in skel}
+    if age == "Epona":  # her bind pose from her DAE (tools/export_epona_nif.py)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("eponanif", ROOT / "tools" / "export_epona_nif.py")
+        E = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(E)
+        E.NV.DAE = E.DAE
+        bind = {j["name"]: np.array(j["world"]) for j in E.NV.joints()}
+    else:
+        skel = json.loads((ROOT / "work" / ("oot_skeleton.json" if age == "Adult" else "oot_skeleton_child.json")).read_text())
+        bind = {j["name"]: np.array(j["world"]) for j in skel}
     cloths = [Cloth(c, bind) for c in setup["cloths"]]
-    T = 3.0
+    T = SECONDS
     peak = {}
     last = {}
     t = 0.0

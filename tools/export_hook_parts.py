@@ -24,8 +24,8 @@ spec.loader.exec_module(E)
 
 CHAIN_LINKS = 20
 # User, 2026-11-26: "hookshot chain is way to thick": the segment is a 0.23 m tube (the game thins it by its bones);
-# drawn at this share of its width
-CHAIN_THICKNESS = 0.35
+# drawn at this share of its width (2026-11-28: "make the chain a little thinner": 0.35 -> 0.25)
+CHAIN_THICKNESS = 0.25
 FIRE_POS = {"hookshot": -0.335, "longshot": -0.496}   # metres along -X: the front of the barrel, where the claw sits
 SEG_FRONT, SEG_BACK = -0.189, -0.26                    # HookShot_Chain's extent along X (one link)
 

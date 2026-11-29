@@ -13,7 +13,12 @@
 
 constexpr float kMantleMaxM = 2.6f;        // highest ledge Link grabs (OoT adult: hanging root 1.93 m below the top + a jump)
 constexpr float kMantlePushSeconds = 0.2f;  // walking into a ledge this long starts the climb (a jump starts it at once)
-constexpr float kMantleWallGapM = 0.30f;    // the clips have the ledge's face this far in front of Link's root
+constexpr float kMantleWallGapM = 0.30f;
+// Young Link (2026-11-28, user: "child link mantling not working"): the climbs are adult Link's clips, posed on his own
+// bone lengths (mantle_pose.inl). His reach, the clip thresholds, the wall gap and the forward travel are scaled by
+// his size (Skl_Root 0.584 / 0.906 m, plugin.cpp kChildClipScale); the height is fitted exactly as for the adult.
+namespace swim { bool LinkIsChild(); }  // plugin.cpp (g_linkChild is defined after this file)
+inline float MantleSize() { return swim::LinkIsChild() ? 0.645f : 1.0f; }    // the clips have the ledge's face this far in front of Link's root
 constexpr float kMantleBlendSeconds = 0.15f;
 
 struct MantleClip {
@@ -31,8 +36,10 @@ struct MantleAnims {
     std::vector<MantleClip> clips;
     int rootBone = -1;
     int Find(std::string_view name) const {
+        // names are char[32] in the file: one longer than 31 is stored cut (tools/bake_link_anims.py, 2026-11-28)
+        const std::string_view key = name.substr(0, std::min<std::size_t>(name.size(), 31));
         for (std::size_t i = 0; i < clips.size(); ++i) {
-            if (clips[i].name == name) return static_cast<int>(i);
+            if (clips[i].name == key) return static_cast<int>(i);
         }
         return -1;
     }
@@ -78,6 +85,41 @@ bool LoadMantleAnims() {
         clip.data.resize(static_cast<std::size_t>(clip.frames) * nb * 8);
         f.read(reinterpret_cast<char*>(clip.data.data()), static_cast<std::streamsize>(clip.data.size() * sizeof(float)));
         if (!f) return fail("OoTBridgeLinkAnims.bin is cut short");
+        // Jittering tracks dropped (2026-11-28, young Link's arm "jerking back and forth non stop" over the slingshot /
+        // boomerang aim - the arm probe put it in the item overlays at Clavicle_L): the baked clavicle tracks jump
+        // frame to frame in nearly every clip (Child_Sling_Attack_Charge Clavicle_L ~36 deg a frame, OoT's own stream
+        // ~0). A track whose frame-to-frame turning is over 3x what it turns sampled every 5th frame (and > 2 deg a
+        // frame), or > 20 deg a frame on average, is marked untracked: the bone keeps the live pose. Measured on the
+        // shipped file: only clavicles qualify (ratios 3.2-7.3 and Child_Guard_Crouch's 31 deg a frame); every other
+        // track is <= 2.2 (the swim strokes, hook clips and fingers included).
+        if (clip.frames >= 11) {
+            const auto F = static_cast<std::size_t>(clip.frames);
+            auto turn = [&](std::size_t fa, std::size_t fb, std::size_t b) {
+                const float* p = &clip.data[(fa * nb + b) * 8 + 3];
+                const float* q = &clip.data[(fb * nb + b) * 8 + 3];
+                const float d = std::clamp(std::abs(p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3]), 0.0f, 1.0f);
+                return 2.0f * std::acos(d) * 57.29578f;
+            };
+            std::string dropped;
+            for (std::size_t b = 0; b < nb; ++b) {
+                if (clip.data[b * 8 + 7] < 0.0f) continue;  // untracked already
+                float fine = 0.0f, coarse = 0.0f;
+                for (std::size_t fr = 0; fr + 1 < F; ++fr) fine += turn(fr, fr + 1, b);
+                const std::size_t steps = (F - 1) / 5;
+                for (std::size_t k = 0; k < steps; ++k) coarse += turn(k * 5, k * 5 + 5, b);
+                coarse *= static_cast<float>(F - 1) / static_cast<float>(5 * steps);
+                const float mean = fine / static_cast<float>(F - 1);
+                // young Link's clavicles always (2026-11-29: "the jerking motion was just passed on the the opposite arm
+                // now that holds the slingshot" - Child_Sling_Attack_Charge's Clavicle_R jitters ~2-5 deg a frame, under
+                // the ratio test, and the arm probe put 64-83 deg of travel per 0.5 s on it from the overlays alone)
+                const bool childClavicle = clip.name.starts_with("Child_") && a.bones[b].starts_with("Clavicle_");
+                if (childClavicle || (mean > 2.0f && fine > 3.0f * std::max(coarse, 1e-3f)) || mean > 20.0f) {
+                    for (std::size_t fr = 0; fr < F; ++fr) clip.data[(fr * nb + b) * 8 + 7] = -1.0f;
+                    dropped += std::format("{}{} ({:.0f} deg/frame)", dropped.empty() ? "" : ", ", a.bones[b], mean);
+                }
+            }
+            if (!dropped.empty()) spdlog::info("link anims: {}: jittering tracks dropped: {}", clip.name, dropped);
+        }
         a.clips.push_back(std::move(clip));
     }
     if (a.rootBone < 0) return fail("OoTBridgeLinkAnims.bin has no Root bone");
@@ -134,7 +176,7 @@ bool ProbeLedge(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const RE::
     RE::CFilter filter;
     player->GetCollisionFilterInfo(filter);
     const float s = g_settings.scale;
-    const float minH = g_settings.maxStepUp, maxH = kMantleMaxM * s;
+    const float minH = g_settings.maxStepUp, maxH = kMantleMaxM * s * MantleSize();
     constexpr float kReach = 70.0f;
     // a face in front, at knee height
     float fw = 2.0f;
@@ -191,7 +233,7 @@ int MantleConsider(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const R
     g_mantle.pushSeen = now;
     if (!jumping && g_mantle.pushTime < kMantlePushSeconds) return 1;
 
-    const float s = g_settings.scale, hm = height / s;
+    const float s = g_settings.scale, k = MantleSize(), hm = height / s / k;  // in adult-Link metres
     auto& m = g_mantle;
     auto pick = [&](const char* base) {
         const int sw = swordOut ? g_mantleAnims.Find(std::string(base) + "_Sword") : -1;
@@ -207,9 +249,9 @@ int MantleConsider(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const R
         m.clipClimb = pick("Cliff_Climb_Ed");
     }
     const auto& climb = g_mantleAnims.clips[m.clipClimb];
-    m.hangLift = m.clipJump >= 0 ? std::max(0.0f, height - climb.rootMotion.y * s) : 0.0f;
+    m.hangLift = m.clipJump >= 0 ? std::max(0.0f, height - climb.rootMotion.y * s * k) : 0.0f;
     m.climbScaleY = climb.rootMotion.y > 0.01f ? (height - m.hangLift) / (climb.rootMotion.y * s) : 1.0f;
-    m.approach = std::max(0.0f, face - kMantleWallGapM * s);
+    m.approach = std::max(0.0f, face - kMantleWallGapM * s * k);
     m.start = pos;
     m.dir = dir;
     m.heading = std::atan2(dir.x, dir.y);
@@ -221,8 +263,9 @@ int MantleConsider(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const R
     m.pushTime = 0.0f;
     m.lastTick = now;
     ++m.climbs;
-    spdlog::info("mantle: ledge {:.0f} u ({:.2f} m) up, face {:.0f} u ahead{} -> {}{} (root x{:.2f})", height, hm, face,
-                 jumping ? ", jumping" : "", m.clipJump >= 0 ? "Cliff_Hold_Jump + " : "", climb.name, m.climbScaleY);
+    spdlog::info("mantle: ledge {:.0f} u ({:.2f} m{}) up, face {:.0f} u ahead{} -> {}{} (root x{:.2f})", height, hm,
+                 k < 1.0f ? " in adult size, young Link" : "", face, jumping ? ", jumping" : "",
+                 m.clipJump >= 0 ? "Cliff_Hold_Jump + " : "", climb.name, m.climbScaleY);
     return 2;
 }
 
@@ -270,7 +313,7 @@ bool MantleTick(RE::NiPoint3& outPos, float& outHeading, bool& ended) {
         const RE::NiPoint3 r = MantleRootAt(climb, m.t);
         const float approach = m.clipJump >= 0 ? m.approach : m.approach * Smooth01(m.t / 0.25f);
         const float extra = 10.0f * Smooth01((m.t / std::max(d, 0.01f) - 0.7f) / 0.3f);  // end clear of the edge
-        off = m.dir * (approach + r.z * s + extra);
+        off = m.dir * (approach + r.z * s * MantleSize() + extra);
         off.z = m.hangLift + r.y * s * m.climbScaleY;
         if (m.t >= d) {
             m.active = false;

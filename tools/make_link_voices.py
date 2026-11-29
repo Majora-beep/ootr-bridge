@@ -55,6 +55,16 @@ GROUPS = {
     "nut_throw": ["ThrowingNuts"],
     "dins_fire": ["DinsFire_*_Charge"],
     "nayrus_love": ["NayrsLove_*_Charge"],
+    # riding a Skyrim horse like Epona (src/epona_ride.inl; 2026-11-29)
+    "horse_spur": ["HorseSpurs_*"],       # A: a carrot spent, "Hyah!"
+    "horse_ride": ["HorseRide"],          # getting on
+    "horse_getoff": ["HorseGetoff"],      # getting off
+}
+# The horse's own voice (the remake's SE_Horse* streams), played through the same events for both ages: the
+# whole stem glob of each, written beside Link's clips.
+HORSE_SE = {
+    "horse_neigh": ["SE_HorseCmn_Vo_Neigh_*", "SE_Horse_Neigh_0*"],   # spurred
+    "horse_excite": ["SE_HorseCmn_Vo_WaitExcite_*"],                 # a fence jump
 }
 # Child Link lacks some of these: his nearest own clips stand in, so a child never gets the adult voice.
 CHILD_GROUPS = {
@@ -144,6 +154,21 @@ def main() -> None:
                 print(f"{f.stem}: {len(pcm) / rate:.2f} s at {rate} Hz, peak {peak}")
         if clips:
             lines.append(f"{prefix}{event}={','.join(clips)}")
+    for event, globs in HORSE_SE.items():
+        clips = []
+        for g in globs:
+            for f in sorted(STREAM.glob(f"{g}.bwav")):
+                pcm, rate = read_bwav(f)
+                with wave.open(str(OUT / f"{f.stem}.wav"), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(rate)
+                    w.writeframes(pcm.tobytes())
+                clips.append(f.stem)
+                print(f"{f.stem}: {len(pcm) / rate:.2f} s at {rate} Hz")
+        if clips:
+            lines.append(f"{event}={','.join(clips)}")
+            lines.append(f"child_{event}={','.join(clips)}")
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     MANIFEST.write_text("\n".join(lines) + "\n")
     print(f"wrote {len(lines)} events to {MANIFEST}")

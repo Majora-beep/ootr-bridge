@@ -84,10 +84,16 @@ void MantleOverlay() {
         if (!node) continue;
         const float* p0 = &c.data[(f0 * nb + b) * 8];
         const float* p1 = &c.data[(f1 * nb + b) * 8];
+        if (p0[7] < 0.0f) continue;  // no track for this bone in this clip (tools/bake_link_anims.py)
         const MQuat qc = Nlerp({p0[3], p0[4], p0[5], p0[6]}, {p1[3], p1[4], p1[5], p1[6]}, u);
         RE::NiPoint3 pc{(p0[0] + (p1[0] - p0[0]) * u) * kModelUnits, (p0[1] + (p1[1] - p0[1]) * u) * kModelUnits,
                         (p0[2] + (p1[2] - p0[2]) * u) * kModelUnits};
         if (static_cast<int>(b) == a.rootBone) pc = {0.0f, 0.0f, 0.0f};
+        // child Link (2026-11-28: "body stretches when playing mantle animations"): the clips are adult Link's, so
+        // their bone offsets would stretch him - only their rotations, his own bone lengths, the hips scaled
+        if (g_linkChild && static_cast<int>(b) != a.rootBone) {
+            pc = a.bones[b] == "Skl_Root" ? pc * kChildClipScale : node->local.translate;
+        }
         auto& lt = node->local;
         lt.rotate = QuatToMat(Nlerp(MatToQuat(lt.rotate), qc, w));
         lt.translate = lt.translate + (pc - lt.translate) * w;

@@ -1,0 +1,121 @@
+// Navi's little comments: short lines in the remake's speech balloon over Navi when something happens. They never
+// stop the game, take no button and fade out by themselves. Edit freely; changes count from the next comment on.
+//
+// Each comment needs an "event" (what happens) and "text" (one line, or a list to pick from at random):
+//   enterLocation  Link walks into a location (once per location each session; give it a location / keyword)
+//   combat         a fight starts                      lockOn   Z-targeting picks a new target
+//   kill           the last Z-targeted enemy dies      lowHealth  health drops under a quarter
+//   night / dawn   20:00 / 06:00 pass outdoors         weather  the weather turns ("weather": rain/snow/cloudy/clear)
+//   levelUp        a new level                         idle     Link stands still ("idleSeconds", default 120)
+//   swim           Link starts swimming
+// For lockOn / kill: "targetKeyword" (e.g. ActorTypeDragon), "targetRace" (race editor ID, e.g. TrollRace),
+// "targetHostile": true/false.
+// Also: "chance" 0-1 (default 1), "cooldown" in seconds (default 300), "voice" (default SE_Navi_Emote00, a chime;
+// "none" for silence), and every condition a hint can have (location, keyword, cell, quest, time, age, combat, ...).
+// When several fit, the most specific wins (same scoring as the hints). INI [Navi] NaviCommentGap = seconds between
+// any two comments.
+{
+  "comments": [
+    // ---- places --------------------------------------------------------------------------------------------------
+    { "id": "c.city", "event": "enterLocation", "keyword": "LocTypeCity",
+      "text": ["Wow, what a big city!", "So many people!", "Look at all these houses, Link!"] },
+    { "id": "c.town", "event": "enterLocation", "keyword": ["LocTypeTown", "LocTypeSettlement"],
+      "text": ["What a cozy little town!", "It's so peaceful here."] },
+    { "id": "c.inn", "event": "enterLocation", "keyword": "LocTypeInn",
+      "text": ["Mmm, something smells good!", "It's nice and warm in here!"] },
+    { "id": "c.store", "event": "enterLocation", "keyword": "LocTypeStore", "chance": 0.6,
+      "text": ["Ooh, let's see what they sell!", "Do we have enough money?"] },
+    { "id": "c.temple", "event": "enterLocation", "keyword": "LocTypeTemple",
+      "text": ["It's so quiet in here...", "This place feels peaceful."] },
+    { "id": "c.castle", "event": "enterLocation", "keyword": "LocTypeCastle",
+      "text": ["What a grand hall!", "The Jarl lives here. Be polite, Link!"] },
+    { "id": "c.house", "event": "enterLocation", "keyword": "LocTypePlayerHouse",
+      "text": ["Home sweet home!"] },
+    { "id": "c.farm", "event": "enterLocation", "keyword": "LocTypeFarm", "chance": 0.7,
+      "text": ["This reminds me of Lon Lon Ranch!"] },
+    { "id": "c.mine", "event": "enterLocation", "keyword": "LocTypeMine",
+      "text": ["Look at all that ore!", "Watch your head, it's low in here!"] },
+    { "id": "c.dungeon", "event": "enterLocation", "keyword": "LocTypeDungeon", "voice": "Notice",
+      "text": ["It's dark in here... Stay close, Link.", "I don't like this place...", "Watch out for traps!"] },
+    { "id": "c.crypt", "event": "enterLocation", "keyword": "LocTypeDraugrCrypt", "voice": "Notice",
+      "text": ["I hear something moving in the tombs...", "Brrr... An old tomb."] },
+    { "id": "c.dwemer", "event": "enterLocation", "keyword": "LocTypeDwarvenAutomatons", "voice": "Notice",
+      "text": ["Listen... machines are still running down here!", "Wow, look at all these pipes!"] },
+    { "id": "c.falmer", "event": "enterLocation", "keyword": "LocTypeFalmerHive", "voice": "Notice",
+      "text": ["Shh... Let's be really quiet."] },
+    { "id": "c.vampire", "event": "enterLocation", "keyword": "LocTypeVampireLair", "voice": "Notice",
+      "text": ["Something's not right here... Careful, Link."] },
+    { "id": "c.bandits", "event": "enterLocation", "keyword": "LocTypeBanditCamp", "voice": "Notice",
+      "text": ["Bandits might be around here. Be careful!"] },
+    { "id": "c.dragonlair", "event": "enterLocation", "keyword": "LocTypeDragonLair", "voice": "Attention",
+      "text": ["Hey! I can feel something huge nearby!"] },
+    { "id": "c.orcs", "event": "enterLocation", "keyword": "LocTypeOrcStronghold",
+      "text": ["Orcs! Let's mind our manners."] },
+    { "id": "c.highhrothgar", "event": "enterLocation", "location": "Skyrim.esm|0x018E34",
+      "text": ["Brrr! It's freezing up here!"] },
+    { "id": "c.blackreach", "event": "enterLocation", "location": "Skyrim.esm|0x018EE8", "voice": "SurpriseS",
+      "text": ["Wow... It's so pretty down here!"] },
+    { "id": "c.sovngarde", "event": "enterLocation", "location": "Skyrim.esm|0x0192B2", "voice": "SurpriseS",
+      "text": ["Where are we...? It's beautiful."] },
+    { "id": "c.apocrypha", "event": "enterLocation", "location": "Dragonborn.esm|0x016E2B", "voice": "SurpriseS",
+      "text": ["Eww... what is this place?!"] },
+
+    // ---- fights ---------------------------------------------------------------------------------------------------
+    { "id": "c.combat", "event": "combat", "voice": "Attention", "cooldown": 90, "chance": 0.7,
+      "text": ["Watch out!", "Here they come!", "Enemies, Link!", "Be careful!"] },
+    { "id": "c.lock.dragon", "event": "lockOn", "targetKeyword": "ActorTypeDragon", "voice": "Attention", "cooldown": 120,
+      "text": ["A dragon! Watch out for its breath!", "Hit it when it lands!"] },
+    { "id": "c.lock.undead", "event": "lockOn", "targetKeyword": "ActorTypeUndead", "targetHostile": true, "cooldown": 240,
+      "text": ["It's undead! Fire works well!", "Ugh, a walking corpse!"] },
+    { "id": "c.lock.dwemer", "event": "lockOn", "targetKeyword": "ActorTypeDwarven", "cooldown": 240,
+      "text": ["A Dwemer machine! Lightning works well!"] },
+    { "id": "c.lock.troll", "event": "lockOn", "targetRace": ["TrollRace", "TrollFrostRace"], "cooldown": 240,
+      "text": ["A troll! They heal fast. Use fire!"] },
+    { "id": "c.lock.giant", "event": "lockOn", "targetRace": "GiantRace", "cooldown": 240,
+      "text": ["Watch out for that club!"] },
+    { "id": "c.lock.mammoth", "event": "lockOn", "targetRace": "MammothRace", "cooldown": 240,
+      "text": ["Whoa, it's huge!"] },
+    { "id": "c.lock.spriggan", "event": "lockOn", "targetRace": "SprigganRace", "cooldown": 240,
+      "text": ["A Spriggan! It can heal itself!"] },
+    { "id": "c.lock.hagraven", "event": "lockOn", "targetRace": "HagravenRace", "cooldown": 240,
+      "text": ["A Hagraven! Watch out for fireballs!"] },
+    { "id": "c.lock.spider", "event": "lockOn", "targetRace": ["FrostbiteSpiderRace", "FrostbiteSpiderRaceGiant", "FrostbiteSpiderRaceLarge"], "cooldown": 240,
+      "text": ["Eek! A spider! Don't get bitten!"] },
+    { "id": "c.lock.chaurus", "event": "lockOn", "targetRace": "ChaurusRace", "cooldown": 240,
+      "text": ["A Chaurus! Its spit is poisonous!"] },
+    { "id": "c.lock.priest", "event": "lockOn", "targetRace": "DragonPriestRace", "voice": "Attention", "cooldown": 240,
+      "text": ["A Dragon Priest! It's really strong, Link!"] },
+    { "id": "c.lock.vampire", "event": "lockOn", "targetKeyword": "Vampire", "targetHostile": true, "cooldown": 240,
+      "text": ["A vampire! Don't let it drain you!"] },
+    { "id": "c.lock.bear", "event": "lockOn", "targetRace": ["BearBlackRace", "BearBrownRace", "BearSnowRace"], "cooldown": 240,
+      "text": ["A bear! Keep your shield up!"] },
+    { "id": "c.lock.sabrecat", "event": "lockOn", "targetRace": ["SabreCatRace", "SabreCatSnowyRace"], "cooldown": 240,
+      "text": ["It's fast! Watch out!"] },
+    { "id": "c.kill", "event": "kill", "targetHostile": true, "chance": 0.5, "cooldown": 45, "voice": "Happy",
+      "text": ["You did it!", "Nice one, Link!", "Yay!"] },
+    { "id": "c.kill.dragon", "event": "kill", "targetKeyword": "ActorTypeDragon", "cooldown": 30, "voice": "Happy",
+      "text": ["You beat the dragon! Go take its soul!"] },
+    { "id": "c.lowhealth", "event": "lowHealth", "voice": "Attention", "cooldown": 60,
+      "text": ["Link, your hearts are running low!", "Careful! Find something to heal!"] },
+
+    // ---- the world ------------------------------------------------------------------------------------------------
+    { "id": "c.night", "event": "night", "chance": 0.7,
+      "text": ["The sun went down... Monsters come out at night.", "It's getting dark, Link."] },
+    { "id": "c.dawn", "event": "dawn", "chance": 0.7, "voice": "Happy",
+      "text": ["Good morning, Link! A new day!", "The sun's coming up!"] },
+    { "id": "c.rain", "event": "weather", "weather": "rain", "chance": 0.7,
+      "text": ["It's raining!", "Oh no, rain..."] },
+    { "id": "c.snow", "event": "weather", "weather": "snow", "chance": 0.7,
+      "text": ["Brr, it's snowing!", "Snow! It's so pretty."] },
+    { "id": "c.clear", "event": "weather", "weather": "clear", "chance": 0.5, "voice": "Happy",
+      "text": ["The sun came out!", "What a nice day!"] },
+    { "id": "c.levelup", "event": "levelUp", "voice": "Happy", "cooldown": 0,
+      "text": ["You're getting stronger, Link!", "Yay! You leveled up!"] },
+    { "id": "c.idle", "event": "idle", "idleSeconds": 120, "cooldown": 240, "voice": "Attention",
+      "text": ["Link... are you asleep?", "Hey! Let's get going!", "Hello? Link?"] },
+    { "id": "c.idle.night", "event": "idle", "idleSeconds": 120, "cooldown": 240, "time": "night", "interior": false,
+      "text": ["Look at all the stars..."] },
+    { "id": "c.swim", "event": "swim", "chance": 0.6, "cooldown": 300,
+      "text": ["Splash! Don't stay under too long!", "The water's cold!"] }
+  ]
+}

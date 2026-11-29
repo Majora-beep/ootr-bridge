@@ -1,5 +1,5 @@
 {
- "_doc": "The Skyrim-side OoT item menu (docs/ITEMS.md): a 6 x 4 grid like OoT's item screen, plus a fifth row for the Business Scrub seed (2026-11-26: chosen on the Skyrim side only, OoT's RT gets Empty; the Skyrim scrub shop opens on RT). Used by the reader (tools/ootbridge_reader.py ItemWatch: ownership, counts, what can go on RT) and by tools/make_item_menu.py (icons and labels). value = the RT item enum value written to OoT; icon = romfs UI/Tex/Icon name; own = IsGet Bool names (any true = owned); own_hash = Bool hashes when the name is unknown; count = Int name (StockNum) shown on the icon; age = who can use it (OoT greys the others). skyrim_only = no RT enum value: chosen on the Skyrim side only (OoT's RT gets Empty), e.g. the Ocarina (2026-11-27: the songs are played in Skyrim, ocarina.inl).",
+ "_doc": "The Skyrim-side OoT item menu (docs/ITEMS.md): a 6 x 4 grid like OoT's item screen, plus a fifth row for the Business Scrub seed (2026-11-26: chosen on the Skyrim side only, OoT's RT gets Empty; the Skyrim scrub shop opens on RT). Used by the reader (tools/ootbridge_reader.py ItemWatch: ownership, counts, what can go on RT) and by tools/make_item_menu.py (icons and labels). value = the RT item enum value written to OoT; icon = romfs UI/Tex/Icon name; own = IsGet Bool names (any true = owned); own_hash = Bool hashes when the name is unknown; count = Int name (StockNum) shown on the icon; age = who can use it (OoT greys the others). skyrim_only = no RT enum value: chosen on the Skyrim side only (OoT's RT gets Empty). The Ocarina was such a cell until 2026-11-28; now OoT plays it from its own d-pad left (the song lock) and it is not in the grid. hud_icons = icons the HUD draws that no cell has (the d-pad's ocarina).",
  "columns": 6,
  "cells": [
   {
@@ -270,24 +270,6 @@
    ],
    "count": "PouchData.Item_ScrubBusinessSeed.StockNum",
    "age": "both"
-  },
-  {
-   "value": "Ocarina",
-   "name": "Fairy Ocarina",
-   "icon": "Item_Ocarina_Fairy",
-   "own": [
-    "IsGet.Item_Ocarina_Fairy"
-   ],
-   "age": "both",
-   "skyrim_only": true,
-   "upgrade": {
-    "value": "Ocarina",
-    "name": "Ocarina of Time",
-    "icon": "Item_Ocarina_Time",
-    "own": [
-     "IsGet.Item_Ocarina_Time"
-    ]
-   }
   }
  ],
  "rt_enum": 3157446180,
@@ -344,5 +326,9 @@
    "Item_Bottle_HalfMilk",
    "Lon Lon Milk (Half)"
   ]
- }
+ },
+ "hud_icons": [
+  "Item_Ocarina_Fairy",
+  "Item_Ocarina_Time"
+ ]
 }

@@ -27,6 +27,12 @@ target_include_directories(OoTBridgeSkyrim PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/
 target_compile_features(OoTBridgeSkyrim PRIVATE cxx_std_23)
 target_compile_definitions(OoTBridgeSkyrim PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_precompile_headers(OoTBridgeSkyrim PRIVATE src/PCH.h)
+# A PDB for the Release DLL: crash_report.inl logs module offsets, tools/symbolize_crash.py names them.
+if (MSVC)
+    target_compile_options(OoTBridgeSkyrim PRIVATE $<$<CONFIG:Release>:/Zi>)
+    target_compile_options(OoTBridgeSkyrim PRIVATE /bigobj)  # plugin.cpp includes every feature: past 2^16 sections (2026-11-29)
+    target_link_options(OoTBridgeSkyrim PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL /OPT:REF /OPT:ICF>)
+endif ()
 
 # Offline check of the follow-mode mapping (no Skyrim, no CommonLib): build/Release/mapping_test.exe
 add_executable(mapping_test tests/mapping_test.cpp)

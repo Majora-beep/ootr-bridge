@@ -25,7 +25,8 @@ NIF_JSON = ROOT / "mod" / "meshes" / "oot" / "navi" / "navi.json"
 OUT = ROOT / "mod" / "SKSE" / "Plugins" / "OoTBridgeNavi.bin"
 FPS = 30.0
 ANIMS = ["Wait", "Fly_Adult_L", "Fly_Adult_R", "Run", "Dash", "LockOn_St", "LockOn_Enemy_St", "LockOn_Enemy",
-         "Attention_Enemy_St", "Attention_Enemy", "Dash_To_Attention_NPC"]
+         "Attention_Enemy_St", "Attention_Enemy", "Dash_To_Attention_NPC",
+         "Evt_Talk_1", "Evt_Talk_2", "Evt_Thinking_1"]  # Evt_*: her hints (src/navi_hints.inl, 2026-11-28)
 
 
 def euler_xyz(rx: float, ry: float, rz: float) -> np.ndarray:

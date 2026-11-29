@@ -74,14 +74,25 @@ float CameraHeadingDeg() {
 }
 
 // Main thread, every frame.
+// User, 2026-11-29: "make the compass thinner and a tiny bit higher up on the screen". Higher: Skyrim's whole compass
+// holder (its markers with it) is lifted by this share of the screen height while the restyle is on; the bar follows
+// its window as before. Thinner: the bar's height in Draw.
+constexpr double kLift = 0.012;
+
 void Tick() {
     static bool hidden = false, broken = false, logged = false;
+    static bool lifted = false;
+    static double baseY = 0.0, liftedY = 0.0;  // the holder's own _y, and the one we set
     auto* ui = RE::UI::GetSingleton();
     auto menu = ui ? ui->GetMenu(RE::HUDMenu::MENU_NAME) : nullptr;
     auto* movie = menu ? menu->uiMovie.get() : nullptr;
     auto off = [&]() {
         if (hidden && movie) SetStyledHidden(movie, false);
         hidden = false;
+        if (lifted && movie && movie->IsAvailable(kHolder)) {  // Skyrim's compass back where it was
+            movie->SetVariable((std::string(kHolder) + "._y").c_str(), RE::GFxValue(baseY));
+        }
+        lifted = false;
         g_compassWanted = false;
         std::lock_guard lock(g_mutex);
         g_snap.show = false;
@@ -118,6 +129,14 @@ void Tick() {
             return;
         }
     }
+    // 2026-11-28 crash (SkyrimSE.exe+0xD0DDA6 under mask.Invoke("getBounds"), the moment Skyrim went to the
+    // background): no Scaleform calls while Skyrim isn't the foreground window - the bar keeps its last frame - and
+    // the window clip must still resolve before anything is asked of it
+    if (!SkyrimIsForeground()) return;
+    if (!movie->IsAvailable(kMask) || !movie->IsAvailable(kStrip)) {
+        off();
+        return;
+    }
     RE::GFxValue holder, compass, strip, mask, root;
     if (!movie->GetVariable(&holder, kHolder) || !movie->GetVariable(&compass, kCompass) ||
         !movie->GetVariable(&strip, kStrip) || !movie->GetVariable(&mask, kMask) || !movie->GetVariable(&root, "_root")) {
@@ -130,6 +149,17 @@ void Tick() {
     if (!hidden || g_quarterTick) {  // re-asserted, in case the HUD shows them again on its own
         SetStyledHidden(movie, true);
         hidden = true;
+    }
+    {  // lift the holder; re-based whenever Skyrim moves it itself (a resolution change, a HUD reset)
+        const RE::GRectF stage = movie->GetVisibleFrameRect();
+        const double y = Num(holder, "_y");
+        if (stage.Height() > 0.0f && (!lifted || std::abs(y - liftedY) > 0.01)) {
+            baseY = y;
+            liftedY = baseY - kLift * stage.Height();
+            holder.SetMember("_y", RE::GFxValue(liftedY));
+            if (!lifted) spdlog::info("compass: lifted {:.1f} stage px (holder _y {:.1f})", baseY - liftedY, baseY);
+            lifted = true;
+        }
     }
     if (!visible) {
         g_compassWanted = false;
@@ -245,7 +275,8 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     (void)W;
     const float a = s.alpha;
     const float cx = (s.x0 + s.x1) * 0.5f, cy = (s.y0 + s.y1) * 0.5f, mw = s.x1 - s.x0;
-    const float bh = std::max(0.05f * H, (s.y1 - s.y0) * 1.1f), bw = mw * 1.12f;
+    // 2026-11-29 thinner again ("make the compass thinner"): 0.035H / 0.8 of the window -> 0.026H / 0.6
+    const float bh = std::max(0.026f * H, (s.y1 - s.y0) * 0.6f), bw = mw * 1.12f;
     const DirectX::XMVECTORF32 c{{{a, a, a, a}}};
     auto rect = [](float x, float y, float w, float h) {
         return RECT{static_cast<LONG>(x), static_cast<LONG>(y), static_cast<LONG>(x + w), static_cast<LONG>(y + h)};
@@ -264,7 +295,7 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
         const wchar_t* label;
     } kDirs[] = {{0, L"N"}, {45, nullptr}, {90, L"E"}, {135, nullptr}, {180, L"S"}, {225, nullptr}, {270, L"W"}, {315, nullptr}};
     const auto* font = ootdialogue::r.name.get();
-    const float ns = 0.03f * H / ootdialogue::kNamePx;
+    const float ns = 0.02f * H / ootdialogue::kNamePx;  // letters shrunk with the bar so they still fit inside it
     for (const auto& d : kDirs) {
         for (int k = -2; k <= 2; ++k) {
             const float x = s.deg0 + (d.deg / 360.0f + k) * per;
@@ -277,7 +308,7 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
                 const DirectX::XMFLOAT4 col = d.deg == 0 ? DirectX::XMFLOAT4{1.0f, 0.47f, 0.35f, 1} : DirectX::XMFLOAT4{1, 1, 1, 1};
                 ootdialogue::Text(b, *font, l, x - w * 0.5f, cy - font->GetLineSpacing() * ns * 0.5f, ns, col, fade);
             } else {
-                const float ds = 0.008f * H;
+                const float ds = 0.0065f * H;
                 const DirectX::XMVECTORF32 dc{{{0.8f * fade, 0.8f * fade, 0.8f * fade, 0.8f * fade}}};
                 b.Draw(r.tex.Get(), rect(x - ds * 0.5f, cy - ds * 0.5f, ds, ds), &kDot, dc);
             }

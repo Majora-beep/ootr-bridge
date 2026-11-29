@@ -61,6 +61,7 @@ def icon_names() -> list[str]:
         if c.get("upgrade"):
             names.append(c["upgrade"]["icon"])
     names += [v[0] for v in CATALOG["bottle_icons"].values()]
+    names += CATALOG.get("hud_icons", [])  # drawn by the HUD only (the d-pad's ocarina)
     return list(dict.fromkeys(names))
 
 

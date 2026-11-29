@@ -70,6 +70,7 @@ CHILD_MATERIALS = {
     'Mt_PantsParts':            dict(prefix='Mt_PantsParts_Player_Child'),
     'Mt_Teeth':                 dict(prefix='Teeth_Child_CmnTex_Chara_Teeth'),
     # no albedo: the remake colours child hair from the Gn0 ramp in its shader; Gn3 is the hair cards' cut-out
+    # (2026-11-28: run tools/make_child_hair.py afterwards - it replaces this flat-colour Mt_Hairs with drawn strands)
     'Mt_Hairs':                 dict(alb='Player_Child_Hairs_Gn3', nrm='Player_Child_Hairs_Nrm', cutout=True, tint='ramp'),
 }
 CHILD = 'Player_Child' in src.name

@@ -4,7 +4,7 @@
  "items": {
   "slingshot": [
    {
-    "nif": "oot\\items\\slingshot.nif",
+    "nif": "oot\\items\\slingshot_band.nif",
     "joint": "Weapon_R",
     "attach": "joint",
     "origin_in_model_m": [
@@ -17,7 +17,8 @@
      0.206,
      0.303
     ],
-    "notes": "Fairy Slingshot (child). Held in the bow hand like the adult's bow; model frame = joint frame."
+    "notes": "Fairy Slingshot (child), skinned to its own band bones (Sling_*; tools/export_sling_nif.py): item_models.inl moves Sling_Ph_Belt to the drawing hand while aiming. Model frame = Weapon_R's.",
+    "band": true
    }
   ],
   "boomerang": [
@@ -54,6 +55,42 @@
      1.13
     ],
     "notes": "Deku Stick (child). Held like the sword in Weapon_L; model frame = joint frame."
+   }
+  ],
+  "ocarina_fairy": [
+   {
+    "nif": "oot\\items\\ocarina_fairy.nif",
+    "joint": "Weapon_L",
+    "attach": "joint",
+    "origin_in_model_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     0.233,
+     0.154,
+     0.079
+    ],
+    "notes": "Fairy Ocarina, in Link's hands while OoT's ocarina is out. Model frame = joint frame."
+   }
+  ],
+  "ocarina_time": [
+   {
+    "nif": "oot\\items\\ocarina_time.nif",
+    "joint": "Weapon_L",
+    "attach": "joint",
+    "origin_in_model_m": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "size_m": [
+     0.243,
+     0.155,
+     0.08
+    ],
+    "notes": "Ocarina of Time, in Link's hands while OoT's ocarina is out. Model frame = joint frame."
    }
   ],
   "dekuseed": [
@@ -386,5 +423,21 @@
    "longshot": -0.496
   },
   "chain_length_m": 1.42
- }
+ },
+ "drops": {
+  "arrows": "oot\\items\\drop_arrows.nif",
+  "bomb": "oot\\items\\drop_bomb.nif",
+  "grass_bits": "oot\\items\\drop_grass_bits.nif",
+  "heart": "oot\\items\\drop_heart.nif",
+  "magic_large": "oot\\items\\drop_magic_large.nif",
+  "magic_small": "oot\\items\\drop_magic_small.nif",
+  "nut": "oot\\items\\drop_nut.nif",
+  "rupee_blue": "oot\\items\\drop_rupee_blue.nif",
+  "rupee_green": "oot\\items\\drop_rupee_green.nif",
+  "rupee_red": "oot\\items\\drop_rupee_red.nif",
+  "seeds": "oot\\items\\drop_seeds.nif",
+  "stick": "oot\\items\\drop_stick.nif",
+  "about": "OoT pickups (tools/export_drop_nifs.py): Z up, origin at the bottom centre."
+ },
+ "nocked_arrow": "oot\\items\\nocked_arrow.nif"
 }

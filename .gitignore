@@ -16,7 +16,7 @@
 !/bridge/protocol/
 !/bridge/skyrim-adapter/
 /bridge/skyrim-adapter/build/
-/bridge/skyrim-adapter/build.log
+/bridge/skyrim-adapter/*.log
 
 # Docs + GitHub Pages site
 !/docs/
@@ -38,10 +38,15 @@ __pycache__/
 !/mod/scripts/source/
 !/mod/SKSE/
 /mod/SKSE/Plugins/*.bin
+/mod/SKSE/Plugins/*.dll
+/mod/SKSE/Plugins/*.pdb
 /mod/SKSE/Plugins/OoTBridgeCloth_*.json
 /mod/SKSE/Plugins/OoTBridgeScrubShop.json
 /mod/SKSE/Plugins/OoTBridgeOcarina.json
 /mod/SKSE/Plugins/OoTBridgeWeaponIcons.txt
+# tools/make_oot_menu.py: the remake's item names / descriptions, and its layout (built from the user's own game)
+/mod/SKSE/Plugins/OoTBridgeMenuText.txt
+/mod/SKSE/Plugins/OoTBridgeMenuUI.txt
 !/mod/longshot/
 /mod/longshot/*/romfs/
 # the one texture drawn from scratch (tools/make_lockon_arrow.py, no game data)

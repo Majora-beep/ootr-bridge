@@ -38,6 +38,19 @@ elif not TEMPLATE.exists():
     TEMPLATE = ROOT / "tools" / "nif_template.nif"
 TEX_PREFIX = "textures\\oot\\link\\adult\\"
 UNITS = 70.0  # Skyrim units per metre (bridge Scale default)
+# Bones one shape may be skinned to. Above it nifly splits the skin into several partitions sharing vertices (child
+# Link's Head_Band 82 -> 78+25, Skin_Body 83 -> 80+14), and Skyrim died about a second after showing that model every
+# time (2026-11-27/28); the adult's largest shape, 77 bones in one partition, is fine in game. A geometry over the
+# limit is written as several shapes instead (split_by_bones), each one partition.
+MAX_BONES = 77
+# Link's clothing from another export (user, 2026-11-28: the tunic body still looked stock - the "Link Overhaul_Adult"
+# Longshot mod re-meshes the clothing, ships no new tunic texture): env OOTR_CLOTHING_DAE = that DAE. Its geometries
+# with these materials replace the stock ones; stock geometries the mod removed are left out. Face, hair, eyes stay.
+# 2026-11-29: now the "Simple Tunic - Adult Link Kokiri Tunic" mod (vestless: no Hood_A/Mt_Vest, keeps the hem fringe
+# Hood_Angin_Parts) - every clothing geometry comes from that DAE, whichever of these materials it has.
+CLOTHING_MATERIALS = {"Mt_Vest", "Mt_Angin", "Mt_Angin_Acs", "Mt_Leater_Upper", "Mt_Angin_Acs_AlphaMask", "Mt_Feather"}
+CLOTHING_DROPPED: set = set()
+
 NS = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
 
 
@@ -96,10 +109,43 @@ def read_dae():
     return geoms, skins
 
 
+def split_by_bones(tris: np.ndarray, W: np.ndarray, limit: int) -> list[np.ndarray]:
+    """Triangle index groups, each skinned to at most `limit` bones. Triangles go in order of their strongest bone
+    (the skeleton's depth-first order keeps neighbours together), so each group is one coherent region."""
+    tri_bones = [set(np.nonzero(W[list(t)].sum(axis=0))[0].tolist()) for t in tris]
+    main_bone = [int(np.argmax(W[list(t)].sum(axis=0))) for t in tris]
+    order = sorted(range(len(tris)), key=lambda i: main_bone[i])
+    groups, cur, cur_bones = [], [], set()
+    for i in order:
+        nb = cur_bones | tri_bones[i]
+        if cur and len(nb) > limit:
+            groups.append(np.array(cur))
+            cur, nb = [], set(tri_bones[i])
+        cur.append(i)
+        cur_bones = nb
+    if cur:
+        groups.append(np.array(cur))
+    return groups
+
+
 def main():
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "mod" / "meshes" / "oot" / "link" / "bridge" / "linkadult_oot.nif"
     out.parent.mkdir(parents=True, exist_ok=True)
     geoms, skins = read_dae()
+    if os.environ.get("OOTR_CLOTHING_DAE"):
+        global DAE
+        stock_dae, DAE = DAE, Path(os.environ["OOTR_CLOTHING_DAE"])
+        cg, cs = read_dae()
+        DAE = stock_dae
+        for gid in [g for g, v in geoms.items() if v["material"] in CLOTHING_MATERIALS | CLOTHING_DROPPED]:
+            print("clothing: stock", geoms[gid]["name"], "out")
+            del geoms[gid]
+        for gid, v in cg.items():
+            if v["material"] in CLOTHING_MATERIALS:
+                print("clothing:", v["name"], "from the clothing DAE")
+                geoms["clothing_" + gid] = v
+                skins["clothing_" + gid] = cs[gid]
+
     names = [j["name"] for j in SKEL]
     index = {n: i for i, n in enumerate(names)}
     world = np.array([np.array(j["world"]) for j in SKEL])
@@ -145,48 +191,67 @@ def main():
         np.put_along_axis(keep, order[:, :4], True, axis=1)
         W = np.where(keep, W, 0.0)
         W /= np.maximum(W.sum(axis=1, keepdims=True), 1e-9)
-        used = [b for b in range(len(sk["names"])) if (W[:, b] > 0).any()]
-
-        verts = [tuple(v) for v in (g["pos"] * UNITS).tolist()]
-        uvs = [(u, 1.0 - v) for u, v in g["uv"]]  # Collada V points up, NIF V points down
-        shape_name = mat.replace("Mt_", "Link_") + "_" + g["name"].split("__")[0].replace("_low", "")
-        props = pynifly.NiShapeBuf()
-        props.bufType = PynBufferTypes.BSTriShapeBufType
-        sh = nif.createShapeFromData(shape_name, verts, [tuple(t) for t in g["tris"].tolist()], uvs,
-                                     [tuple(n) for n in g["nrm"].tolist()], props=props)
-        sh.skin()
-        sh.set_global_to_skin(TransformBuf())
-        for b in used:
-            jn = sk["names"][b]
-            jp = SKEL[index[jn]]["parent"]
-            sh.add_bone(jn, xform_buf(local[index[jn]]), names[jp] if jp >= 0 else None)
-        for b in used:
-            jn = sk["names"][b]
-            sh.set_skin_to_bone_xform(jn, xform_buf(np.linalg.inv(world[index[jn]])))
-            sh.setShapeWeights(jn, [(vi, float(W[vi, b])) for vi in np.nonzero(W[:, b])[0]])
-        sh.set_partitions([pynifly.SkyPartition(part_id=32, flags=0, namedict=nif.dict)], [0] * len(g["tris"]))
-
-        spec = TEX["materials"][mat]
-        src = skin_tmpl if spec["skin"] else cloth_tmpl
-        for f, _ in type(src.shader.properties)._fields_:
-            setattr(sh.shader.properties, f, getattr(src.shader.properties, f))
-        sh.shader.properties.Glossiness = 40.0 if spec["metal"] else 12.0
-        sh.shader.name = shape_name
-        sh.save_shader_attributes()
-        sh.set_texture("Diffuse", TEX_PREFIX + spec["diffuse"])
-        sh.set_texture("Normal", TEX_PREFIX + spec["normal"])
-        if spec["cutout"]:
-            sh.has_alpha_property = True
-            sh.alpha_property.properties.flags = alpha_tmpl.alpha_property.properties.flags
-            sh.alpha_property.properties.threshold = alpha_tmpl.alpha_property.properties.threshold
-            sh.save_alpha_property()
-        report["shapes"].append({"name": shape_name, "verts": nv, "tris": len(g["tris"]), "bones": len(used)})
-        print(f"{shape_name}: {nv} verts, {len(g['tris'])} tris, {len(used)} bones")
+        base_name = mat.replace("Mt_", "Link_") + "_" + g["name"].split("__")[0].replace("_low", "")
+        all_used = [b for b in range(len(sk["names"])) if (W[:, b] > 0).any()]
+        parts = [np.arange(len(g["tris"]))] if len(all_used) <= MAX_BONES else split_by_bones(g["tris"], W, MAX_BONES)
+        if len(parts) > 1:
+            print(f"{base_name}: {len(all_used)} bones > {MAX_BONES}: written as {len(parts)} shapes")
+        for pi, tri_ids in enumerate(parts):
+            write_shape(nif, g, sk, W, tri_ids, base_name if pi == 0 else f"{base_name}_{pi + 1}", mat, names, index,
+                        world, local, skin_tmpl, cloth_tmpl, alpha_tmpl, report)
 
     nif.save()
     report["joints"] = len(SKEL)
     (out.with_suffix(".json")).write_text(json.dumps(report, indent=1))
     print(f"wrote {out}; max |inv_bind*world - I| = {report['max_inv_bind_err']:.2e}")
+
+
+def write_shape(nif, g, sk, W, tri_ids, shape_name, mat, names, index, world, local, skin_tmpl, cloth_tmpl,
+                alpha_tmpl, report):
+    """One BSTriShape from the triangles `tri_ids` of geometry g (its own vertices, renumbered)."""
+    tris_all = g["tris"][tri_ids]
+    vids = np.unique(tris_all)
+    remap = {int(v): i for i, v in enumerate(vids)}
+    tris = np.vectorize(remap.get)(tris_all) if len(tris_all) else tris_all
+    W = W[vids]
+    pos, nrm, uvsrc = g["pos"][vids], g["nrm"][vids], g["uv"][vids]
+    nv = len(vids)
+    used = [b for b in range(len(sk["names"])) if (W[:, b] > 0).any()]
+
+    verts = [tuple(v) for v in (pos * UNITS).tolist()]
+    uvs = [(u, 1.0 - v) for u, v in uvsrc]  # Collada V points up, NIF V points down
+    props = pynifly.NiShapeBuf()
+    props.bufType = PynBufferTypes.BSTriShapeBufType
+    sh = nif.createShapeFromData(shape_name, verts, [tuple(t) for t in tris.tolist()], uvs,
+                                 [tuple(n) for n in nrm.tolist()], props=props)
+    sh.skin()
+    sh.set_global_to_skin(TransformBuf())
+    for b in used:
+        jn = sk["names"][b]
+        jp = SKEL[index[jn]]["parent"]
+        sh.add_bone(jn, xform_buf(local[index[jn]]), names[jp] if jp >= 0 else None)
+    for b in used:
+        jn = sk["names"][b]
+        sh.set_skin_to_bone_xform(jn, xform_buf(np.linalg.inv(world[index[jn]])))
+        sh.setShapeWeights(jn, [(vi, float(W[vi, b])) for vi in np.nonzero(W[:, b])[0]])
+    sh.set_partitions([pynifly.SkyPartition(part_id=32, flags=0, namedict=nif.dict)], [0] * len(tris))
+
+    spec = TEX["materials"][mat]
+    src = skin_tmpl if spec["skin"] else cloth_tmpl
+    for f, _ in type(src.shader.properties)._fields_:
+        setattr(sh.shader.properties, f, getattr(src.shader.properties, f))
+    sh.shader.properties.Glossiness = 40.0 if spec["metal"] else 12.0
+    sh.shader.name = shape_name
+    sh.save_shader_attributes()
+    sh.set_texture("Diffuse", TEX_PREFIX + spec["diffuse"])
+    sh.set_texture("Normal", TEX_PREFIX + spec["normal"])
+    if spec["cutout"]:
+        sh.has_alpha_property = True
+        sh.alpha_property.properties.flags = alpha_tmpl.alpha_property.properties.flags
+        sh.alpha_property.properties.threshold = alpha_tmpl.alpha_property.properties.threshold
+        sh.save_alpha_property()
+    report["shapes"].append({"name": shape_name, "verts": nv, "tris": len(tris), "bones": len(used)})
+    print(f"{shape_name}: {nv} verts, {len(tris)} tris, {len(used)} bones")
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 
 ---
 
-## Features (as of 2026-11-27)
+## Features (as of 2026-11-29)
 
 ### The bridge
 - **Full-brain passthrough.** OoT's game logic owns Link's movement, animation, attacks and items. Skyrim owns the
@@ -28,63 +28,110 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
   See [docs/CONTRACT.md](docs/CONTRACT.md).
 - **Both games run unfocused.** The controller goes to whichever game follow mode says, not to whichever window has focus,
   so Skyrim can run fullscreen. OoT drops to a lighter *background mode* while it is the hidden brain.
-- **Read-write bridge with targeted writes.** Skyrim can drive OoT (switch items, age, teleports) through single,
-  read-back-checked addresses.
+- **Read-write bridge with targeted writes.** Skyrim can drive OoT (switch items, swords, age, teleports) through
+  single, read-back-checked addresses.
+- *New:* **Never short on OoT's side.** While following, OoT's ammo, magic and hearts stay full, so OoT never refuses
+  a move. The reader keeps Link's real counts for Skyrim, so what you have and spend there is still real.
 
 ### Link in Skyrim
 - **Follow mode (F7).** The Skyrim player follows OoT Link every frame (OoT metres → Skyrim units, facing and camera
   tilt copied). It handles stairs, slopes and wall checks, and stops at NPCs.
 - **The remake's Link, posed live** from OoT's own skeleton stream: adult and **child Link**, eyes and blinking
-  included. Child Link builds from the stock remake model, or optionally from the "1998 - Link" Longshot mod.
+  included. Child Link builds from the stock remake model, or optionally from the "1998 - Young Link" Longshot mod. *New:*
+  child Link's hair is drawn with the adult model's real hair strands.
 - **Age switching.** Press F10, or *pray at a Shrine of Akatosh*. Time turns back or forward and OoT loads the other age.
+- *New:* **Link-sized hitbox.** While following, the player's capsule, reach and hit shapes match Link's height
+  (1.68 m adult, 1.08 m child).
 - **Cloth physics.** A solver in the plugin for hat, hood, skirt, hair and sleeves, driven by the remake's own Havok
   Cloth setup, decoded from the game files.
 - **Skyrim animations when Link isn't driving.** Chairs, beds, furniture and Skyrim's idles play on Link's model.
-- **Ledge mantle** with OoT's climb clips, **jump lift**, death handling, and *new* **swimming** in Skyrim water
-  (remake swim clips, stays on the surface).
+- **Ledge mantle** with OoT's climb clips, **jump lift**, death handling, and **swimming** in Skyrim water.
+- *New:* **Sprint and sneak.** OoT's sprint is as fast as Skyrim's and costs stamina. Sneak toggles without dropping
+  into first person, with a walk under the crouch.
 - **Link's voice.** OoT's combat and movement voice lines play on attacks, jumps, damage and items. Skyrim's grunts are muted.
-- *New:* **Riding Skyrim horses.** OoT Link's facing steers, his pace sets the speed (gallop when he runs), A dismounts.
-- *New:* **OoT's item get.** Picking up a key or quest item plays the remake's hold-it-overhead animation and fanfare,
-  with the item's own model above Link's hands.
+- **Riding Skyrim horses.** *New:* ridden like Epona: the left stick steers and sets her pace, with Epona's carrot
+  gauge for dashes. Young Link can't ride horses or hold two-handed weapons, as in OoT.
+- **OoT's item get.** Picking up a key or quest item plays the remake's hold-it-overhead animation and fanfare, with
+  the item's own model above Link's hands.
 
 ### Combat
 - **OoT swings, Skyrim damage.** Hits land when OoT's sword hitbox goes live and go through Skyrim's own melee hit.
   Weapon stats, perks, enchantments, poisons, sneak, crime and skill XP all apply. Spin attack ×1.5, jump attack =
   power attack.
+- *New:* **Great Spin perk.** A One-Handed perk (under Fighting Stance, One-Handed 30; enable `OoTBridgeGreatSpin.esp`).
+  Hold the sword button until the blade glows gold, then release. The spin becomes OoT's Great Spin: much more reach,
+  twice the spin's damage, a bigger stagger, and a whirl of light built from the remake's own spin-attack textures. It
+  costs 12 OoT magic units. The blade still lands a normal spin up close. The Great Spin's extra damage, and every hit
+  beyond the normal spin's reach, is magic damage, so Magic Resistance and Spell Absorption apply.
+- *New:* **Double Defense perk.** A Light Armor perk (beside Deft Movement under Matching Set, Light Armor 90;
+  enable `OoTBridgeDoubleDefense.esp`). Like the Great Fairy's gift in OoT, you take half damage from weapons,
+  creatures and fire / frost / shock magic, and your hearts get the remake's gold rim (they flash when you gain it).
+  `[DoubleDefense]` in the INI sets the factor.
 - **Skyrim gear on Link.** The equipped Skyrim weapon and shield sit in Link's hands, sheathe on his back as OoT does,
-  and the shield faces out. Design notes: [docs/WEAPONS.md](docs/WEAPONS.md).
+  and the shield faces out. *New:* a two-handed Skyrim weapon makes adult Link fight with the Biggoron Sword's moves.
+  Design notes: [docs/WEAPONS.md](docs/WEAPONS.md).
+- *New:* **OoT's shield blocks in Skyrim.** It stops arrows, bolts and thrown missiles for stamina. Spells and dragon
+  breath get through (that's for the Mirror Shield later).
 - **Z-targeting.** Hold ZL to lock onto the Skyrim actor nearest the screen centre. **Navi** flies to the target and
-  glows red, with OoT-style red lock-on arrows on screen.
-- **OoT bow → Skyrim bow**, with fire, ice and light arrows cast as Skyrim spells. *New:* the plugin fires the arrows
-  itself, straight at OoT's **aim camera and reticle**, which now come over to Skyrim while you aim.
-- *New:* Z-target arrows get OoT's **white trim**.
+  glows red, with OoT-style red lock-on arrows (white trim) on screen. *New:* every aimed tool (bow, magic arrows,
+  slingshot, hookshot, boomerang) goes at the lock-on target, as in OoT.
+- **OoT bow → Skyrim bow**, with fire, ice and light arrows. The plugin fires the arrows itself, straight at OoT's
+  **aim camera and reticle**, which come over to Skyrim while you aim.
+- *New:* **OoT's magic.** Din's Fire (scales with Destruction), Nayru's Love (the remake's crystal, spinning round
+  Link) and Farore's Wind cost what they cost in OoT, taken from the magic meter, which doesn't refill by itself.
+  Health doesn't regenerate while following either.
 
 ### Adult Link's tools, in Skyrim
-- **Hookshot / Longshot.** The claw flies out on a chain and pulls Link OoT-style to walls. It stuns enemies, pulls Link
-  to giants, mammoths and dragons, grabs loose loot, and bosses can block it.
+- **Hookshot / Longshot.** The claw flies out on a chain and pulls Link OoT-style to walls, now with the remake's own
+  pull clips. It stuns enemies, pulls Link to giants, mammoths and dragons, grabs loose loot, and bosses can block it.
+  *New:* hooked on an upright wall, it reels Link up the face and onto the top (a house wall puts him on the roof).
 - **Megaton Hammer** (dust ring, shake, area hit), **bombs** (lit in hand, thrown in an arc, red flash before the
-  blast), **bombchus**, **Deku Nuts** (flash + stagger), **Din's Fire**, **Nayru's Love**.
-- **Iron Boots** (no stagger, and *new*: sink and walk on lake beds) and **Hover Boots** (walk on air for a moment).
-  The boots follow what OoT has on.
+  blast), **bombchus** and **Deku Nuts** (flash + stagger).
+- **Iron Boots** (no stagger, sink and walk on lake beds) and **Hover Boots** (walk on air for a moment). The boots
+  follow what OoT has on.
 - The remake's own item models, built from your game files, appear in Link's hands.
 
-### Child Link's tools *(new)*
-- **Slingshot** (seeds at the reticle), **Boomerang** (homes on the Z-target, stuns, brings loose items back),
-  **Deku Stick** (swung like a sword until it breaks) and **bombs**.
+### Child Link's tools
+- **Slingshot** (the remake's clips, its band stretching to Link's hand, seeds at the reticle), **Boomerang** (curves
+  out, homes on the Z-target, stuns, brings loose items back), **Deku Stick** (held and swung like the sword until it
+  breaks) and **bombs**.
 
-### Ocarina and shop *(new)*
-- **Ocarina songs with Skyrim effects**: Zelda's Lullaby (calms enemies), Epona's Song (calls your horse), Saria's
+### Ocarina, Navi and the shop
+- **Ocarina songs with Skyrim effects**: Zelda's Lullaby (calms enemies), Epona's Song (calls **Epona herself**: the remake's model and animations on a horse of your own), Saria's
   Song (Clairvoyance), the **Sun Song** (a pan up to the sky while time passes to dawn or dusk), the Song of Time
-  (age), the Song of Storms (thunder rain), and the six warp songs, each to a Skyrim location. Played on OoT's note buttons, with the remake's own notes, songs and song screen.
+  (age), the Song of Storms (thunder rain), and the six warp songs, each to a Skyrim location. *New:* played on OoT's
+  own ocarina (d-pad left), with its note staff and Link's ocarina animation. The **Song Lock** Longshot mod, built by
+  the asset build, keeps the songs and Farore's Wind from acting in OoT, so their effect happens only in Skyrim.
+- *New:* **Navi's hints.** Press D-pad right while following and Navi flies up, says "Hey! Listen!" in her remake voice
+  and gives a hint for where Link is, or for the quest you're tracking, stage by stage, in the remake's talk window.
+  The hints are editable JSON files and any mod can add its own, matched by location, location keyword (so other
+  mods' dungeons and towns get hints too), cell, quest and more ([docs/NAVI.md](docs/NAVI.md)). About 145 come with it
+  for Skyrim, Dawnguard and Dragonborn.
+- *New:* **Navi's comments.** Little remarks in the remake's speech balloon when something happens: a new place, a
+  fight, a lock-on, a kill, low health, nightfall and dawn, the weather, a level up, swimming, standing idle. They
+  never stop play, and the hint files can add more.
+- *New:* **Navi is a light source**, glowing and lighting the world around her as in OoT.
 - **Business Scrub shop.** Use a Deku Seed from the item menu and a Business Scrub rises out of the ground to sell
   refills (nuts, sticks, seeds, bombs, arrows, bombchus, potions) for Skyrim gold, with the remake's own lines.
 
+### OoT pickups *(new)*
+- **Drops like OoT's**: hearts, magic jars, rupees, arrows, seeds, bombs, nuts and sticks from defeated enemies, cut
+  grass (slash it with the sword) and broken things (with the Destructible Skyrim mod). The drops are weighted by what
+  Link needs (no hearts at full health) and differ for adult and child Link.
+
 ### UI
 - **OoT hearts** replace Skyrim's health bar while following. Magicka shows as OoT's **magic meter** and gold as **rupees**.
-- **OoT HUD**: X (sword, *new*: with your Skyrim weapon's icon), A (current action), RT (selected item with its count).
-- **OoT item menu.** Hold Back while following for OoT's item grid, read live from OoT's save data
-  ([docs/ITEMS.md](docs/ITEMS.md)). A tap still opens Skyrim's menu. *New:* more compact, with Skyrim **health and
-  magicka potions** (RT drinks the best fit), and a **Thu'um page** (LB/RB) that puts a Skyrim shout or power on RT.
+  *New:* hearts can come from a Longshot heart mod (`--hearts-mod "Classic HUD Hearts"`).
+- *New:* **the remake's HUD**, rebuilt from its own art and placed as in the remake: hearts and the segmented magic bar
+  top left, the d-pad below (Lens of Truth up, ocarina left, Navi right, boots down), the RT item box top right with
+  its count (plus an X box for your Skyrim weapon), the A action on a bar at the bottom, rupees when they change.
+- *New:* **stamina wheel** in place of Skyrim's stamina bar, BotW / TotK / Skyward Sword style: beside Link while
+  stamina is below full, an outer ring for stamina past the first wheel, red until full after running dry.
+- **OoT item menu.** Hold Back while following, read live from OoT's save data ([docs/ITEMS.md](docs/ITEMS.md)). A tap
+  still opens Skyrim's menu. *New:* redesigned as the remake's Items screen: every item in the remake's own cell
+  shape and position on its carved wood, gold for the item on RT, the remake's cursor, and an info panel with the big
+  item picture, its name and the remake's description. Skyrim **health and magicka potions** have their own cells, and
+  the **Thu'um** tab (LB/RB) puts a Skyrim shout or power on RT.
 - **OoT dialogue window** over Skyrim's dialogue: the remake's message box and fonts, with typed-out lines and gold topic
   choices.
 - **Compass bar** restyled like the remake. Skyrim's quest markers stay on it.
@@ -92,7 +139,8 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 ### OoT side: the "Safe Field"
 - A Longshot mod, generated from **your own** game files by `tools/build_assets.py --safe-field`: Hyrule Field (adult
   and child) stripped of exits, enemies, NPCs, events and walls, with a flat floor and a ~2 km edge. Link can run freely
-  while you play in Skyrim. *New:* every entrance is restored, so walking in from the Market or anywhere else works.
+  while you play in Skyrim. Every entrance is restored, so walking in from the Market or anywhere else works. The Song
+  Lock mod is built next to it.
 
 ---
 
@@ -105,7 +153,7 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 | `tools/ootbridge_reader.py` | Brain side: reads OoT through Longshot's control pipe, streams state and pose, sends input |
 | `tools/build_assets.py` | One-click asset build: everything game-derived, from your own game files |
 | `tools/` | The generators it runs (bfres → NIF, textures, sounds, sprites, safe field), ESP patchers, RE helpers |
-| `mod/` | Plugin INI, joint/voice/item tables, Papyrus source, safe-field reports, and the lock-on arrow sprite |
+| `mod/` | Plugin INI, joint/voice/item tables, Navi's hint files, Papyrus source, the Longshot mods' reports, the lock-on arrow sprite |
 | `docs/` | Protocol contract, item and weapon research, and this project's web page |
 | `MODLOG.md` | The full development log: every finding, test and decision |
 
@@ -113,12 +161,15 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 built from your own copy of the games by one script, `tools/build_assets.py`. Nothing from Nintendo's or Bethesda's
 games is redistributed here.
 
-> **Reproducibility:** `build_assets.py` was checked in a clean copy of this repo with nothing but the game files. It
-> built every bridge asset, and each one came out byte-identical to the author's installed build. The exceptions are
-> the ones that are meant to differ: child Link, because the author uses the "1998 - Link" mod (`--child 1998` builds
-> that one too), and adult Link's tunic and cap, which use the author's "Link Overhaul" texture mods
-> (`tools/bake_overhaul_cap.py`, manual). The safe field matched as well. Matching versions are required: Longshot
-> v3.2.0 and Skyrim 1.7.104.
+> **Reproducibility (checked 2026-11-29):** `build_assets.py` was run in a clean copy of this repo with nothing but the
+> game files, and every output was compared with the author's installed build. Link's clips (adult and young), Navi,
+> Epona, the items and drops, the Great Spin effect, both perk plugins, the voices and sounds, the HUD and menu
+> sprites, the weapon icons and the Song Lock came out byte-identical. Cloth and item tables matched to the last
+> rounding digit, and the hearts matched when built with `--hearts-mod "Classic HUD Hearts"`. What is meant to differ
+> does: Link's clothing, because the author uses Longshot clothing mods ("Link Overhaul" textures, "Simple Tunic"
+> meshes, "1998 - Young Link" for young Link; `--child 1998` builds that one, the rest are manual steps in
+> [MODLOG.md](MODLOG.md)). In the safe field, one start position sits a few units higher. Matching versions are
+> required: Longshot v3.2.0 and Skyrim 1.7.104.
 
 ## Requirements
 - **Skyrim Special Edition 1.7.104** (AE runtime) + [SKSE64](https://skse.silverlock.org/) +
@@ -131,7 +182,8 @@ games is redistributed here.
   Windows. No Blender or xEdit is needed.
 - **Visual Studio** (Community 18 in `build.ps1`; edit `$vs` for another version) with its bundled CMake and vcpkg,
   to build the plugin.
-- Optional: Open Animation Replacer, Precision (combat works with and without it).
+- Optional: Open Animation Replacer, Precision (combat works with and without it), Destructible Skyrim (OoT drops
+  from broken things).
 
 ## Building
 
@@ -149,18 +201,19 @@ python tools\build_assets.py --game "D:\Games\OoT Remake" --skyrim-data "D:\Stea
 
 That one command does everything. It decompresses what it needs from the remake's romfs and exports Link, Navi, the
 items and the Business Scrub with Switch Toolbox. Then it bakes the animations, converts the textures and sounds, draws
-the HUD sprites, builds the plugin DLL (`--plugin`) and the safe field (`--safe-field`), and copies the finished mod into
-Mod Organizer 2 (`--install`). Use your own paths: the folder names above are only examples, and any names work.
+the HUD sprites, builds the plugin DLL (`--plugin`) and the two Longshot mods (`--safe-field`: the Safe Field, and the
+Song Lock beside it), and copies the finished mod into Mod Organizer 2 (`--install`). Use your own paths: the folder names above are only examples, and any names work.
 `--game` is whichever folder holds your Longshot install's `romfs\`. The paths are remembered in `ootr_paths.json`
 (the reader finds the game there too), so later runs are just `python tools\build_assets.py`.
 
 | Option | What |
 |---|---|
-| `--child 1998 --child-1998-bfres <file>` | Child Link from the "1998 - Link" Longshot mod instead of the remake's own |
+| `--child 1998 --child-1998-bfres <file>` | Child Link from the "1998 - Young Link" Longshot mod (3.0, or the older "1998 - Link") instead of the remake's own; the mod's own textures come along |
+| `--hearts-mod "<mod folder>"` | HUD hearts from a Longshot mod under `<game>\mods` (e.g. "Classic HUD Hearts") |
 | `--only items,sounds` / `--skip safe_field` | Run some steps only (`--list` shows them) |
 | `--force` | Redo the exports even when they are up to date |
 
-The first run takes a while: the model exports and animation bakes are slow. [BUILD.md](BUILD.md) explains each step.
+The first run takes a while (over an hour: the model exports through Switch Toolbox are slow); later runs reuse what is done and take minutes. [BUILD.md](BUILD.md) explains each step.
 Enable the mod in MO2, then start the brain side:
 
 ```powershell
@@ -176,6 +229,9 @@ Start Longshot and Skyrim, load a save, and press **F7** in Skyrim to follow Lin
 | F10 | Switch Link's age (or pray at a Shrine of Akatosh) |
 | ZL (hold) | Z-target |
 | Back (hold) | OoT item menu (tap: Skyrim's menu) |
+| LS (ocarina out) | Song list: every song Link knows, with its notes as Xbox buttons |
+| D-pad left | OoT's ocarina |
+| D-pad right | Navi's hint |
 
 All keys and tunables are in `mod/SKSE/Plugins/OoTBridgeSkyrim.ini`.
 

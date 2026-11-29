@@ -58,7 +58,7 @@ bool TrySkyrimSound(const std::string& path, RE::PlayerCharacter* player) {
     RE::BSSoundHandle h;
     audio->GetSoundHandleByFile(h, id, 0x1A, 128);
     if (!h.IsValid()) return false;
-    h.SetVolume(g_settings.voiceVolume);
+    h.SetVolume(g_settings.voiceVolume * sneak::VoiceScale());  // quieter while sneaking
     if (auto* node = player ? player->Get3D() : nullptr) h.SetObjectToFollow(node);
     if (!h.Play()) return false;
     g_voiceHandle = h;
@@ -244,8 +244,30 @@ void UpdatePlayerVoiceMute(RE::PlayerCharacter* player, bool loaded) {
     g_voiceTypeSwapped = true;
 }
 
+// The Skyrim character's spoken sounds stopped while following (user, 2026-11-27: "when taking damage, link still has
+// base skyrim voicelines and not his own" - with the silent voice type above in place; the player's grunts evidently
+// don't come from its base's voice type). Its high process plays dialogue through soundHandles[2]: any that plays is
+// stopped, except for 4 s after a Thu'um on RT (thuum_menu.inl sets g_thuumAtNs: the shout itself is spoken).
+std::atomic<std::int64_t> g_thuumAtNs{0};
+
+void StopSkyrimGrunts(RE::PlayerCharacter* player) {
+    if (!player || !g_engaged || !g_settings.muteSkyrimVoice || !g_settings.linkVoices) return;
+    if (NowNs() - g_thuumAtNs.load() < 4000000000LL) return;
+    auto* proc = player->GetActorRuntimeData().currentProcess;
+    auto* high = proc ? proc->high : nullptr;
+    if (!high) return;
+    static int logged = 0;
+    for (auto& h : high->soundHandles) {
+        if (h.IsValid() && h.IsPlaying()) {
+            h.Stop();
+            if (logged++ < 20) spdlog::info("voices: a Skyrim grunt of the player stopped");
+        }
+    }
+}
+
 // Hurt and death voices, from Skyrim's health. Runs every tick; acts only while follow mode is wanted.
 void UpdateVoices(RE::PlayerCharacter* player, bool loaded) {
+    if (loaded) StopSkyrimGrunts(player);
     static float lastHealth = -1.0f;
     static bool wasDead = false;
     static Clock::time_point lastHurt{};

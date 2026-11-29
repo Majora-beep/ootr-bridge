@@ -143,6 +143,7 @@ void RtDown(RE::PlayerCharacter* p) {
         Equip(p, id);  // something else took the voice slot (Skyrim's favourites, a script): ours back
     }
     const float recovery = p->GetVoiceRecoveryTime();
+    g_thuumAtNs = NowNs();  // link_voices.inl leaves the shout's own voice alone
     const bool ok = PerformAction(p, kActionVoice);
     auto* form = RE::TESForm::LookupByID(id);
     spdlog::info("thu'um: RT down -> {} {} (voice recovery {:.1f} s)", form ? form->GetName() : "?",
@@ -158,56 +159,15 @@ void RtUp(RE::PlayerCharacter* p) {
 // For the HUD: the RT icon dims while the Thu'um recovers.
 bool Recovering(RE::PlayerCharacter* p) { return p && p->GetVoiceRecoveryTime() > 0.0f; }
 
-// Render thread: the page, in the items page's frame.
+// Render thread: the page, in the remake-style menu frame (src/menu_ui.inl, 2026-11-29).
+void DrawPage(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H, const std::vector<Entry>& list, int cur);
 void Draw(DirectX::SpriteBatch& batch, ID3D11Device* device, float W, float H) {
-    using namespace itemmenu;
     std::vector<Entry> list;
     {
         std::lock_guard lock(g_mutex);
         list = g_entries;
     }
-    ootdialogue::EnsureLoaded(device);
-    constexpr int cols = 6;
-    const int n = static_cast<int>(list.size());
-    const int rows = std::max(1, (n + cols - 1) / cols);
-    const float cell = H * kCell, gap = cell * kGap;  // the items page's compact proportions (item_menu.inl)
-    const float gridW = cols * cell + (cols - 1) * gap, gridH = rows * cell + (rows - 1) * gap;
-    const float k = H / 1440.0f * kTextScale;
-    const float padX = cell * kPadX, top = cell * kTop, bottom = cell * kBottom;
-    const float panelW = gridW + 2 * padX, panelH = gridH + top + bottom;
-    const float px = (W - panelW) * 0.5f, py = (H - panelH) * 0.45f;
-    Put(batch, g_spr.icons.Get(), Rect("ui white"), px - 3, py - 3, panelW + 6, panelH + 6, Tint(0.27f, 0.43f, 0.55f, 0.9f));
-    Put(batch, g_spr.icons.Get(), Rect("ui white"), px, py, panelW, panelH, Tint(0.03f, 0.045f, 0.06f, 0.88f));
-    Text(batch, "label #title_thuum", px + padX, py + top * 0.14f, k * 1.2f, DirectX::Colors::White);
-    const float gx = px + padX, gy = py + top;
-    const int cur = std::clamp(g_cursor.load(), 0, std::max(0, n - 1));
-    for (int i = 0; i < n; ++i) {
-        const auto& e = list[i];
-        const float x = gx + (i % cols) * (cell + gap), y = gy + (i / cols) * (cell + gap);
-        const bool onRt = e.id == g_onRt.load();
-        Put(batch, g_spr.icons.Get(), Rect(onRt ? "ui equipped" : "ui slot"), x, y, cell, cell, DirectX::Colors::White);
-        Put(batch, g_spr.icons.Get(), Rect(e.shout ? "icon #shout" : "icon #power"), x + cell * 0.06f, y + cell * 0.06f,
-            cell * 0.88f, cell * 0.88f, DirectX::Colors::White);
-        if (e.shout) {  // three pips: the words unlocked
-            for (int w = 0; w < 3; ++w) {
-                const float d = cell * 0.13f, wx = x + cell * 0.5f + (w - 1) * d * 1.3f - d * 0.5f, wy = y + cell * 0.82f;
-                Put(batch, g_spr.icons.Get(), Rect("ui white"), wx, wy, d, d,
-                    w < e.words ? Tint(1.0f, 0.82f, 0.35f, 1.0f) : Tint(0.25f, 0.25f, 0.3f, 0.9f));
-            }
-        }
-        if (onRt) Text(batch, "label #rt", x + cell * 0.02f, y - cell * 0.02f, k * 0.9f, Tint(1.0f, 0.85f, 0.35f, 1.0f));
-        if (i == cur) Put(batch, g_spr.icons.Get(), Rect("ui cursor"), x - cell * 0.06f, y - cell * 0.06f, cell * 1.12f,
-                          cell * 1.12f, DirectX::Colors::White);
-    }
-    const float ty = gy + gridH + bottom * 0.12f;
-    if (n == 0) {
-        Text(batch, "label #thuum_none", gx, gy + cell * 0.3f, k, Tint(0.8f, 0.8f, 0.8f, 1.0f));
-    } else if (ootdialogue::r.text) {
-        const auto& f = *ootdialogue::r.text;
-        const float sc = (0.03f * H * kTextScale) / ootdialogue::kTextPx;
-        ootdialogue::Text(batch, f, ootdialogue::Widen(list[cur].name.c_str()), gx, ty, sc, {1, 1, 1, 1}, 1.0f);
-    }
-    Text(batch, "label #hint_thuum", gx, ty + bottom * 0.45f, k * 0.95f, Tint(0.75f, 0.8f, 0.9f, 0.9f));
+    DrawPage(batch, device, W, H, list, std::clamp(g_cursor.load(), 0, std::max(0, static_cast<int>(list.size()) - 1)));
 }
 
 }  // namespace thuum

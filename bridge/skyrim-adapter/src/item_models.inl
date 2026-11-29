@@ -10,6 +10,7 @@
 namespace itemget {  // src/item_get.inl (included later): OoT's item get on key / quest item pickups
 void PoseOverlay();
 void UpdateHeld();
+void DropHeld();
 }
 
 namespace itemmodels {
@@ -30,6 +31,7 @@ struct HookParts {
     float chainLen = 1.42f;                 // metres, one strip
     bool ok = false;
 } g_hookParts;
+std::string g_nockedArrowNif;  // the remake's arrow for the string ("nocked_arrow" in the table), "" = Skyrim's ammo model
 
 void LoadTable() {
     g_tried = true;
@@ -69,6 +71,7 @@ void LoadTable() {
             hp.chainLen = h.at("chain_length_m").get<float>();
             hp.ok = true;
         }
+        g_nockedArrowNif = j.value("nocked_arrow", std::string());  // tools/export_drop_nifs.py
     } catch (const std::exception& ex) {
         spdlog::warn("item models: OoTBridgeItemModels.json: {}", ex.what());
         g_table.clear();
@@ -367,20 +370,30 @@ bool UpdateHook(bool adult) {
     return true;
 }
 
-// After the live pose: Link holds the remake's Pose_Hook while the hookshot pulls him (no pull clip in the remake).
+// After the live pose: the remake's hookshot clips through the pull (itemtools::PullAnim: Wall_Hit_Hook flying in,
+// hanging and dropping, Cliff_Climb_Ed_Hook up over a ledge). 2026-11-28: was the remake's Jump body under Pose_Hook's
+// arm (2026-11-26), not a clip of the remake's own hookshot set.
 void PoseOverlay() {
-    const float w = itemtools::PullPoseWeight();
-    if (w <= 0.0f || g_linkChild || !LoadMantleAnims()) return;
-    // 2026-11-26 test: Pose_Hook alone stood Link upright ("hookshot pull animation link still stands still"): the
-    // remake's Jump in mid-air (legs drawn up) for the body, Pose_Hook's raised hookshot arm over it
-    static int clip = -2, jump = -2;
-    if (clip == -2) {
-        clip = g_mantleAnims.Find("Pose_Hook");
-        jump = g_mantleAnims.Find("Jump");
-        if (clip < 0 || jump < 0) spdlog::warn("item models: Pose_Hook/Jump missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+    float t = 0.0f, w = 0.0f;
+    const int which = itemtools::PullAnim(t, w);
+    static int lastWhich = 0;
+    if (which == itemtools::kPullClipNone) lastWhich = 0;
+    if (which == itemtools::kPullClipNone || w <= 0.0f || g_linkChild || !LoadMantleAnims()) return;
+    static int wallHit = -2, climb = -2;
+    if (wallHit == -2) {
+        wallHit = g_mantleAnims.Find("Wall_Hit_Hook");
+        climb = g_mantleAnims.Find("Cliff_Climb_Ed_Hook");
+        if (wallHit < 0 || climb < 0)
+            spdlog::warn("item models: Wall_Hit_Hook/Cliff_Climb_Ed_Hook missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+        else
+            spdlog::info("item models: hookshot pull clips ready");
     }
-    swim::Overlay(jump, 0.6f, w, false, false);
-    swim::Overlay(clip, 0.5f, w, false, true);
+    if (which != lastWhich) {
+        spdlog::info("item models: hookshot pull clip {} from {:.2f} s", which == itemtools::kPullClipClimb ? "Cliff_Climb_Ed_Hook" : "Wall_Hit_Hook", t);
+        lastWhich = which;
+    }
+    // the climb's Root rises 1.93 m in the clip: dropped (keepRootHeight false) - PullTick moves Link up the ledge
+    swim::Overlay(which == itemtools::kPullClipClimb ? climb : wallHit, t, w, false, false);
 }
 
 // The Megaton Hammer held between swings: the remake's Wait_Hammer (frame 0) over the upper body (2026-11-27: the
@@ -396,9 +409,237 @@ void HammerHoldOverlay() {
     swim::Overlay(clip, 0.0f, w, false, true);
 }
 
+// Child Link behind his shield (user, 2026-11-28: "child link cannot raise shield"): with R held (OoT's shield flag)
+// and a Skyrim shield equipped, the remake's child Guard_Crouch (baked as Child_Guard_Crouch) over his pose, blended in
+// 0.12 s. OoT's own child crouches the same way when he has a shield in OoT; without one OoT shows nothing.
+void ChildGuardOverlay() {
+    static float w = 0.0f, t = 0.0f;
+    static Clock::time_point last{};
+    const auto now = Clock::now();
+    const float dt = last.time_since_epoch().count() == 0 ? 0.0f
+                                                         : std::clamp(std::chrono::duration<float>(now - last).count(), 0.0f, 0.1f);
+    last = now;
+    namespace af = ootbridge::guest_action_flags;
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    auto* left = player ? player->GetEquippedObject(true) : nullptr;
+    const bool shield = left && left->IsArmor();
+    const bool guard = (g_guest.status & ootbridge::guest_status::kAction) && (g_guest.actionFlags & af::kGuard);
+    // 2026-11-28 ("child link does arm swinging around wildly whenever he uses his equipment"): the reader's R bit,
+    // read from child Link's player block since this round, blips on for a moment while he uses his tools (log: "shield
+    // up" during the slingshot shots), so the crouch flickered in and out over them. Now: R held for 0.15 s, and never
+    // while a child tool is out or the boomerang is up.
+    static float held = 0.0f;
+    held = guard ? held + dt : 0.0f;
+    const bool toolBusy = itemtools::ChildToolInHand() || itemtools::BoomerangInHand() ||
+                          itemtools::BoomerangState().phase != 0 || itemtools::BoomerangAiming();
+    const bool want = g_linkChild && shield && held >= 0.15f && !toolBusy;
+    w = std::clamp(w + (want ? dt : -dt) / 0.12f, 0.0f, 1.0f);
+    if (want) t += dt; else if (w <= 0.0f) t = 0.0f;
+    if (w <= 0.0f || !LoadMantleAnims()) return;
+    static int clip = -2;
+    if (clip == -2) {
+        // standing with the shield up (2026-11-28: "young link still doing that crouch/duck thing instead of holding up
+        // his shield"; OoT's young Link crouches behind the Deku Shield, the user wants him standing): the remake's
+        // child LockOn_Wait_ShieldGuard, full body, over OoT's crouch
+        clip = g_mantleAnims.Find("Child_LockOn_Wait_ShieldGuard");
+        if (clip < 0) spdlog::warn("item models: Child_LockOn_Wait_ShieldGuard missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+        else spdlog::info("item models: child shield guard ready");
+    }
+    swim::Overlay(clip, t, w * w * (3.0f - 2.0f * w), true, true);  // upper body: OoT's legs move, jump, roll (2026-11-29)
+}
+
+// Child Link holding the boomerang ready while aiming it (the remake's Boomerang_Charge, upper body).
+void BoomerangAimOverlay() {
+    static float w = 0.0f, t = 0.0f;
+    static Clock::time_point last{};
+    const auto now = Clock::now();
+    const float dt = last.time_since_epoch().count() == 0 ? 0.0f
+                                                         : std::clamp(std::chrono::duration<float>(now - last).count(), 0.0f, 0.1f);
+    last = now;
+    const bool want = g_linkChild && itemtools::BoomerangAiming();
+    w = std::clamp(w + (want ? dt : -dt) / 0.12f, 0.0f, 1.0f);
+    t = want ? t + dt : 0.0f;
+    if (w <= 0.0f || !LoadMantleAnims()) return;
+    static int clip = -2;
+    if (clip == -2) clip = g_mantleAnims.Find("Child_Boomerang_Charge");  // (the ShieldGuard one read as a bow draw)
+    swim::Overlay(clip, t, w * w * (3.0f - 2.0f * w), true, true);
+}
+
+// Child Link's slingshot (2026-11-28: "child links slingshot has no animations"): the remake's own clips over his
+// upper body - Sling_Attack_Charge_St raising it as RT goes down, Sling_Attack_Charge held while aiming, then
+// Sling_Attack_Shoot as the seed leaves and Sling_Attack_Load (itemtools::SlingAnim). In 0.1 s, out with the reload.
+void SlingOverlay() {
+    static float w = 0.0f;
+    static Clock::time_point last{};
+    const auto now = Clock::now();
+    const float dt = last.time_since_epoch().count() == 0 ? 0.0f
+                                                         : std::clamp(std::chrono::duration<float>(now - last).count(), 0.0f, 0.1f);
+    last = now;
+    float t = 0.0f;
+    const int phase = itemtools::SlingAnim(t);
+    constexpr float kFps = 30.0f, kRaise = 16.0f / kFps, kShoot = 31.0f / kFps, kLoad = 12.0f / kFps;
+    const bool want = phase == 1 || (phase == 2 && t < kShoot + kLoad);
+    w = std::clamp(w + (want ? dt : -dt) / 0.1f, 0.0f, 1.0f);
+    if (w <= 0.0f || phase == 0 || !LoadMantleAnims()) return;
+    static int raise = -2, aim = -2, shoot = -2, load = -2;
+    if (raise == -2) {
+        raise = g_mantleAnims.Find("Child_Sling_Attack_Charge_St");
+        aim = g_mantleAnims.Find("Child_Sling_Attack_Charge");
+        shoot = g_mantleAnims.Find("Child_Sling_Attack_Shoot");
+        load = g_mantleAnims.Find("Child_Sling_Attack_Load");
+        if (raise < 0 || aim < 0 || shoot < 0 || load < 0)
+            spdlog::warn("item models: child slingshot clips missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+        else
+            spdlog::info("item models: child slingshot clips ready");
+    }
+    int clip;
+    float ct;
+    if (phase == 1) {
+        clip = t < kRaise ? raise : aim;
+        ct = t < kRaise ? t : t - kRaise;
+    } else {
+        clip = t < kShoot ? shoot : load;
+        ct = t < kShoot ? t : std::min(t - kShoot, kLoad - 0.01f);
+    }
+    swim::Overlay(clip, ct, w * w * (3.0f - 2.0f * w), true, true);
+}
+
+// The Deku Stick held one-handed like the sword (user, 2026-11-28: "child link is still using the bow animation for
+// the boomerang and deku stick", screenshot: the stick standing upright in both hands - the remake's own
+// Pose_DekuStick, which OoT plays): the remake's child Pose_Sword over his upper body while the stick is out, except
+// for 0.7 s after each OoT swing (his stick attacks are OoT's own). In / out over 0.15 s.
+void StickHoldOverlay() {
+    static float w = 0.0f, t = 0.0f;
+    static Clock::time_point last{}, lastSwing{};
+    static std::uint8_t seq = 0;
+    const auto now = Clock::now();
+    const float dt = last.time_since_epoch().count() == 0 ? 0.0f
+                                                         : std::clamp(std::chrono::duration<float>(now - last).count(), 0.0f, 0.1f);
+    last = now;
+    if ((g_guest.status & ootbridge::guest_status::kAction) && g_guest.actionSeq != seq) {
+        seq = g_guest.actionSeq;
+        lastSwing = now;
+    }
+    const bool want = g_linkChild && itemtools::StickHeld() && now - lastSwing > std::chrono::milliseconds(700);
+    w = std::clamp(w + (want ? dt : -dt) / 0.15f, 0.0f, 1.0f);
+    t = want ? t + dt : t;
+    if (w <= 0.0f || !LoadMantleAnims()) return;
+    static int clip = -2;
+    if (clip == -2) {
+        clip = g_mantleAnims.Find("Child_Pose_Sword");
+        if (clip < 0) spdlog::warn("item models: Child_Pose_Sword missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+        else spdlog::info("item models: Deku Stick held like the sword (Child_Pose_Sword)");
+    }
+    swim::Overlay(clip, t, w * w * (3.0f - 2.0f * w), true, true);
+}
+
+// The one-shot clips (itemtools::ChildShot): the boomerang's throw and catch, the Deku Nut thrown down. In over 0.06 s,
+// out over the clip's last 0.15 s; upper body, so OoT's legs keep moving.
+void ChildShotOverlay() {
+    float t = 0.0f;
+    const char* name = itemtools::ChildShot(t);
+    if (!name || !g_linkChild || !LoadMantleAnims()) return;
+    static std::unordered_map<std::string, int> clips;
+    auto it = clips.find(name);
+    if (it == clips.end()) {
+        it = clips.emplace(name, g_mantleAnims.Find(name)).first;
+        if (it->second < 0) spdlog::warn("item models: {} missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)", name);
+        else spdlog::info("item models: one-shot clip {} ready", name);
+    }
+    if (it->second < 0) return;
+    const float len = g_mantleAnims.clips[static_cast<std::size_t>(it->second)].Duration();
+    if (t >= len) return;
+    const float w = std::clamp(std::min(t / 0.06f, (len - t) / 0.15f), 0.0f, 1.0f);
+    swim::Overlay(it->second, std::min(t, len - 0.01f), w * w * (3.0f - 2.0f * w), true, true);
+}
+
+// What young Link holds between the one-shots (itemtools::ChildHold): the bomb lifted overhead, the bombchu, the
+// boomerang after the catch. In / out over 0.15 s; upper body.
+void ChildHoldOverlay() {
+    static float w = 0.0f, lastT = 0.0f;
+    static int lastClip = -1;
+    static Clock::time_point last{};
+    const auto now = Clock::now();
+    const float dt = last.time_since_epoch().count() == 0 ? 0.0f
+                                                         : std::clamp(std::chrono::duration<float>(now - last).count(), 0.0f, 0.1f);
+    last = now;
+    float t = 0.0f;
+    bool loop = false;
+    const char* name = g_linkChild ? itemtools::ChildHold(t, loop) : nullptr;
+    static std::unordered_map<std::string, int> clips;
+    int clip = -1;
+    if (name && LoadMantleAnims()) {
+        auto it = clips.find(name);
+        if (it == clips.end()) {
+            it = clips.emplace(name, g_mantleAnims.Find(name)).first;
+            if (it->second < 0) spdlog::warn("item models: {} missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)", name);
+        }
+        clip = it->second;
+    }
+    w = std::clamp(w + (clip >= 0 ? dt : -dt) / 0.15f, 0.0f, 1.0f);
+    if (clip >= 0) {
+        const float len = std::max(0.05f, g_mantleAnims.clips[static_cast<std::size_t>(clip)].Duration());
+        lastT = loop ? std::fmod(t, len) : std::min(t, len - 0.01f);
+        lastClip = clip;
+    }
+    if (w <= 0.0f || lastClip < 0) return;
+    swim::Overlay(lastClip, lastT, w * w * (3.0f - 2.0f * w), true, true);
+}
+
+// The Biggoron Sword's look (itemtools::BigHold / BigShot): Pose_LSword over adult Link's upper body while OoT's
+// sword is out with a Skyrim two-hander in hand, an LSword attack over it for each OoT swing (in 0.05 s, out over the
+// clip's last 0.15 s).
+void BiggoronOverlay() {
+    static float hw = 0.0f, ht = 0.0f;
+    static Clock::time_point last{};
+    const auto now = Clock::now();
+    const float dt = last.time_since_epoch().count() == 0 ? 0.0f
+                                                         : std::clamp(std::chrono::duration<float>(now - last).count(), 0.0f, 0.1f);
+    last = now;
+    if (g_linkChild || !LoadMantleAnims()) return;
+    static std::unordered_map<std::string, int> clips;
+    auto find = [&](const char* name) {
+        auto it = clips.find(name);
+        if (it == clips.end()) {
+            it = clips.emplace(name, g_mantleAnims.Find(name)).first;
+            if (it->second < 0) spdlog::warn("item models: {} missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)", name);
+            else spdlog::info("item models: Biggoron clip {} ready", name);
+        }
+        return it->second;
+    };
+    const bool hold = itemtools::BigHold();
+    hw = std::clamp(hw + (hold ? dt : -dt) / 0.15f, 0.0f, 1.0f);
+    ht += dt;
+    if (hw > 0.0f) {
+        const int pose = find("Pose_LSword");
+        if (pose >= 0) {
+            const float len = std::max(0.05f, g_mantleAnims.clips[static_cast<std::size_t>(pose)].Duration());
+            swim::Overlay(pose, std::fmod(ht, len), hw * hw * (3.0f - 2.0f * hw), true, true);
+        }
+    }
+    float t = 0.0f;
+    if (const char* name = itemtools::BigShot(t)) {
+        const int clip = find(name);
+        if (clip < 0) return;
+        const float len = g_mantleAnims.clips[static_cast<std::size_t>(clip)].Duration();
+        if (t >= len) return;
+        const float w = std::clamp(std::min(t / 0.05f, (len - t) / 0.15f), 0.0f, 1.0f);
+        swim::Overlay(clip, std::min(t, len - 0.01f), w * w * (3.0f - 2.0f * w), true, true);
+    }
+}
+
 // every pose overlay of the item code, after the live pose
 void PoseOverlays() {
     HammerHoldOverlay();
+    ChildGuardOverlay();
+    // the boomerang aimed: the remake's plain Boomerang_Charge (2026-11-29: OoT's own aim stance, both arms out in
+    // front, and the ShieldGuard charge both read as "the bow animation")
+    BoomerangAimOverlay();
+    StickHoldOverlay();
+    SlingOverlay();
+    ChildHoldOverlay();
+    ChildShotOverlay();
+    BiggoronOverlay();
     PoseOverlay();
     itemget::PoseOverlay();
 }
@@ -446,28 +687,70 @@ bool ReachRightHand(const RE::NiPoint3& target, const RE::NiPoint3& pole) {
     return true;
 }
 
+// The two-handed grip (the pose stream lacks the remake's runtime hand IK). In Weapon_L's frame, metres: the remake's
+// own right wrist and its turn (FK of Wait_Hammer / Pose_Hammer f0 and the LSword slashes the hammer swings with: the
+// right hand at -Z of the left, 0.45-0.61 m, a little past the pommel end at -0.33) moved up the handle so the hand
+// (Weapon_R, 0.06 m on from the wrist) grips it at -0.22, just above the pommel knob, beside the left hand. History:
+// 2026-11-28 the wrist was pulled to +0.66 (toward the head, behind Link in the idle hold: the "arm twist"), then the
+// model was turned half round to match (the swing then ran "backwards"); neither now. The elbow bends down and out.
+constexpr float kGripWrist[3] = {0.0695f, -0.0664f, -0.1585f};
+constexpr float kGripWristRot[3][3] = {{0.3326f, -0.0125f, 0.9430f}, {-0.9431f, -0.0104f, 0.3325f}, {0.0056f, -0.9999f, -0.0152f}};
+
+bool GripRightHand(RE::NiAVObject* l) {
+    auto* sh = LinkJoint("Arm_1_R");
+    auto* el = LinkJoint("Arm_2_R");
+    auto* wr = LinkJoint("Wrist_R");
+    if (!sh || !el || !wr || !l) return false;
+    const float u = kModelUnits * l->world.scale;
+    auto at = [&](const float (&p)[3]) { return l->world.translate + l->world.rotate * (RE::NiPoint3{p[0], p[1], p[2]} * u); };
+    const RE::NiPoint3 target = at(kGripWrist);
+    const RE::NiPoint3 S = sh->world.translate, E = el->world.translate, W = wr->world.translate;
+    const float a = (E - S).Length(), b = (W - E).Length();
+    if (a < 1e-3f || b < 1e-3f) return false;
+    RE::NiPoint3 st = target - S;
+    const float d = std::clamp(st.Length(), std::abs(a - b) + 0.01f, a + b - 0.01f);
+    st.Unitize();
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const float h = player ? player->GetAngleZ() : 0.0f;
+    RE::NiPoint3 pole{std::cos(h) * 0.6f, -std::sin(h) * 0.6f, -1.0f};  // the elbow down, and out to Link's right
+    RE::NiPoint3 perp = pole - st * pole.Dot(st);
+    if (perp.Unitize() < 1e-4f) return false;
+    const float cosA = std::clamp((a * a + d * d - b * b) / (2.0f * a * d), -1.0f, 1.0f);
+    const RE::NiPoint3 E2 = S + (st * cosA + perp * std::sqrt(1.0f - cosA * cosA)) * a;
+    RE::NiPoint3 from = E - S, to = E2 - S;
+    from.Unitize();
+    to.Unitize();
+    RotateJointWorld(sh, FromTo(from, to));
+    RE::NiPoint3 f2 = wr->world.translate - el->world.translate, t2 = target - el->world.translate;
+    if (f2.Unitize() > 1e-4f && t2.Unitize() > 1e-4f) RotateJointWorld(el, FromTo(f2, t2));
+    // the wrist turned as the remake holds it (the hand, Weapon_R, rides on it)
+    RE::NiMatrix3 rel;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) rel.entry[r][c] = kGripWristRot[r][c];
+    const RE::NiMatrix3 want = l->world.rotate * rel;
+    const RE::NiMatrix3 pw = wr->parent ? wr->parent->world.rotate : RE::NiMatrix3{};
+    wr->local.rotate = pw.Transpose() * want;
+    RE::NiUpdateData up{};
+    wr->Update(up);
+    return true;
+}
+
 void AimHammer() {
     auto it = g_table.find("hammer");
     if (it == g_table.end()) return;
     auto* l = LinkJoint("Weapon_L");
     for (auto& p : it->second) {
         if (!p.node || !l) continue;
-        p.node->local.rotate = p.rot;  // the joint's frame (the model notes)
-        const RE::NiPoint3 handle{l->world.rotate.entry[0][2], l->world.rotate.entry[1][2], l->world.rotate.entry[2][2]};
-        // the right hand's place: 0.35 m up the handle from the left hand (the user's OoT reference screenshot,
-        // 2026-11-27: left hand by the pommel in front, right hand mid-handle by the hip, the head low behind him)
-        const RE::NiPoint3 grip2 = l->world.translate + handle * (0.35f * kModelUnits * l->world.scale);
-        auto* player = RE::PlayerCharacter::GetSingleton();
-        const float h = player ? player->GetAngleZ() : 0.0f;
-        RE::NiPoint3 pole{std::cos(h) * 0.6f, -std::sin(h) * 0.6f, -1.0f};  // down, and out to Link's right
-        pole.Unitize();
+        p.node->local.rotate = p.rot;  // the joint's frame (the model notes; no local_rotate)
+        // 2026-11-28 ("Hammer is back to twisting links arm"): no arm IK. Every remake pose puts the right hand at
+        // z -0.61 of the left hand (Weapon_R), past the pommel end (-0.33): the hammer slides 0.36 m down the left
+        // hand's grip so that hand sits 0.36 m up the handle and the right hand's own place is on it near the pommel
+        // - both hands on the handle without bending the arm (the head stays forward: z 0.39-1.09 in the slam).
+        p.node->local.translate = RE::NiPoint3{0.0f, 0.0f, -0.36f * kModelUnits};
         static bool logged = false;
-        // 2026-11-27: the right-arm IK onto this point made the grip worse in game ("hammer position is even worse
-        // now"): off until OoT's own standing hold is known (a reference screenshot of the remake)
-        const bool ok = g_settings.hammerTwoHand && ReachRightHand(grip2, pole);
         if (!logged) {
             logged = true;
-            spdlog::info("item models: hammer two-handed: right hand {} onto the handle", ok ? "bent" : "NOT bent (arm joints missing)");
+            spdlog::info("item models: hammer: both hands on the handle (model slid 0.36 m down the grip; no arm IK)");
         }
         RE::NiUpdateData u{};
         p.node->Update(u);
@@ -491,25 +774,70 @@ RE::NiNode* LoadSkyrimModelCopy(const char* path) {
     plain->name = m->name;
     plain->local = m->local;
     RE::NiPointer<RE::NiNode> hold(m);  // the old root goes when the last child has moved
-    for (std::uint32_t i = 0; i < m->GetChildren().size(); ++i) {
-        RE::NiPointer<RE::NiAVObject> ch;
-        m->DetachChildAt(i, ch);
-        if (ch) plain->AttachChild(ch.get(), true);
+    // every child first, then moved (2026-11-28: detaching by index while the child count shrank stopped after the
+    // first one - SteelArrow.nif's single arrow "Arrow:0" stayed on the dropped root and only the hidden quiver came
+    // along: "6 shapes (6 hidden)" in the log, the arrow never drawn)
+    std::vector<RE::NiPointer<RE::NiAVObject>> kids;
+    for (auto& ch : m->GetChildren()) {
+        if (ch) kids.emplace_back(ch);
+    }
+    for (auto& ch : kids) {
+        m->DetachChild(ch.get());
+        plain->AttachChild(ch.get(), true);
     }
     return plain;
 }
 RE::NiPointer<RE::NiNode> g_nockHost;  // kept alive: the old root may go when the model is rebuilt (age switch)
 
+// What a Skyrim model hung on Link looks like to the renderer: where it is, its size, how many pieces draw (logged
+// once per build: the nocked arrow was attached and still unseen in game three times).
+void LogModelState(const char* what, RE::NiAVObject* n, const RE::NiPoint3& expectAt) {
+    int shapes = 0, culled = 0;
+    float radius = 0.0f;
+    std::function<void(RE::NiAVObject*, bool)> walk = [&](RE::NiAVObject* o, bool hidden) {
+        if (!o) return;
+        hidden = hidden || o->GetAppCulled();
+        if (o->AsGeometry()) {
+            ++shapes;
+            if (hidden) ++culled;
+            else radius = std::max(radius, o->worldBound.radius);
+        }
+        if (auto* nn = o->AsNode()) {
+            for (auto& ch : nn->GetChildren()) walk(ch.get(), hidden);
+        }
+    };
+    walk(n, false);
+    spdlog::info("{}: at ({:.0f},{:.0f},{:.0f}), {:.1f} from its mount, world scale {:.3f}, {} shapes ({} hidden), drawn "
+                 "radius {:.1f}, parent {}",
+                 what, n->world.translate.x, n->world.translate.y, n->world.translate.z,
+                 (n->world.translate - expectAt).Length(), n->world.scale, shapes, culled, radius,
+                 n->parent ? n->parent->name.c_str() : "none");
+}
+
 void UpdateNockedArrow(RE::PlayerCharacter* player, bool adult) {
     const char* model = adult ? itemtools::NockedArrowModel(player) : nullptr;
-    if (g_nockHost.get() != g_link.root.get() || (g_nockNode && (!model || g_nockModel != model))) {
+    auto* l = LinkJoint("Weapon_L");  // the drawing hand: the nock rides it, as Skyrim's gear rides Link's joints
+    auto* r = LinkJoint("Weapon_R");
+    if (g_nockHost.get() != l || (g_nockNode && (!model || g_nockModel != model))) {
         if (g_nockNode && g_nockHost) g_nockHost->DetachChild(g_nockNode.get());
         g_nockNode.reset();
-        g_nockHost = g_link.root;
+        g_nockHost.reset(l);
     }
-    auto* l = LinkJoint("Weapon_L");
-    auto* r = LinkJoint("Weapon_R");
     if (!model || !g_nockHost || !l || !r) return;
+    bool fresh = false;
+    // 2026-11-28: a copy of Skyrim's ammo NIF here was attached, counted as drawn (1 of 7 shapes) and still never
+    // seen in game over four rounds; the remake's own arrow (nocked_arrow.nif, written like the tools that do show:
+    // nock at the origin, tip along -Y, Link's units) is used when the table has it, Skyrim's ammo model otherwise
+    const bool oot = !g_nockedArrowNif.empty();
+    if (!g_nockNode && oot) {
+        auto* m = LoadModelCopy(g_nockedArrowNif.c_str());
+        if (!m) return;
+        g_nockHost->AttachChild(m, true);
+        g_nockNode.reset(m);
+        g_nockModel = model;
+        fresh = true;
+        spdlog::info("item models: nocked arrow = the remake's ({}), on Weapon_L", g_nockedArrowNif);
+    }
     if (!g_nockNode) {
         // only the arrow itself: Skyrim's ammo model's root is named "Arrow" (2026-11-27: looking it up found the
         // root, quiver and all); its single arrow is the shape "Arrow:0", the quiver of five is under "ArrowQuiver"
@@ -525,7 +853,8 @@ void UpdateNockedArrow(RE::PlayerCharacter* player, bool adult) {
         g_nockHost->AttachChild(m, true);
         g_nockNode.reset(m);
         g_nockModel = model;
-        spdlog::info("item models: nocked arrow from {} ({} quiver branch hidden)", model, hidden);
+        fresh = true;
+        spdlog::info("item models: nocked arrow from {} ({} quiver branch hidden), on Weapon_L", model, hidden);
     }
     // the arrow shape lies along -Y in the model (its node is turned half round): -Y toward the bow hand and past it
     RE::NiPoint3 y = l->world.translate - r->world.translate;
@@ -539,11 +868,16 @@ void UpdateNockedArrow(RE::PlayerCharacter* player, bool adult) {
     w.entry[0][0] = x.x; w.entry[1][0] = x.y; w.entry[2][0] = x.z;
     w.entry[0][1] = y.x; w.entry[1][1] = y.y; w.entry[2][1] = y.z;
     w.entry[0][2] = z.x; w.entry[1][2] = z.y; w.entry[2][2] = z.z;
-    g_nockNode->local.translate = WorldToRoot(l->world.translate);
-    g_nockNode->local.rotate = g_link.root->world.rotate.Transpose() * w;
-    g_nockNode->local.scale = 1.0f / (g_link.root->world.scale > 1e-4f ? g_link.root->world.scale : 1.0f);  // Skyrim size
+    const float hs = l->world.scale > 1e-4f ? l->world.scale : 1.0f;
+    g_nockNode->local.translate = RE::NiPoint3{};  // the nock at the drawing hand
+    g_nockNode->local.rotate = l->world.rotate.Transpose() * w;
+    g_nockNode->local.scale = oot ? 1.0f : 1.0f / hs;  // the remake's arrow in Link's units; Skyrim's at its own size
     RE::NiUpdateData u{};
     g_nockNode->Update(u);
+    if (fresh) {
+        static int logged = 0;
+        if (logged++ < 3) LogModelState("item models: nocked arrow", g_nockNode.get(), l->world.translate);
+    }
 }
 
 // A copy of the ammo's model on each of our arrows in flight (itemtools::ArrowsInFlight), under Link's root like the
@@ -605,6 +939,11 @@ void UpdateFlyingArrows() {
         n->SetAppCulled(false);
         RE::NiUpdateData u{};
         n->Update(u);
+        static int logged = 0;
+        if (logged < 3) {
+            ++logged;
+            LogModelState("item models: arrow in flight", n, a.pos);
+        }
     }
     for (std::size_t i = 0; i < g_flightArrows.size(); ++i) {
         if (!used[i] && g_flightArrows[i].node) g_flightArrows[i].node->SetAppCulled(true);
@@ -634,7 +973,8 @@ struct WorldPool {
 };
 WorldPool g_boomPool, g_seedPool;
 
-void ShowWorld(WorldPool& pool, const char* table, const std::vector<std::pair<RE::NiPoint3, RE::NiMatrix3>>& at) {
+void ShowWorld(WorldPool& pool, const char* table, const std::vector<std::pair<RE::NiPoint3, RE::NiMatrix3>>& at,
+               float scale = 1.0f) {
     if (pool.host.get() != g_link.root.get()) {
         for (auto& n : pool.nodes) {
             if (n && pool.host) pool.host->DetachChild(n.get());
@@ -658,7 +998,7 @@ void ShowWorld(WorldPool& pool, const char* table, const std::vector<std::pair<R
         }
         n->local.translate = WorldToRoot(at[i].first);
         n->local.rotate = g_link.root->world.rotate.Transpose() * at[i].second;
-        n->local.scale = 1.0f;
+        n->local.scale = scale;
         n->SetAppCulled(false);
         RE::NiUpdateData u{};
         n->Update(u);
@@ -680,7 +1020,119 @@ void UpdateChildFlight() {
     }
     for (const auto& sd : itemtools::Seeds()) seeds.emplace_back(sd.pos, RE::NiMatrix3{});
     ShowWorld(g_boomPool, "boomerang", boom);
-    ShowWorld(g_seedPool, "dekuseed", seeds);
+    ShowWorld(g_seedPool, "dekuseed", seeds, 1.2f);  // a little over the remake's 0.11 m (2.5x was "too big")
+}
+
+// The slingshot's band (user, 2026-11-28: "does the slingshots band get stretched when link pulls on it"): the model
+// is skinned to the remake's band bones (tools/export_sling_nif.py, Sling_*). Every frame the bones go back to their
+// rest pose; while child Link draws (itemtools::SlingAnim 1) the pouch (Sling_Ph_Belt) eases onto his drawing hand
+// (Weapon_L) over the raise, each side's string bones (Ph_Belt_1 -> Ph_String_1/2/3) are spaced evenly from the
+// pouch back to the fork tip (Ph_String_3's rest place), and the seed in the pouch shows. On the shot it snaps back.
+struct SlingBones {
+    RE::NiNode* model = nullptr;  // the attached copy these were found in
+    bool ok = false;
+    RE::NiAVObject* belt = nullptr;
+    RE::NiAVObject* side[2][4]{};  // per side: Ph_Belt_1, Ph_String_1, _2, _3
+    RE::NiAVObject* seedShape = nullptr;
+    std::vector<std::pair<RE::NiAVObject*, RE::NiTransform>> rest;
+} g_sling;
+
+void SetWorldPos(RE::NiAVObject* o, const RE::NiPoint3& at) {
+    auto* par = o->parent;
+    if (!par) return;
+    const float s = par->world.scale > 1e-4f ? par->world.scale : 1.0f;
+    o->local.translate = (par->world.rotate.Transpose() * (at - par->world.translate)) / s;
+    RE::NiUpdateData u{};
+    o->Update(u);
+}
+
+void SlingBand() {
+    auto it = g_table.find("slingshot");
+    auto* model = (it != g_table.end() && !it->second.empty()) ? it->second.front().node.get() : nullptr;
+    if (!model) {
+        g_sling = {};
+        return;
+    }
+    if (g_sling.model != model) {
+        g_sling = {};
+        g_sling.model = model;
+        auto find = [&](const char* n) { return model->GetObjectByName(n); };
+        g_sling.belt = find("Sling_Ph_Belt");
+        const char* names[2][4] = {{"Sling_Ph_Belt_1_L", "Sling_Ph_String_1_L", "Sling_Ph_String_2_L", "Sling_Ph_String_3_L"},
+                                   {"Sling_Ph_Belt_1_R", "Sling_Ph_String_1_R", "Sling_Ph_String_2_R", "Sling_Ph_String_3_R"}};
+        bool all = g_sling.belt != nullptr;
+        for (int s = 0; s < 2; ++s) {
+            for (int k = 0; k < 4; ++k) {
+                g_sling.side[s][k] = find(names[s][k]);
+                all = all && g_sling.side[s][k];
+            }
+        }
+        g_sling.seedShape = find("OoT_slingshot_DekuSeed_Bullet");
+        g_sling.ok = all;
+        if (all) {
+            g_sling.rest.emplace_back(g_sling.belt, g_sling.belt->local);
+            for (auto& sd : g_sling.side) {
+                for (auto* b : sd) g_sling.rest.emplace_back(b, b->local);
+            }
+        }
+        spdlog::info("item models: slingshot band {}", all ? "bones found" : "bones missing (the plain slingshot.nif?)");
+    }
+    if (!g_sling.ok) return;
+    float t = 0.0f;
+    const int phase = itemtools::SlingAnim(t);
+    if (g_sling.seedShape) g_sling.seedShape->SetAppCulled(phase != 1);
+    for (auto& [b, tr] : g_sling.rest) b->local = tr;
+    RE::NiUpdateData u{};
+    model->Update(u);
+    auto* hand = LinkJoint("Weapon_L");
+    if (phase != 1 || !hand) return;
+    float k = std::clamp(t / 0.45f, 0.0f, 1.0f);  // pulled back over the raise (Sling_Attack_Charge_St, 16 frames)
+    k = k * k * (3.0f - 2.0f * k);
+    const RE::NiPoint3 beltRest = g_sling.belt->world.translate;
+    RE::NiPoint3 tip[2], belt1Rest[2];
+    for (int s = 0; s < 2; ++s) {
+        tip[s] = g_sling.side[s][3]->world.translate;
+        belt1Rest[s] = g_sling.side[s][0]->world.translate;
+    }
+    const RE::NiPoint3 delta = (hand->world.translate - beltRest) * k;
+    SetWorldPos(g_sling.belt, beltRest + delta);
+    for (int s = 0; s < 2; ++s) {
+        const RE::NiPoint3 b1 = belt1Rest[s] + delta;
+        SetWorldPos(g_sling.side[s][0], b1);
+        for (int j = 1; j <= 3; ++j) SetWorldPos(g_sling.side[s][j], b1 + (tip[s] - b1) * (static_cast<float>(j) / 3.0f));
+    }
+}
+
+// Everything the item code has attached to Link's model, detached and forgotten (the other session's age swap calls it
+// before the old model goes, 2026-11-27). Each part re-attaches by itself to the new model on its next Update.
+void DropAll() {
+    g_sling = {};  // its bones go with the slingshot copy
+    for (auto& [name, list] : g_table) {
+        for (auto& p : list) Detach(p);
+    }
+    for (auto& v : g_bombVisuals) DropBombVisual(v);
+    g_bombVisuals.clear();
+    g_bombHost.reset();
+    for (auto& f : g_hookFired) Detach(f);
+    DropHookNodes();
+    g_hookHost.reset();
+    if (g_nockNode && g_nockHost) g_nockHost->DetachChild(g_nockNode.get());
+    g_nockNode.reset();
+    g_nockHost.reset();
+    for (auto& f : g_flightArrows) {
+        if (f.node && g_flightHost) g_flightHost->DetachChild(f.node.get());
+    }
+    g_flightArrows.clear();
+    g_flightHost.reset();
+    for (auto* pool : {&g_boomPool, &g_seedPool}) {
+        for (auto& n : pool->nodes) {
+            if (n && pool->host) pool->host->DetachChild(n.get());
+        }
+        pool->nodes.clear();
+        pool->host.reset();
+    }
+    itemget::DropHeld();
+    spdlog::info("item models: everything on Link's model dropped");
 }
 
 void Update(RE::PlayerCharacter* player) {
@@ -689,6 +1141,7 @@ void Update(RE::PlayerCharacter* player) {
     const bool adult = !g_linkChild;
     const int hook = adult ? itemtools::HookShown() : 0;
     ShowSet("hammer", adult && itemtools::HammerActive());
+    sneak::Crouch();  // the sneak crouch first: the hammer's arm IK and the held items then follow the lowered body
     AimHammer();
     UpdateNockedArrow(player, adult);
     UpdateFlyingArrows();
@@ -705,6 +1158,14 @@ void Update(RE::PlayerCharacter* player) {
     ShowSet("slingshot", child && itemtools::SlingShown());
     ShowSet("boomerang", child && itemtools::BoomerangInHand());
     ShowSet("dekustick", child && itemtools::StickHeld());
+    // the ocarina in his hands while it is out (user, 2026-11-29: "will the ocarina appear in links hands in skyrim when
+    // i press the dpad button? last time it wasnt"): the Ocarina of Time once OoT's d-pad holds it, else the Fairy
+    // Ocarina; OoT's own playing pose holds it up to his mouth
+    const bool ocarina = ootocarina::InHands();
+    const bool time = itemmenu::Ocarina() == 2;
+    ShowSet("ocarina_time", ocarina && time);
+    ShowSet("ocarina_fairy", ocarina && !time);
+    SlingBand();
     UpdateChildFlight();
     itemget::UpdateHeld();
 }

@@ -1,0 +1,37 @@
+// Navi's hints for Dawnguard (Dawnguard.esm). Without Dawnguard these hints just never show.
+// See 00_General.json for the format and docs/NAVI.md for the details.
+{
+  "hints": [
+    { "id": "dg.fort", "location": ["Dawnguard.esm|0x004C1F", "Dawnguard.esm|0x0128FE"], "alert": true, "voice": "Attention",  // Dayspring Canyon / Fort Dawnguard
+      "text": ["Fort Dawnguard! Isran is rebuilding the old vampire hunters here. Crossbows... those look strong!"] },
+    { "id": "dg.dimhollow", "location": "Dawnguard.esm|0x004EE8", "voice": "Notice",  // Dimhollow Crypt
+      "text": ["Dimhollow Crypt... Vampires are searching for something down here. Stay on guard, Link!"] },
+    { "id": "dg.volkihar", "location": ["Dawnguard.esm|0x004C20", "Dawnguard.esm|0x00357E"], "alert": true, "voice": "Think",  // Castle Volkihar
+      "text": ["Castle Volkihar... Lord Harkon's vampire court lives here. Careful what you say, Link!"] },
+    { "id": "dg.soulcairn", "location": "Dawnguard.esm|0x003B8F", "alert": true, "voice": "SurpriseS",  // Soul Cairn
+      "text": [
+        "The Soul Cairn! This is where trapped souls end up... Your health and magic won't come back as easily here.",
+        "Find the Keepers' boneyard... and look for Serana's mother, Valerica!"
+      ] },
+    { "id": "dg.forgottenvale", "location": "Dawnguard.esm|0x00A87C", "alert": true, "voice": "SurpriseS",  // Forgotten Vale
+      "text": ["The Forgotten Vale! Look for the wayshrines and the Snow Elves' Priest of Auri-El."] },
+    { "id": "dg.darkfall", "location": "Dawnguard.esm|0x00A87A", "voice": "Notice",  // Darkfall Cave
+      "text": ["Darkfall Cave leads to the Forgotten Vale. Follow the water deeper in!"] },
+    { "id": "dg.redwater", "location": "Dawnguard.esm|0x004D6F", "voice": "Notice",  // Redwater Den
+      "text": ["Redwater Den... People come here for skooma, but there's something worse in the back. Vampires!"] },
+    { "id": "dg.arkngthamz", "location": "Dawnguard.esm|0x004D6D", "voice": "Notice",  // Arkngthamz
+      "text": ["Arkngthamz! A Dwemer ruin full of Falmer. Katria's ghost might have a word for you..."] },
+    { "id": "dg.q.dawnguard", "quest": "Dawnguard.esm|0x00D06C", "voice": "TalkToLink",  // Dawnguard
+      "text": ["They say Isran is gathering vampire hunters at Fort Dawnguard, in Dayspring Canyon near Riften!"] },
+    { "id": "dg.q.awakening", "quest": "Dawnguard.esm|0x00352A", "voice": "TalkToLink",  // DLC1VQ01 Awakening
+      "text": ["The vampires want something in Dimhollow Crypt, east of Dawnstar. Let's find out what!"] },
+    { "id": "dg.q.bloodline", "quest": "Dawnguard.esm|0x002F65", "voice": "Think",  // DLC1VQ02 Bloodline
+      "text": ["Take Serana home to Castle Volkihar. It's on an island west of Solitude... cold water!"] },
+    { "id": "dg.q.neworder", "quest": "Dawnguard.esm|0x004E24", "voice": "TalkToLink",  // DLC1HunterBaseIntro A New Order
+      "text": ["Isran wants old friends back for the Dawnguard: Sorine Jurard and Gunmar. Let's go find them!"] },
+    { "id": "dg.q.chalice", "quest": "Dawnguard.esm|0x00594C", "voice": "TalkToLink",  // DLC1VampireBaseIntro The Bloodstone Chalice
+      "text": ["Garan Marethi needs the Bloodstone Chalice filled... at Redwater Spring, in Redwater Den."] },
+    { "id": "dg.q.prophet", "quest": ["Dawnguard.esm|0x0098CB", "Dawnguard.esm|0x004C3D"], "voice": "Think",  // DLC1VQ03 Prophet
+      "text": ["We need a Moth Priest to read the Elder Scroll. Someone saw one near Dragon Bridge!"] }
+  ]
+}

@@ -129,6 +129,12 @@ RE::NiPointer<RE::NiNode> g_held;
 RE::FormID g_heldItem = 0;
 RE::NiPointer<RE::NiNode> g_heldHost;  // kept alive: the old root may go when the model is rebuilt (age switch)
 
+void DropHeld() {
+    if (g_held && g_heldHost) g_heldHost->DetachChild(g_held.get());
+    g_held.reset();
+    g_heldHost.reset();
+}
+
 void UpdateHeld() {
     const bool show = g_active.load() && Elapsed() > 0.35f;
     if (g_heldHost.get() != g_link.root.get() || (g_held && (!show || g_heldItem != g_item))) {

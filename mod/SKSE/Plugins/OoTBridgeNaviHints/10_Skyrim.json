@@ -1,0 +1,185 @@
+// Navi's hints for vanilla Skyrim (Skyrim.esm): holds, cities and notable places (quests: 15_SkyrimQuests.json).
+// Places are named by "Skyrim.esm|0x......" (the form ID inside Skyrim.esm, so load order doesn't matter); the comment
+// beside each says which place it is. You can also write a place's in-game name, e.g. "location": "Riverwood".
+// A location also covers everything inside it: a hint for Whiterun also shows in Dragonsreach, just after
+// Dragonsreach's own. Hold hints have a low priority so the hints for the town, dungeon or quest come first.
+// See 00_General.json for the format and docs/NAVI.md for the details.
+{
+  "hints": [
+    // ---- the holds (anywhere inside them) ----------------------------------------------------------------------
+    { "id": "hold.whiterun", "location": "Skyrim.esm|0x016772", "priority": -450, "voice": "TalkToLink",  // Whiterun Hold
+      "text": ["We're in Whiterun Hold! Wide plains and giants... Whiterun city is right in the middle, on that hill."] },
+    { "id": "hold.haafingar", "location": "Skyrim.esm|0x016770", "priority": -450, "voice": "TalkToLink",  // Haafingar
+      "text": ["This is Haafingar. Solitude, the capital of Skyrim, is built on the great arch to the north!"] },
+    { "id": "hold.falkreath", "location": "Skyrim.esm|0x01676F", "priority": -450, "voice": "TalkToLink",  // Falkreath Hold
+      "text": ["Falkreath Hold... So many trees! It's almost like the Lost Woods. The town of Falkreath has a big graveyard."] },
+    { "id": "hold.hjaalmarch", "location": "Skyrim.esm|0x01676E", "priority": -450, "voice": "TalkToLink",  // Hjaalmarch
+      "text": ["Hjaalmarch is full of marshes and fog. Morthal is the only town. Watch your step in the swamp!"] },
+    { "id": "hold.pale", "location": "Skyrim.esm|0x01676D", "priority": -450, "voice": "TalkToLink",  // the Pale
+      "text": ["The Pale... It's cold and snowy. Dawnstar is up on the northern coast."] },
+    { "id": "hold.rift", "location": "Skyrim.esm|0x01676C", "priority": -450, "voice": "TalkToLink",  // the Rift
+      "text": ["The Rift is all golden autumn forests. Riften is on the lake in the south-east... It has a lot of thieves!"] },
+    { "id": "hold.winterhold", "location": "Skyrim.esm|0x01676B", "priority": -450, "voice": "TalkToLink",  // Winterhold
+      "text": ["Winterhold is the coldest place I've seen! The College of mages stands on the cliff by the town."] },
+    { "id": "hold.eastmarch", "location": "Skyrim.esm|0x01676A", "priority": -450, "voice": "TalkToLink",  // Eastmarch
+      "text": ["Eastmarch has hot springs in the south and snow in the north. Windhelm is Ulfric Stormcloak's city!"] },
+    { "id": "hold.reach", "location": "Skyrim.esm|0x016769", "priority": -450, "voice": "TalkToLink",  // the Reach
+      "text": ["The Reach is all cliffs and canyons. The Forsworn hide here... Markarth is carved right into the mountain!"] },
+
+    // ---- cities and towns --------------------------------------------------------------------------------------
+    { "id": "town.whiterun", "location": "Skyrim.esm|0x018A56", "alert": true, "voice": "Attention",  // Whiterun
+      "text": [
+        "Whiterun! The Jarl lives up in Dragonsreach at the top of the hill. The Companions' hall, Jorrvaskr, is nearby.",
+        "There's a smith called Adrianne by the gate and a big golden tree, the Gildergreen, up by the temple!"
+      ] },
+    { "id": "town.riverwood", "location": "Skyrim.esm|0x013163", "alert": true, "voice": "Attention",  // Riverwood
+      "text": [
+        "Riverwood! It's a quiet little village. The Sleeping Giant Inn and the Riverwood Trader are here.",
+        "See that old barrow up on the mountain? That's Bleak Falls Barrow..."
+      ] },
+    { "id": "town.helgen", "location": "Skyrim.esm|0x018A4A", "voice": "Attention",  // Helgen
+      "text": ["Helgen... The dragon burned it all down. Let's get out of here!"] },
+    { "id": "town.solitude", "location": "Skyrim.esm|0x018A5A", "alert": true, "voice": "Attention",  // Solitude
+      "text": [
+        "Solitude, the capital! The Blue Palace is the Jarl's home, and the Bards College is here too.",
+        "General Tullius leads the Imperial Legion from Castle Dour."
+      ] },
+    { "id": "town.windhelm", "location": "Skyrim.esm|0x018A57", "alert": true, "voice": "Attention",  // Windhelm
+      "text": [
+        "Windhelm, the oldest city in Skyrim. Ulfric Stormcloak rules from the Palace of the Kings.",
+        "The docks are outside the city gate... Ships leave from there."
+      ] },
+    { "id": "town.riften", "location": "Skyrim.esm|0x018A58", "alert": true, "voice": "Attention",  // Riften
+      "text": [
+        "Riften! Keep an eye on your rupees... er, septims! The Thieves Guild hides under the city, in the Ratway.",
+        "The Black-Briar family runs a lot of things here. Be careful who you trust!"
+      ] },
+    { "id": "town.markarth", "location": "Skyrim.esm|0x018A59", "alert": true, "voice": "Attention",  // Markarth
+      "text": [
+        "Markarth is built inside old Dwemer stone! Understone Keep was a Dwemer city once.",
+        "Something isn't right here... People whisper about the Silver-Bloods and Cidhna Mine."
+      ] },
+    { "id": "town.winterhold", "location": "Skyrim.esm|0x018A51", "voice": "TalkToLink",  // Winterhold
+      "text": ["Most of Winterhold fell into the sea a long time ago... The College of Winterhold is across the bridge."] },
+    { "id": "town.college", "location": "Skyrim.esm|0x076F3A", "alert": true, "voice": "Attention",  // Winterhold College
+      "text": [
+        "The College of Winterhold! Mages study magic here. Talk to Tolfdir if you want to learn.",
+        "Urag gro-Shub keeps the library, the Arcanaeum. He knows a lot about old books... even Elder Scrolls!"
+      ] },
+    { "id": "town.dawnstar", "location": "Skyrim.esm|0x018A50", "voice": "TalkToLink",  // Dawnstar
+      "text": ["Dawnstar! People here are having terrible nightmares... Maybe someone at the inn knows why."] },
+    { "id": "town.morthal", "location": "Skyrim.esm|0x018A53", "voice": "TalkToLink",  // Morthal
+      "text": ["Morthal is foggy and spooky... Jarl Idgrod sees visions. Ustengrav is out in the marshes to the north-west."] },
+    { "id": "town.falkreath", "location": "Skyrim.esm|0x018A49", "voice": "TalkToLink",  // Falkreath
+      "text": ["Falkreath has more graves than houses! The Jarl's hall is on the main road."] },
+    { "id": "town.ivarstead", "location": "Skyrim.esm|0x018A4B", "voice": "TalkToLink",  // Ivarstead
+      "text": ["Ivarstead sits at the foot of the Throat of the World. The 7,000 Steps up to High Hrothgar start here!"] },
+    { "id": "town.dragonbridge", "location": "Skyrim.esm|0x018A46", "voice": "TalkToLink",  // Dragon Bridge
+      "text": ["Look at that bridge! The dragon heads carved on it are older than the Empire."] },
+    { "id": "town.rorikstead", "location": "Skyrim.esm|0x018A47", "voice": "TalkToLink",  // Rorikstead
+      "text": ["Rorikstead is a farming village. The soil here is surprisingly good for Skyrim!"] },
+    { "id": "town.kynesgrove", "location": "Skyrim.esm|0x018A4E", "voice": "TalkToLink",  // Kynesgrove
+      "text": ["Kynesgrove... There's an old dragon burial mound on the hill above the village."] },
+    { "id": "town.darkwater", "location": "Skyrim.esm|0x018A4D", "voice": "TalkToLink",  // Darkwater Crossing
+      "text": ["Darkwater Crossing is a little mining camp. The miners might have work for you."] },
+
+    // ---- inside the cities -------------------------------------------------------------------------------------
+    { "id": "place.dragonsreach", "location": "Skyrim.esm|0x01F871", "voice": "TalkToLink",  // Dragonsreach
+      "text": ["Dragonsreach! It was built to hold a captured dragon once. The court wizard Farengar has his lab here."] },
+    { "id": "place.jorrvaskr", "location": "Skyrim.esm|0x01F877", "voice": "TalkToLink",  // Jorrvaskr
+      "text": ["Jorrvaskr, the Companions' hall! Talk to Kodlak Whitemane if you want to join them."] },
+    { "id": "place.kynareth", "location": "Skyrim.esm|0x01F87D", "voice": "Ease",  // Temple of Kynareth (Whiterun)
+      "text": ["The Temple of Kynareth. Danica heals the sick here... She's worried about the Gildergreen."] },
+    { "id": "place.sleepinggiant", "location": "Skyrim.esm|0x01CB8C", "voice": "TalkToLink",  // Sleeping Giant Inn
+      "text": ["The Sleeping Giant Inn. Delphine runs it... I have a feeling she's more than an innkeeper."] },
+    { "id": "place.ratway", "location": "Skyrim.esm|0x03B871", "voice": "Notice",  // Riften Ratway
+      "text": ["The Ratway... It's dark and smelly down here. The Ragged Flagon is somewhere ahead. Watch for thugs!"] },
+    { "id": "place.raggedflagon", "location": "Skyrim.esm|0x02264A", "voice": "TalkToLink",  // The Ragged Flagon
+      "text": ["The Ragged Flagon. This is where the Thieves Guild drinks. Brynjolf will want to talk to you."] },
+    { "id": "place.thievesguild", "location": "Skyrim.esm|0x022650", "voice": "TalkToLink",  // Thieves Guild Headquarters
+      "text": ["The Thieves Guild's Cistern! They have a lot of rules. Don't steal from each other!"] },
+    { "id": "place.cidhna", "location": "Skyrim.esm|0x018C91", "voice": "Think",  // Cidhna Mine
+      "text": ["Cidhna Mine is a prison... Nobody leaves unless the Silver-Bloods want them to. Talk to the prisoners."] },
+    { "id": "place.bluepalace", "location": "Skyrim.esm|0x020086", "voice": "TalkToLink",  // The Blue Palace
+      "text": ["The Blue Palace! Jarl Elisif lives here. There's a wing nobody uses anymore... I wonder why."] },
+
+    // ---- notable places ----------------------------------------------------------------------------------------
+    { "id": "place.bleakfalls", "location": "Skyrim.esm|0x018EE9", "alert": true, "voice": "Attention",  // Bleak Falls Barrow
+      "text": [
+        "Bleak Falls Barrow! Bandits got here first, but the draugr are deeper inside.",
+        "Look at the pillars by the gate puzzle... and the golden claw! Its palm shows the symbols that open the big door."
+      ] },
+    { "id": "place.embershard", "location": "Skyrim.esm|0x0B712C", "voice": "Notice",  // Embershard Mine
+      "text": ["Embershard Mine is full of bandits. There's a forge and ore inside, if you can get past them!"] },
+    { "id": "place.watchtower", "location": "Skyrim.esm|0x0D9079", "voice": "Attention",  // Western Watchtower
+      "text": ["The Western Watchtower! If a dragon attacks, stay near the tower and shoot when it flies close."] },
+    { "id": "place.highhrothgar", "location": "Skyrim.esm|0x018E34", "alert": true, "voice": "Attention",  // High Hrothgar
+      "text": [
+        "High Hrothgar! The Greybeards live here. They speak with the Voice... Their whisper can shake the mountain!",
+        "Listen to Arngeir. He'll teach you the Way of the Voice."
+      ] },
+    { "id": "place.throat", "location": ["Skyrim.esm|0x0192BB", "Skyrim.esm|0x04378B"], "voice": "Attention",  // Throat of the World
+      "text": ["The top of the world! It's so high up... The Greybeards' master, Paarthurnax, lives up here."] },
+    { "id": "place.ustengrav", "location": "Skyrim.esm|0x0192BF", "voice": "Notice",  // Ustengrav
+      "text": [
+        "Ustengrav is huge! The Horn of Jurgen Windcaller is kept at the very bottom.",
+        "At the three gates, use Whirlwind Sprint once the stones light up!"
+      ] },
+    { "id": "place.skyhaven", "location": "Skyrim.esm|0x018E42", "voice": "Discover",  // Sky Haven Temple
+      "text": ["Sky Haven Temple! The Blades hid here long ago. Alduin's Wall tells an old story about how he was defeated."] },
+    { "id": "place.karthspire", "location": "Skyrim.esm|0x01925F", "voice": "Notice",  // Karthspire
+      "text": ["Karthspire... The Forsworn are camping here, but the Blades' temple is hidden in the cliffs behind them!"] },
+    { "id": "place.thalmor", "location": "Skyrim.esm|0x018C92", "voice": "Think",  // Thalmor Embassy
+      "text": ["The Thalmor Embassy... Stay quiet, Link. If anyone sees you sneaking, it's all over!"] },
+    { "id": "place.blackreach", "location": "Skyrim.esm|0x018EE8", "alert": true, "voice": "SurpriseS",  // Blackreach
+      "text": [
+        "Wow... Blackreach! A whole city underground with glowing mushrooms. It's beautiful!",
+        "The Tower of Mzark is where you can read an Elder Scroll's place in the stars. Watch out for Falmer!"
+      ] },
+    { "id": "place.alftand", "location": "Skyrim.esm|0x018EE1", "voice": "Notice",  // Alftand
+      "text": ["Alftand is buried in the glacier. An explorer's team went in first... I don't think they're doing well."] },
+    { "id": "place.mzark", "location": "Skyrim.esm|0x02D51D", "voice": "Discover",  // Tower of Mzark
+      "text": ["The Tower of Mzark! The Dwemer machine here can show where to read the Elder Scroll. Try the buttons!"] },
+    { "id": "place.labyrinthian", "location": "Skyrim.esm|0x019262", "voice": "Notice",  // Labyrinthian
+      "text": ["Labyrinthian... An ancient Nord city. It's dangerous, Link. A Dragon Priest is buried deep inside."] },
+    { "id": "place.skuldafn", "location": "Skyrim.esm|0x0192AB", "voice": "Attention",  // Skuldafn
+      "text": ["Skuldafn! Alduin's portal to Sovngarde is at the top. You'll need the Dragon Priest's staff to open it."] },
+    { "id": "place.sovngarde", "location": "Skyrim.esm|0x0192B2", "alert": true, "voice": "SurpriseS",  // Sovngarde
+      "text": ["This is Sovngarde, the Nord heaven... The heroes of old are waiting in the Hall of Valor. Go find Tsun!"] },
+    { "id": "place.ysgramor", "location": "Skyrim.esm|0x019265", "voice": "Notice",  // Ysgramor's Tomb
+      "text": ["Ysgramor's Tomb. The Companions' founder rests here. Spirits of old warriors guard it."] },
+    { "id": "place.saarthal", "location": "Skyrim.esm|0x019299", "voice": "Notice",  // Saarthal
+      "text": ["Saarthal is one of the oldest cities in Skyrim. The College is digging here... I sense powerful magic!"] },
+    { "id": "place.korvanjund", "location": "Skyrim.esm|0x019261", "voice": "Notice",  // Korvanjund
+      "text": ["Korvanjund... The Jagged Crown is said to be buried here."] },
+    { "id": "place.forelhost", "location": "Skyrim.esm|0x01917A", "voice": "Notice",  // Forelhost
+      "text": ["Forelhost! The Dragon Priest Rahgot's followers poisoned themselves here rather than surrender. Creepy..."] },
+    { "id": "place.shroudhearth", "location": "Skyrim.esm|0x06CCC6", "voice": "Notice",  // Shroud Hearth Barrow
+      "text": ["Shroud Hearth Barrow... Wilhelm in Ivarstead says it's haunted. Look for a puzzle with stone faces!"] },
+    { "id": "place.fellglow", "location": "Skyrim.esm|0x019177", "voice": "Notice",  // Fellglow Keep
+      "text": ["Fellglow Keep is full of mages and vampires! Be careful in the cells downstairs."] },
+    { "id": "place.vigilant", "location": "Skyrim.esm|0x0C342D", "voice": "TalkToLink",  // Hall of the Vigilant
+      "text": ["The Hall of the Vigilant. The Vigilants of Stendarr hunt Daedra worshippers and vampires."] },
+    { "id": "place.dagonshrine", "location": "Skyrim.esm|0x0240E6", "voice": "Think",  // Shrine of Mehrunes Dagon
+      "text": ["The Shrine of Mehrunes Dagon... I don't like this place, Link. Daedric princes never play fair!"] },
+    { "id": "place.eldergleam", "location": "Skyrim.esm|0x0192AC", "voice": "SurpriseS",  // Eldergleam Sanctuary
+      "text": ["The Eldergleam! It's like the Great Deku Tree... Please don't hurt it, Link."] },
+    { "id": "place.septimus", "location": "Skyrim.esm|0x02D51C", "voice": "Think",  // Septimus Signus's Outpost
+      "text": ["Septimus Signus lives in the ice... He talks about the Dwemer and their secrets. A lot."] },
+    { "id": "place.anthor", "location": "Skyrim.esm|0x01927F", "voice": "Attention",  // Mount Anthor
+      "text": ["Mount Anthor... A dragon lives on this peak. Get ready, Link!"] },
+    { "id": "place.bloatedman", "location": "Skyrim.esm|0x018EEF", "voice": "Notice",  // Bloated Man's Grotto
+      "text": ["Bloated Man's Grotto... I hear wolves. Something big is in here."] },
+    { "id": "place.valtheim", "location": "Skyrim.esm|0x0192C1", "voice": "Notice",  // Valtheim Keep
+      "text": ["Bandits at Valtheim Keep make travelers pay a toll to cross. Not today!"] },
+    { "id": "place.db", "location": ["Skyrim.esm|0x03444E", "Skyrim.esm|0x019429"], "voice": "Think",  // Dark Brotherhood Sanctuaries
+      "text": ["This is a Dark Brotherhood sanctuary... These people are assassins, Link. Be careful who you trust here."] },
+    { "id": "place.orcs", "location": ["Skyrim.esm|0x019282", "Skyrim.esm|0x01927C", "Skyrim.esm|0x019263", "Skyrim.esm|0x019171"],  // Orc strongholds
+      "voice": "Notice",
+      "text": ["An Orc stronghold. The chief decides who may enter. Orc smiths make really tough gear!"] },
+
+    // ---- quests: their stage-by-stage hints are in 15_SkyrimQuests.json; this one is for the place itself
+    { "id": "mq.bleakfalls.here", "quest": "Skyrim.esm|0x0D0800", "location": "Skyrim.esm|0x018EE9", "voice": "Notice",
+      "text": ["The Dragonstone should be in the deepest chamber, past the golden claw door. Read the claw's palm!"] }
+  ]
+}

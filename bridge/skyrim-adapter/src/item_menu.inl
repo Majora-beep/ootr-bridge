@@ -19,13 +19,26 @@ void ClearRt(const char* why);
 void RtDown(RE::PlayerCharacter* p);
 void RtUp(RE::PlayerCharacter* p);
 }
+// src/menu_ui.inl (2026-11-29, the remake-style redesign): the Items page's cells sit where the remake's do, so the
+// cursor is a cell index there, not a grid index; the drawing lives there too.
+namespace menuui {
+int CellCount();
+int CellSlot(const ootbridge::ItemsBlock& snap, int cell, int& potion);
+int CellOf(const ootbridge::ItemsBlock& snap, const char* value, int potionKind);
+int Step(int cur, int dx, int dy);
+}
+namespace itemmenu {
+void DrawItemsPage(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H);
+}
 
 namespace itemmenu {
 
 // The Business Scrub seed is on RT on the Skyrim side only (OoT's RT holds Empty meanwhile); scrub_shop.inl opens on RT.
 bool g_rtScrubSeed = false;
 bool RtIsScrubSeed() { return g_rtScrubSeed; }
-// The Ocarina, likewise Skyrim-side only (OoT's RT enum has none; the songs are played in Skyrim: ocarina.inl).
+// The Ocarina on Skyrim's RT: no longer offered (2026-11-28, user: "the ocarina shouldnt be in the items tab anymore, i
+// want it to be triggered the same way it is in oot"): OoT plays it from its own d-pad left and the song lock sends the
+// song's effect here (ocarina.inl PollOoTSong). Kept false; the RT path in item_tools.inl stays unreachable.
 bool g_rtOcarina = false;
 bool RtIsOcarina() { return g_rtOcarina; }
 using Microsoft::WRL::ComPtr;
@@ -120,6 +133,8 @@ void DrinkPotion(RE::PlayerCharacter* p) {
 }
 
 ootbridge::ItemsBlock* g_items = nullptr;
+bool g_itemsHasSongLock = false;  // the mapping reaches the song lock fields (a reader from 2026-11-28 on)
+bool g_itemsHasDpad = false;      // ...and the unlimited / boots / shortcut fields
 
 ootbridge::ItemsBlock* MapItems() {
     if (g_items) return g_items;
@@ -129,7 +144,17 @@ ootbridge::ItemsBlock* MapItems() {
     lastTry = now;
     HANDLE h = ::OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, ootbridge::kItemsMappingName);
     if (!h) return nullptr;
+    // an older reader's block is shorter (the fields appended on 2026-11-28 missing): the longest view that maps
     void* view = ::MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ootbridge::ItemsBlock));
+    g_itemsHasDpad = g_itemsHasSongLock = view != nullptr;
+    if (!view) {
+        view = ::MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, offsetof(ootbridge::ItemsBlock, shortcut1));
+        g_itemsHasSongLock = view != nullptr;
+    }
+    if (!view) view = ::MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, offsetof(ootbridge::ItemsBlock, songLock));
+    if (view && !g_itemsHasDpad) {
+        spdlog::info("item menu: an older reader's item block (song lock {}, unlimited / d-pad no)", g_itemsHasSongLock);
+    }
     if (!view) {
         ::CloseHandle(h);
         return nullptr;
@@ -236,6 +261,14 @@ bool OnInput(RE::InputEvent* e) {
 }
 
 // ---- main thread ----
+// The item the reader just put on OoT's RT (2026-11-29: a Deku Nut pressed 0.3 s after the pick still read as the
+// slingshot, the reader's item block catching up 0.3 s after its answer): trusted over the block for 1.5 s.
+std::string g_rtJustPut;
+Clock::time_point g_rtJustPutAt{};
+std::string_view RtJustPut() {
+    return Clock::now() - g_rtJustPutAt < std::chrono::milliseconds(1500) ? std::string_view(g_rtJustPut)
+                                                                          : std::string_view();
+}
 struct Pending {
     std::uint32_t seq = 0;
     Clock::time_point at{};
@@ -283,16 +316,14 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         } else if (!have) {
             spdlog::info("item menu: Back held, but the reader's item data isn't there");
             RE::SendHUDMessage::ShowHUDMessage("OoT Bridge: OoT's items aren't available (restart the reader)", nullptr, false);
+        } else if (menuui::CellCount() == 0) {
+            spdlog::info("item menu: Back held, but the menu art isn't there (SKSE\\Plugins\\OoTBridgeMenuUI.txt)");
+            RE::SendHUDMessage::ShowHUDMessage("OoT Bridge: the item menu's art is missing (run tools/make_oot_menu.py)",
+                                               nullptr, false);
         } else {
-            int c = 0;
-            for (std::uint32_t i = 0; i < snap.slotCount; ++i) {
-                if (std::strcmp(snap.slots[i].value, snap.rtValue) == 0 && snap.slots[i].value[0]) {
-                    c = static_cast<int>(i);
-                    break;
-                }
-            }
-            if (const int k = g_rtPotion.load()) c = static_cast<int>(snap.slotCount) + k - 1;
-            cursor = c;
+            // the cursor starts on the item on RT (a potion, the scrub seed, OoT's RT item), else the first cell
+            int c = menuui::CellOf(snap, g_rtScrubSeed ? "ScrubBusinessSeed" : snap.rtValue, g_rtPotion.load());
+            cursor = std::max(0, c);
             navX = navY = selects = closes = pageFlips = 0;
             page = 0;
             notice = 0;
@@ -315,10 +346,6 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         page = 1 - page.load();
         if (page.load() == 1) thuum::Refresh(player);
     }
-    const int cols = std::max<int>(1, snap.columns);
-    const int count = static_cast<int>(std::min<std::uint32_t>(snap.slotCount, ootbridge::kMaxItemSlots));
-    const int total = count + kPotionCells;  // OoT's cells, then Skyrim's potions
-    const int rows = (total + cols - 1) / cols;
     // d-pad steps, then the stick with OoT-like repeat (first step at once, then after 0.35 s every 0.12 s)
     int dx = navX.exchange(0), dy = navY.exchange(0);
     {
@@ -346,18 +373,14 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         return;
     }
     if (dx || dy) {
-        int c = cursor.load();
-        int x = c % cols, y = c / cols;
-        x = ((x + dx) % cols + cols) % cols;
-        y = ((y + dy) % rows + rows) % rows;
-        c = std::min(y * cols + x, total - 1);
-        cursor = c;
+        cursor = menuui::Step(cursor.load(), dx, dy);  // to the nearest cell that way, on the remake's layout
         notice = 0;
     }
     if (selects.exchange(0) > 0) {
-        const int c = std::clamp(cursor.load(), 0, total - 1);
-        if (c >= count) {  // a Skyrim potion
-            const int kind = c - count + 1;
+        int kind = 0;
+        const int c = menuui::CellSlot(snap, cursor.load(), kind);  // the catalogue slot in the cell, or a potion
+        if (c < 0 && !kind) return;  // an empty cell: nothing
+        if (kind) {  // a Skyrim potion
             if (PotionCount(kind) <= 0) {
                 notice = 4;
                 noticeUntilNs = now + 1500000000LL;
@@ -384,16 +407,8 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         } else if (!s.usable) {
             notice = s.ageBlocked == 2 ? 2 : 1;
             noticeUntilNs = now + 1500000000LL;
-        } else if (std::strcmp(s.value, "Ocarina") == 0) {
-            if (!g_rtOcarina) {
-                RequestEmptyRt("the Ocarina");
-                g_rtOcarina = true;
-                g_rtPotion = 0;
-                g_rtScrubSeed = false;
-                thuum::ClearRt("the Ocarina chosen");
-                spdlog::info("item menu: the Ocarina -> Skyrim's RT; OoT's RT emptied");
-            }
-            Close("item chosen");
+        } else if (std::strcmp(s.value, "Ocarina") == 0) {  // an older reader's catalogue: not for RT any more
+            Close("the Ocarina is OoT's d-pad left");
             return;
         } else if (std::strcmp(s.value, "ScrubBusinessSeed") == 0) {
             // the Business Scrub seed (2026-11-26): never put on OoT's RT (OoT would start its scrub event and
@@ -454,6 +469,27 @@ bool RequestAddCount(const char* stock, int delta) {
     return true;
 }
 
+// "equip <sword>" (the reader writes PlayerStatus.EquipWeapon if Link owns it; item_tools.inl BiggoronTick). The answer
+// comes back through AddCountAck like a count request (one request at a time either way).
+bool RequestEquip(const char* sword) {
+    auto* b = g_items;
+    if (!b || !sword) return false;
+    if (g_add.seq || (g_pending.seq && b->ackSeq.load() != g_pending.seq)) return false;
+    // requestValue holds 23 characters: "equip Weapon_Sword_Biggoron" (27) arrived cut short and was refused
+    // (2026-11-29), so the sword goes by its short name ("equip Biggoron"); the reader adds Weapon_Sword_ back
+    constexpr std::string_view kPrefix = "Weapon_Sword_";
+    std::string_view shortName = sword;
+    if (shortName.starts_with(kPrefix)) shortName.remove_prefix(kPrefix.size());
+    char req[sizeof(b->requestValue)]{};
+    std::snprintf(req, sizeof(req), "equip %.*s", static_cast<int>(shortName.size()), shortName.data());
+    std::memcpy(b->requestValue, req, sizeof(req));
+    const auto seq = b->requestSeq.load() + 1;
+    b->requestSeq.store(seq, std::memory_order_release);
+    g_add = {seq, Clock::now()};
+    spdlog::info("item menu: asking the reader to equip OoT's {} (request {})", sword, seq);
+    return true;
+}
+
 // 2 still pending, 1 done (newCount set), 0 refused, -1 failed or no answer in 3 s.
 int AddCountAck(int& newCount) {
     auto* b = g_items;
@@ -480,6 +516,39 @@ std::uint32_t LearnedSongs() {
     return static_cast<std::uint32_t>(snap.songsLo) | (static_cast<std::uint32_t>(snap.songsHi) << 8);
 }
 
+// The song lock (items.h, appended fields): the last song OoT played under it and its counter; false with an older
+// reader or while the reader hasn't found the lock's flags. ootSong is written before ootSongSeq, so a new seq comes
+// with its song.
+// The reader keeps OoT's ammo / magic / life full now (host flag kUnlimited).
+bool Unlimited() {
+    auto* b = g_items;
+    return b && g_itemsHasDpad && b->valid && b->unlimited != 0;
+}
+
+// Which ocarina Link has, for the d-pad (0 none, 1 Fairy Ocarina, 2 Ocarina of Time); -1 unknown.
+int Ocarina() {
+    auto* b = g_items;
+    if (!b || !g_itemsHasDpad || !b->valid || !b->shortcutsValid) return -1;
+    return b->ocarina;
+}
+
+// The boots OoT's d-pad down puts on (0 none, 1 Iron, 2 Hover); -1 with an older reader or before it knows.
+int DpadBoot() {
+    auto* b = g_items;
+    if (!b || !g_itemsHasDpad || !b->valid || !b->shortcutsValid) return -1;
+    return b->equipBoot;
+}
+
+bool OoTSong(std::uint8_t& seq, int& song, bool& lockOn) {
+    auto* b = g_items;
+    if (!b || !g_itemsHasSongLock || !b->valid || !b->songLockValid) return false;
+    seq = *reinterpret_cast<volatile const std::uint8_t*>(&b->ootSongSeq);
+    std::atomic_thread_fence(std::memory_order_acquire);
+    song = *reinterpret_cast<volatile const std::uint8_t*>(&b->ootSong);
+    lockOn = b->songLock != 0;
+    return true;
+}
+
 // The reader's answer to the last request (logged; a refusal is shown).
 void CheckAck() {
     auto* b = g_items;
@@ -487,6 +556,10 @@ void CheckAck() {
     if (b->ackSeq.load(std::memory_order_acquire) == g_pending.seq) {
         const int r = b->ackResult;
         spdlog::info("item menu: reader {} {} for RT", r == 1 ? "put" : r == 0 ? "refused" : "failed to write", g_pending.value);
+        if (r == 1 && g_pending.value.find(' ') == std::string::npos) {
+            g_rtJustPut = g_pending.value;
+            g_rtJustPutAt = Clock::now();
+        }
         if (r != 1) {
             RE::SendHUDMessage::ShowHUDMessage(r == 0 ? "OoT Bridge: OoT refused that item"
                                                       : "OoT Bridge: couldn't switch OoT's item (HOS_CONTROL_MEM=rw?)",
@@ -583,78 +656,12 @@ void DrawNumber(DirectX::SpriteBatch& batch, int n, float right, float bottom, f
 }
 
 void Draw(DirectX::SpriteBatch& batch, ID3D11Device* device, float W, float H) {
-    if (!open.load() || !LoadSprites(device)) return;
+    if (!open.load()) return;
     if (page.load() == 1) {
         thuum::Draw(batch, device, W, H);
         return;
     }
-    ootbridge::ItemsBlock snap{};
-    if (!Snapshot(snap)) return;
-    const int cols = std::max<int>(1, snap.columns);
-    const int count = static_cast<int>(std::min<std::uint32_t>(snap.slotCount, ootbridge::kMaxItemSlots));
-    const int total = count + kPotionCells;  // OoT's cells, then Skyrim's potions
-    const int rows = (total + cols - 1) / cols;
-    // 2026-11-27, user: "making that ui menu for gear we made a bit smaller and more compact" - cells 10% -> 6.8% of
-    // the screen height, tighter gaps and margins, text scaled down with them (kCell etc. are shared with the Thu'um page)
-    const float cell = H * kCell, gap = cell * kGap;
-    const float gridW = cols * cell + (cols - 1) * gap, gridH = rows * cell + (rows - 1) * gap;
-    const float k = H / 1440.0f * kTextScale;  // text sprites were made for a 1440p screen
-    const float padX = cell * kPadX, top = cell * kTop, bottom = cell * kBottom;
-    const float panelW = gridW + 2 * padX, panelH = gridH + top + bottom;
-    const float px = (W - panelW) * 0.5f, py = (H - panelH) * 0.45f;
-    // panel: dark, then a thin warm rim
-    Put(batch, g_spr.icons.Get(), Rect("ui white"), px - 3, py - 3, panelW + 6, panelH + 6, Tint(0.55f, 0.43f, 0.27f, 0.9f));
-    Put(batch, g_spr.icons.Get(), Rect("ui white"), px, py, panelW, panelH, Tint(0.06f, 0.045f, 0.03f, 0.88f));
-    Text(batch, "label #title", px + padX, py + top * 0.14f, k * 1.2f, DirectX::Colors::White);
-    const float gx = px + padX, gy = py + top;
-    const int cur = std::clamp(cursor.load(), 0, std::max(0, total - 1));
-    for (int i = 0; i < count; ++i) {
-        const auto& s = snap.slots[i];
-        const float x = gx + (i % cols) * (cell + gap), y = gy + (i / cols) * (cell + gap);
-        const bool onRt = s.value[0] && std::strcmp(s.value, snap.rtValue) == 0;
-        Put(batch, g_spr.icons.Get(), Rect(onRt ? "ui equipped" : "ui slot"), x, y, cell, cell, DirectX::Colors::White);
-        if (s.value[0] && s.owned) {
-            const auto col = s.usable ? DirectX::XMVECTORF32{{{1, 1, 1, 1}}} : Tint(0.45f, 0.45f, 0.45f, 0.55f);
-            Put(batch, g_spr.icons.Get(), Rect(std::string("icon ") + s.icon), x + cell * 0.06f, y + cell * 0.06f,
-                cell * 0.88f, cell * 0.88f, col);
-            if (s.count >= 0) DrawNumber(batch, s.count, x + cell * 0.96f, y + cell * 1.0f, k * 1.05f);
-        }
-        if (onRt) Text(batch, "label #rt", x + cell * 0.02f, y - cell * 0.02f, k * 0.9f, Tint(1.0f, 0.85f, 0.35f, 1.0f));
-        if (i == cur) Put(batch, g_spr.icons.Get(), Rect("ui cursor"), x - cell * 0.06f, y - cell * 0.06f, cell * 1.12f,
-                          cell * 1.12f, DirectX::Colors::White);
-    }
-    // Skyrim's potions, after OoT's cells
-    for (int j = 0; j < kPotionCells; ++j) {
-        const int i = count + j, kind = j + 1, n = PotionCount(kind);
-        const float x = gx + (i % cols) * (cell + gap), y = gy + (i / cols) * (cell + gap);
-        const bool onRt = g_rtPotion.load() == kind;
-        Put(batch, g_spr.icons.Get(), Rect(onRt ? "ui equipped" : "ui slot"), x, y, cell, cell, DirectX::Colors::White);
-        const auto col = n > 0 ? DirectX::XMVECTORF32{{{1, 1, 1, 1}}} : Tint(0.45f, 0.45f, 0.45f, 0.55f);
-        Put(batch, g_spr.icons.Get(), Rect(std::string("icon ") + kPotionIcon[kind]), x + cell * 0.06f, y + cell * 0.06f,
-            cell * 0.88f, cell * 0.88f, col);
-        DrawNumber(batch, n, x + cell * 0.96f, y + cell * 1.0f, k * 1.05f);
-        if (onRt) Text(batch, "label #rt", x + cell * 0.02f, y - cell * 0.02f, k * 0.9f, Tint(1.0f, 0.85f, 0.35f, 1.0f));
-        if (i == cur) Put(batch, g_spr.icons.Get(), Rect("ui cursor"), x - cell * 0.06f, y - cell * 0.06f, cell * 1.12f,
-                          cell * 1.12f, DirectX::Colors::White);
-    }
-    // bottom line: the item under the cursor (or why it can't be used), and the buttons
-    const float ty = gy + gridH + bottom * 0.12f;
-    const int note = notice.load();
-    static const ootbridge::ItemSlot kNone{};
-    const auto& s = cur < count ? snap.slots[cur] : kNone;
-    if (note && NowNsI() < noticeUntilNs.load()) {
-        static constexpr const char* kNotes[] = {"", "label #adult_only", "label #child_only", "label #not_owned",
-                                                 "label #no_potions"};
-        Text(batch, kNotes[std::clamp(note, 0, 4)], gx, ty, k, Tint(1.0f, 0.55f, 0.45f, 1.0f));
-    } else if (cur >= count) {
-        const int kind = cur - count + 1;
-        Text(batch, kPotionLabel[kind], gx, ty, k * 1.05f,
-             PotionCount(kind) > 0 ? DirectX::XMVECTORF32{{{1, 1, 1, 1}}} : Tint(0.6f, 0.6f, 0.6f, 1.0f));
-    } else if (s.value[0] && s.owned) {
-        Text(batch, std::string("label ") + s.name, gx, ty, k * 1.05f,
-             s.usable ? DirectX::XMVECTORF32{{{1, 1, 1, 1}}} : Tint(0.6f, 0.6f, 0.6f, 1.0f));
-    }
-    Text(batch, "label #hint", gx, ty + bottom * 0.45f, k * 0.95f, Tint(0.85f, 0.8f, 0.7f, 0.9f));
+    DrawItemsPage(batch, device, W, H);  // src/menu_ui.inl: the remake's Items screen (2026-11-29)
 }
 
 void DrawCallback(DirectX::SpriteBatch& batch, ID3D11Device* device, float width, float height) {

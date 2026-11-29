@@ -8,11 +8,20 @@ PyNifly's low-level API, every bone node keeping Navi's bind transform and name,
 local transform from her sampled OoT animations (tools/bake_navi_anims.py). Axes stay OoT's (Y up); lengths are
 Skyrim units (metres x 70).
 
-Shapes: body (her own geometry, light grey, lit by its emissive colour, which the plugin tints: pale blue idle,
-yellow on enemies, green on NPCs, like OoT), wings (her wing texture: iridescent colour from the _Emc map, cut-out from
-the albedo's alpha, alpha-blended), and a glow sprite (made here, no game data: additive radial falloff on a quad under
-node NaviHalo, which the plugin turns to the camera). The fur shell (Mt_Body_AlphaMask) is left out: without the
-remake's fur shader it draws as a second solid ball.
+Shapes: body (her own geometry, lit by its emissive colour, which the plugin tints: near white in the middle of her
+colour, like OoT's light ball), wings (her wing texture: iridescent colour from the _Emc map, cut-out from the albedo's
+alpha, alpha-blended), and her light, all unlit BSEffectShaderProperty, additive, no z-write (2026-11-29, user: "she
+should be a light source like in oot, she looks very flat"):
+  Navi_Fur    her fur shell (Mt_Body_AlphaMask) again, now unskinned under Head and blown up a little, textured with the
+              remake's own fur noise (Mt_Body_Npc_Navi2_Alb) and a view falloff (faint face-on, bright at the rim), so
+              her body reads as a fuzzy ball of light instead of a flat disc
+  NaviHalo    node the plugin turns to the camera every frame (+Z at the camera), with the sprites:
+    Navi_Core   small white-hot blob just in front of her body (the bloom source)
+    Navi_Glow   her colour, round her body
+    Navi_Aura   wide faint haze (soft effect: fades where it meets walls / Link instead of cutting a hard line)
+    NaviFlare   node the plugin spins slowly, with Navi_Flare: a four-point star glint
+The sprite textures are generated here (no game data). The plugin tints every layer (BSEffectShaderMaterial baseColor),
+breathes them, and hangs a real point light (NiPointLight) on her that lights Link and the world in her colour.
 
     python -I tools/export_navi_nif.py
 out: mod/meshes/oot/navi/navi.nif, mod/textures/oot/navi/*.dds
@@ -33,6 +42,9 @@ spec = importlib.util.spec_from_file_location("linkexp", ROOT / "tools" / "expor
 LX = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(LX)
 pynifly, PynBufferTypes, TransformBuf = LX.pynifly, LX.PynBufferTypes, LX.TransformBuf
+spec = importlib.util.spec_from_file_location("nayruexp", ROOT / "tools" / "export_nayru_nif.py")
+NY = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(NY)  # fix_effect_shader: nifly's SE effect shader blocks
 
 SRC = ROOT / "exported" / "Npc_Navi.Npc_Navi"
 DAE = SRC / "Npc_Navi.dae"
@@ -41,9 +53,18 @@ TEX_DIR = ROOT / "mod" / "textures" / "oot" / "navi"
 TEX_PREFIX = "textures\\oot\\navi\\"
 UNITS = LX.UNITS
 NS = LX.NS
-HALO_RADIUS = 0.13  # metres: the glow round her body (her body is 0.09 m across)
+# metres (her body is 0.09 m across; the plugin scales her by NaviScale): sprite radius, distance toward the camera
+LAYERS = {
+    # 2026-11-29 first test: the glow read too big and too bright indoors -> all smaller
+    "Navi_Core": (0.06, 0.05),
+    "Navi_Glow": (0.15, 0.0),
+    "Navi_Aura": (0.36, 0.0),
+    "Navi_Flare": (0.26, 0.03),
+}
+FUR_SCALE = 1.25  # her fur shell blown up round her body (0.049 m -> ~0.06 m)
 
 SF1_SPECULAR, SF1_SKINNED, SF1_MODEL_SPACE_NORMALS, SF1_OWN_EMIT = 1 << 0, 1 << 1, 1 << 12, 1 << 22
+SF1_USE_FALLOFF, SF1_SOFT_EFFECT, SF1_ZBUFFER_TEST = 1 << 6, 1 << 30, 1 << 31
 SF2_ZBUFFER_WRITE, SF2_DOUBLE_SIDED = 1 << 0, 1 << 4
 # NiAlphaProperty: bit 0 blend on, bits 1-4 source factor, bits 5-8 destination factor (6 = SRC_ALPHA,
 # 7 = INV_SRC_ALPHA, 0 = ONE)
@@ -73,14 +94,36 @@ def textures() -> None:
     n[..., 2] = (np.sqrt(np.clip(1 - (xy ** 2).sum(-1), 0, 1)) + 1) / 2  # two-channel source: rebuild blue
     n[..., 3] = 0.1
     LX_save(n, TEX_DIR / "navi_wings_n.dds", True)
-    # glow: black colour (the emissive tint is the colour), alpha = soft radial falloff
-    s = 64
+    # her light: white colour (the plugin's tint is the colour), alpha = the shape. Each layer its own texture, so
+    # Skyrim never shares one effect material between two layers the plugin tints differently.
+    s = 128
     v, u = (np.mgrid[0:s, 0:s] + 0.5) / s * 2 - 1
     r = np.sqrt(u ** 2 + v ** 2)
-    a = np.clip(np.exp(-(r / 0.42) ** 2) - np.exp(-(1 / 0.42) ** 2), 0, 1)
-    halo = np.zeros((s, s, 4), np.float32)
-    halo[..., 3] = a / a.max()
-    LX_save(halo, TEX_DIR / "navi_glow_d.dds", True)
+
+    def sprite(a, name):
+        out = np.ones((s, s, 4), np.float32)
+        a = np.clip(a, 0, None) * (r < 1)
+        out[..., 3] = a / a.max()
+        LX_save(out, TEX_DIR / name, True)
+
+    def gauss(w):
+        return np.exp(-(r / w) ** 2) - np.exp(-(1 / w) ** 2)
+
+    def streak(along, across, width, length):
+        return np.exp(-(across / width) ** 2) * np.clip(1 - np.abs(along) / length, 0, 1) ** 2.5
+
+    sprite(gauss(0.30), "navi_core_d.dds")
+    sprite(gauss(0.42), "navi_glow_d.dds")
+    sprite(np.clip(1 - r, 0, 1) ** 2.4, "navi_aura_d.dds")
+    # four-point star: thin streaks along the axes, fainter ones on the diagonals, a small bright middle
+    du, dv = (u - v) / np.sqrt(2), (u + v) / np.sqrt(2)
+    star = (streak(u, v, 0.035, 1.0) + streak(v, u, 0.035, 1.0) + 0.35 * streak(du, dv, 0.025, 0.6)
+            + 0.35 * streak(dv, du, 0.025, 0.6) + 0.6 * np.exp(-(r / 0.12) ** 2))
+    sprite(star, "navi_flare_d.dds")
+    # fur: the remake's own fur noise (greyscale), a little contrast so it sparkles; alpha 1 (the falloff fades it)
+    fur = load("Mt_Body_Npc_Navi2_Alb")[..., 0]
+    fur = np.clip((fur - 0.15) / 0.85, 0, 1) ** 1.4
+    LX_save(np.dstack([fur, fur, fur, np.ones_like(fur)]), TEX_DIR / "navi_fur_d.dds", True)
 
 
 def LX_save_dds(arr, path, alpha):
@@ -122,8 +165,11 @@ def main() -> None:
 
     nif = pynifly.NifFile()
     nif.initialize("SKYRIMSE", str(OUT))
+    head_node = None
     for j in skel:
-        nif.add_node(j["name"], LX.xform_buf(j["local"]), names[j["parent"]] if j["parent"] >= 0 else None)
+        n = nif.add_node(j["name"], LX.xform_buf(j["local"]), names[j["parent"]] if j["parent"] >= 0 else None)
+        if j["name"] == "Head":
+            head_node = n
     halo_node = nif.add_node("NaviHalo", LX.xform_buf(np.eye(4)), "Head")
 
     def shader(sh, emissive, mult, sf1_set=0, sf1_clear=0, sf2_set=0, sf2_clear=0):
@@ -176,10 +222,10 @@ def main() -> None:
             sh.setShapeWeights(jn, [(vi, float(W[vi, b])) for vi in np.nonzero(W[:, b])[0]])
         sh.set_partitions([pynifly.SkyPartition(part_id=32, flags=0, namedict=nif.dict)], [0] * len(g["tris"]))
         if mat == "Mt_Body":
-            shader(sh, (0.75, 0.88, 1.0), 1.2)
+            shader(sh, (0.9, 0.96, 1.0), 2.0)
             tex = ("navi_body_d.dds", "navi_body_n.dds")
         else:
-            shader(sh, (0.75, 0.88, 1.0), 0.35, sf2_set=SF2_DOUBLE_SIDED, sf2_clear=SF2_ZBUFFER_WRITE)
+            shader(sh, (0.75, 0.88, 1.0), 0.5, sf2_set=SF2_DOUBLE_SIDED, sf2_clear=SF2_ZBUFFER_WRITE)
             tex = ("navi_wings_d.dds", "navi_wings_n.dds")
         sh.shader.name = shape_name
         sh.save_shader_attributes()
@@ -193,22 +239,73 @@ def main() -> None:
         report.append({"name": shape_name, "verts": nv, "tris": len(g["tris"]), "bones": [sk["names"][b] for b in used]})
         print(f"{shape_name}: {nv} verts, {len(g['tris'])} tris, bones {[sk['names'][b] for b in used]}")
 
-    # glow sprite: a quad in the node's XY plane (the plugin turns NaviHalo so +Z faces the camera)
-    r = HALO_RADIUS * UNITS
-    props = pynifly.NiShapeBuf()
-    props.bufType = PynBufferTypes.BSTriShapeBufType
-    hs = nif.createShapeFromData("Navi_Glow", [(-r, -r, 0), (r, -r, 0), (r, r, 0), (-r, r, 0)], [(0, 1, 2), (0, 2, 3)],
-                                 [(0, 1), (1, 1), (1, 0), (0, 0)], [(0, 0, 1)] * 4, props=props, parent=halo_node)
-    shader(hs, (0.75, 0.88, 1.0), 1.0, sf1_clear=SF1_SKINNED, sf2_set=SF2_DOUBLE_SIDED, sf2_clear=SF2_ZBUFFER_WRITE)
-    hs.shader.name = "Navi_Glow"
-    hs.save_shader_attributes()
-    hs.set_texture("Diffuse", TEX_PREFIX + "navi_glow_d.dds")
-    hs.set_texture("Normal", TEX_PREFIX + "navi_body_n.dds")
-    hs.has_alpha_property = True
-    hs.alpha_property.properties.flags = ALPHA_ADDITIVE
-    hs.alpha_property.properties.threshold = 0
-    hs.save_alpha_property()
+    def effect(sh, tex, color, scale, falloff=None, soft=0.0, clamp=0):
+        """Unlit additive BSEffectShaderProperty (as tools/export_nayru_nif.py; fixed up after saving)."""
+        p = sh.shader.properties
+        p.bufType = PynBufferTypes.BSEffectShaderPropertyBufType
+        p.extraDataCount = 0
+        p.controllerID = 0xFFFFFFFF
+        p.Shader_Type = 0
+        p.Shader_Flags_1 = SF1_ZBUFFER_TEST | (SF1_USE_FALLOFF if falloff else 0) | (SF1_SOFT_EFFECT if soft else 0)
+        p.Shader_Flags_2 = SF2_DOUBLE_SIDED  # no z-buffer write
+        p.UV_Offset_U, p.UV_Offset_V, p.UV_Scale_U, p.UV_Scale_V = 0.0, 0.0, 1.0, 1.0
+        p.textureClampMode = clamp  # 0 clamp both ways (sprites), 3 wrap both ways
+        for i, c in enumerate((*color, 1.0)):
+            p.baseColor[i] = c
+        p.baseColorScale = scale
+        fs = falloff or (1.0, 0.0, 1.0, 1.0)
+        p.falloffStartAngle, p.falloffStopAngle, p.falloffStartOpacity, p.falloffStopOpacity = fs
+        p.softFalloffDepth = soft
+        p.LightingInfluence = 0
+        p.EnvMapMinLOD = 0
+        sh.shader.name = sh.name
+        sh.set_texture("Diffuse", TEX_PREFIX + tex)
+        sh.save_shader_attributes()
+        sh.has_alpha_property = True
+        sh.alpha_property.properties.flags = ALPHA_ADDITIVE
+        sh.alpha_property.properties.threshold = 0
+        sh.save_alpha_property()
+
+    # her fur shell: unskinned under Head (her body follows Head; the fur bones only jiggle), in Head's bind space
+    head_inv = np.linalg.inv(skel[index["Head"]]["world"])
+    for g in geoms.values():
+        if g["material"] != "Mt_Body_AlphaMask":
+            continue
+        pos = np.asarray(g["pos"], float)
+        c = pos.mean(axis=0)
+        pos = c + (pos - c) * FUR_SCALE
+        loc = (head_inv @ np.c_[pos, np.ones(len(pos))].T).T[:, :3] * UNITS
+        nrm = (head_inv[:3, :3] @ np.asarray(g["nrm"], float).T).T
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
+        props = pynifly.NiShapeBuf()
+        props.bufType = PynBufferTypes.BSTriShapeBufType
+        fs = nif.createShapeFromData("Navi_Fur", [tuple(v) for v in loc.tolist()], [tuple(t) for t in g["tris"].tolist()],
+                                     [(u, 1.0 - v) for u, v in g["uv"]], [tuple(n) for n in nrm.tolist()], props=props,
+                                     parent=head_node)
+        # faint where it faces the camera (her core shows through), bright at the rim: a fuzzy glowing edge
+        effect(fs, "navi_fur_d.dds", (0.75, 0.88, 1.0), 1.4, falloff=(1.0, 0.0, 0.25, 1.0), clamp=3)
+        print(f"Navi_Fur: {len(loc)} verts, {len(g['tris'])} tris, under Head")
+        break
+
+    # her light: sprites in the NaviHalo node's XY plane (the plugin turns NaviHalo so +Z faces the camera)
+    flare_node = nif.add_node("NaviFlare", LX.xform_buf(np.eye(4)), "NaviHalo")
+    looks = {  # texture, colour (the plugin re-tints), brightness, soft-effect depth (Skyrim units)
+        "Navi_Core": ("navi_core_d.dds", (1.0, 1.0, 1.0), 1.6, 0.0),
+        "Navi_Glow": ("navi_glow_d.dds", (0.75, 0.88, 1.0), 1.2, 0.0),
+        "Navi_Aura": ("navi_aura_d.dds", (0.75, 0.88, 1.0), 0.3, 20.0),
+        "Navi_Flare": ("navi_flare_d.dds", (0.85, 0.93, 1.0), 0.8, 0.0),
+    }
+    for name, (radius, toward) in LAYERS.items():
+        r, z = radius * UNITS, toward * UNITS
+        props = pynifly.NiShapeBuf()
+        props.bufType = PynBufferTypes.BSTriShapeBufType
+        sp = nif.createShapeFromData(name, [(-r, -r, z), (r, -r, z), (r, r, z), (-r, r, z)], [(0, 1, 2), (0, 2, 3)],
+                                     [(0, 1), (1, 1), (1, 0), (0, 0)], [(0, 0, 1)] * 4, props=props,
+                                     parent=flare_node if name == "Navi_Flare" else halo_node)
+        tex, color, scale, soft = looks[name]
+        effect(sp, tex, color, scale, soft=soft)
     nif.save()
+    NY.fix_effect_shader(OUT)
 
     chk = pynifly.NifFile(str(OUT))
     for s in chk.shapes:

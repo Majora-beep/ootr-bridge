@@ -72,14 +72,17 @@ void Tick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest, bool 
         ranged = false;
         if (itemmenu::Snapshot(items)) {
             const std::string_view v(items.rtValue);
-            ranged = v == "Bow" || v == "SlingShot" || v == "Hookshot" || v == "Longshot";
+            ranged = v == "Bow" || v == "SlingShot" || v == "Hookshot" || v == "Longshot" || v == "Boomerang";
         }
     }
     const bool rtHeld = g_rt.load() > 0.5f;
     if (!rtHeld) rtSince = 0;
     else if (rtSince == 0) rtSince = now;
+    // not while Z-targeting (user, 2026-11-29: "i feel like bows arent locking on"): in OoT a locked bow / slingshot /
+    // hookshot / boomerang stays in the Z camera and goes at the target (item_tools LockedOn); the shoulder view here
+    // took the camera off the target and its ray steered the shot
     const bool rtAim = g_settings.ootAimCamera && player && loaded && g_engaged && g_settings.camera && ranged && rtHeld &&
-                       now - rtSince > 120'000'000LL &&
+                       now - rtSince > 120'000'000LL && !g_lock.active &&
                        !(guest.status & (ootbridge::guest_status::kInEvent | ootbridge::guest_status::kLoading));
     // 2026-11-27 test: no aim view ever came - the reader had no camera data that session. Say when it comes and goes,
     // and where OoT's camera sits now and then, so the next test shows what OoT's aim camera does.

@@ -31,12 +31,19 @@ std::atomic<bool> g_compassWanted{false};
 // And the ocarina (src/ocarina.inl): drawn last, over everything (its warp fade covers the screen).
 OverlayDrawFn g_drawOcarina = nullptr;
 std::atomic<bool> g_ocarinaWanted{false};
+// And Navi's hint window / "Navi wants to talk" prompt (src/navi_hints.inl): after the dialogue window, before the ocarina.
+OverlayDrawFn g_drawNavi = nullptr;
+std::atomic<bool> g_naviWanted{false};
 
 struct HeartsShared {
     std::atomic<bool> show{false};
     std::atomic<int> containers{0};
     std::atomic<int> quarters{0};
     std::atomic<bool> low{false};
+    // Double Defense (src/double_defense.inl): the gold rim (hearts.dds row 1), and when it was gained (the rims'
+    // white flash and glow, row 2 - the remake's DefenceBorn).
+    std::atomic<bool> doubleDefense{false};
+    std::atomic<long long> ddGainNs{0};
 } g_hearts;
 
 // OoT's lock-on arrows (2026-11-25): four arrows round the Z-target, pointing in, flying in on lock and turning
@@ -60,8 +67,49 @@ struct Gpu {
     ComPtr<ID3D11ShaderResourceView> tex;
     ComPtr<ID3D11ShaderResourceView> arrowTex;  // null if missing: hearts still draw
     ComPtr<ID3D11ShaderResourceView> arrowTrimTex;  // OoT's white edge, drawn untinted over the arrow (null: no trim)
+    ComPtr<ID3D11ShaderResourceView> whiteTex;  // 1x1 white: the age switch's black fade (g_screenBlack)
+    bool ddRows = false;  // hearts.dds has the Double Defense rows (480x288; an older 480x96 atlas has not)
     std::uint64_t frames = 0;
 } g;
+
+// The remake's heart spacing, in heart sizes (its HUD: a column step a little under the heart, rows tucked closer).
+constexpr float kHeartStep = 0.89f, kHeartRowStep = 0.69f;
+
+// The atlas tile for a heart holding q quarters: row 0 plain, row 1 Double Defense's gold rim.
+RECT HeartSrc(int q) {
+    const long row = g.ddRows && g_hearts.doubleDefense.load(std::memory_order_relaxed) ? 96 : 0;
+    return RECT{q * 96, row, q * 96 + 96, row + 96};
+}
+
+// Double Defense gained: each rim flashes white and glows, heart by heart (the remake's DefenceBorn). Render thread.
+void DrawDoubleDefenseFlash(DirectX::SpriteBatch& b, DirectX::XMFLOAT2 pos, float scale, int i) {
+    if (!g.ddRows || !g_hearts.doubleDefense.load(std::memory_order_relaxed)) return;
+    const long long since = g_hearts.ddGainNs.load(std::memory_order_relaxed);
+    if (since <= 0) return;
+    const float t = static_cast<float>(NowNs() - since) / 1e9f - 0.06f * i;
+    if (t < 0.0f || t > 1.0f) return;
+    const float glow = std::sin(t * 3.14159265f);               // swells and fades over the second
+    const float white = std::clamp(1.0f - t / 0.6f, 0.0f, 1.0f);  // the white rim melts into the gold
+    const RECT glowSrc{0, 192, 96, 288}, whiteSrc{96, 192, 192, 288};
+    const DirectX::XMFLOAT2 origin{48.0f, 48.0f};
+    b.Draw(g.tex.Get(), pos, &glowSrc, DirectX::XMVECTORF32{{{glow, glow, glow, glow}}}, 0.0f, origin,
+           scale * (1.0f + 0.15f * glow));
+    b.Draw(g.tex.Get(), pos, &whiteSrc, DirectX::XMVECTORF32{{{white, white, white, white}}}, 0.0f, origin, scale);
+}
+
+// Link's hearts anywhere, the same sprites (the item menu's header draws them small, as the remake's menu does).
+// x0 y0 = the first heart's centre. Render thread, inside the Present pass's batch.
+void DrawHeartsAt(DirectX::SpriteBatch& b, float x0, float y0, float size, float step, float rowStep) {
+    if (!g.tex) return;
+    const int containers = std::clamp(g_hearts.containers.load(), 0, 20);
+    const int quarters = g_hearts.quarters.load();
+    for (int i = 0; i < containers; ++i) {
+        const int q = std::clamp(quarters - 4 * i, 0, 4);
+        const RECT src = HeartSrc(q);
+        b.Draw(g.tex.Get(), DirectX::XMFLOAT2{x0 + (i % 10) * step, y0 + (i / 10) * rowStep}, &src, DirectX::Colors::White,
+               0.0f, DirectX::XMFLOAT2{48.0f, 48.0f}, size / 96.0f);
+    }
+}
 
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 PresentFn s_present = nullptr;
@@ -165,6 +213,16 @@ bool Init(IDXGISwapChain* sc) {
                      static_cast<std::uint32_t>(hr));
         return false;
     }
+    {
+        ComPtr<ID3D11Resource> res;
+        ComPtr<ID3D11Texture2D> t2;
+        g.tex->GetResource(&res);
+        D3D11_TEXTURE2D_DESC td{};
+        if (res && SUCCEEDED(res.As(&t2))) t2->GetDesc(&td);
+        g.ddRows = td.Height >= 288;
+        if (!g.ddRows) spdlog::warn("hearts: hearts.dds is {}x{}, without the Double Defense rows (rebuild it: "
+                                    "tools/make_hud_hearts.py); no gold rim", td.Width, td.Height);
+    }
     if (FAILED(DirectX::CreateDDSTextureFromFile(g.device.Get(), L"Data\\textures\\oot\\hud\\lockon_arrow.dds", nullptr,
                                                  &g.arrowTex))) {
         spdlog::warn("hearts: textures\\oot\\hud\\lockon_arrow.dds not loaded; lock-on arrows off");
@@ -172,6 +230,22 @@ bool Init(IDXGISwapChain* sc) {
     if (FAILED(DirectX::CreateDDSTextureFromFile(g.device.Get(), L"Data\\textures\\oot\\hud\\lockon_arrow_trim.dds", nullptr,
                                                  &g.arrowTrimTex))) {
         spdlog::warn("hearts: textures\\oot\\hud\\lockon_arrow_trim.dds not loaded; lock-on arrows without the white trim");
+    }
+    {
+        const std::uint32_t white = 0xFFFFFFFFu;
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = td.Height = 1;
+        td.MipLevels = td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_IMMUTABLE;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        const D3D11_SUBRESOURCE_DATA init{&white, 4, 4};
+        ComPtr<ID3D11Texture2D> t;
+        if (FAILED(g.device->CreateTexture2D(&td, &init, &t)) ||
+            FAILED(g.device->CreateShaderResourceView(t.Get(), nullptr, &g.whiteTex))) {
+            spdlog::warn("hearts: no 1x1 white texture; the age switch fade is off");
+        }
     }
     g.batch = std::make_unique<DirectX::SpriteBatch>(g.ctx.Get());
     g.states = std::make_unique<DirectX::CommonStates>(g.device.Get());
@@ -194,10 +268,13 @@ void Draw(IDXGISwapChain* sc) {
     const bool hudOn = g_drawHud && g_hudWanted.load(std::memory_order_relaxed);
     const bool compassOn = g_drawCompass && g_compassWanted.load(std::memory_order_relaxed);
     const bool ocarinaOn = g_drawOcarina && g_ocarinaWanted.load(std::memory_order_relaxed);
+    const bool naviOn = g_drawNavi && g_naviWanted.load(std::memory_order_relaxed);
     const int containers = heartsOn ? std::clamp(g_hearts.containers.load(), 0, 20) : 0;
     const int quarters = g_hearts.quarters.load();
     const bool arrowsOn = g_arrows.show.load(std::memory_order_relaxed) && g.arrowTex;
-    if (containers <= 0 && !overlayOn && !arrowsOn && !dialogueOn && !hudOn && !compassOn && !ocarinaOn) return;
+    const float black = g.whiteTex ? std::clamp(g_screenBlack.load(std::memory_order_relaxed), 0.0f, 1.0f) : 0.0f;
+    if (containers <= 0 && !overlayOn && !arrowsOn && !dialogueOn && !hudOn && !compassOn && !ocarinaOn && !naviOn && black <= 0.0f)
+        return;
     ComPtr<ID3D11Texture2D> back;
     if (FAILED(sc->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
     D3D11_TEXTURE2D_DESC desc{};
@@ -217,7 +294,7 @@ void Draw(IDXGISwapChain* sc) {
 
     const float W = static_cast<float>(desc.Width), H = static_cast<float>(desc.Height);
     const float size = std::max(8.0f, g_settings.heartSize * H);
-    const float step = size * 0.92f;
+    const float step = size * kHeartStep, rowStep = size * kHeartRowStep;  // the remake's spacing (2026-11-29)
     const float x0 = g_settings.heartsX * W + size * 0.5f, y0 = g_settings.heartsY * H + size * 0.5f;
     const int lastFilled = quarters > 0 ? (quarters - 1) / 4 : -1;
     const double t = std::chrono::duration<double>(Clock::now() - g_start).count();
@@ -226,10 +303,11 @@ void Draw(IDXGISwapChain* sc) {
     g.batch->Begin(DirectX::SpriteSortMode_Deferred, g.states->AlphaBlend(), g.states->LinearClamp());
     for (int i = 0; i < containers; ++i) {
         const int q = std::clamp(quarters - 4 * i, 0, 4);
-        const RECT src{q * 96, 0, q * 96 + 96, 96};
+        const RECT src = HeartSrc(q);
         const float scale = size / 96.0f * (i == lastFilled ? 1.0f + 0.12f * beat * beat : 1.0f);
-        const DirectX::XMFLOAT2 pos{x0 + (i % 10) * step, y0 + (i / 10) * step};
+        const DirectX::XMFLOAT2 pos{x0 + (i % 10) * step, y0 + (i / 10) * rowStep};
         g.batch->Draw(g.tex.Get(), pos, &src, DirectX::Colors::White, 0.0f, DirectX::XMFLOAT2{48.0f, 48.0f}, scale);
+        DrawDoubleDefenseFlash(*g.batch, pos, scale, i);
     }
     if (arrowsOn) {
         const float cx = g_arrows.x.load() * W, cy = g_arrows.y.load() * H;
@@ -256,7 +334,12 @@ void Draw(IDXGISwapChain* sc) {
     if (hudOn) g_drawHud(*g.batch, g.device.Get(), W, H);
     if (overlayOn) g_drawOverlay(*g.batch, g.device.Get(), W, H);
     if (dialogueOn) g_drawDialogue(*g.batch, g.device.Get(), W, H);
+    if (naviOn) g_drawNavi(*g.batch, g.device.Get(), W, H);
     if (ocarinaOn) g_drawOcarina(*g.batch, g.device.Get(), W, H);
+    if (black > 0.0f) {  // the age switch's fade, over everything (premultiplied: black at this alpha)
+        const RECT full{0, 0, static_cast<long>(W), static_cast<long>(H)};
+        g.batch->Draw(g.whiteTex.Get(), full, DirectX::XMVECTORF32{{{0.0f, 0.0f, 0.0f, black}}});
+    }
     g.batch->End();
     saved.Restore(g.ctx.Get());
     if (g.frames++ % 3600 == 0) {
@@ -271,7 +354,9 @@ HRESULT STDMETHODCALLTYPE Present(IDXGISwapChain* sc, UINT sync, UINT flags) {
         (g_drawDialogue && g_dialogueWanted.load(std::memory_order_relaxed)) ||
         (g_drawHud && g_hudWanted.load(std::memory_order_relaxed)) ||
         (g_drawCompass && g_compassWanted.load(std::memory_order_relaxed)) ||
-        (g_drawOcarina && g_ocarinaWanted.load(std::memory_order_relaxed))) {
+        (g_drawOcarina && g_ocarinaWanted.load(std::memory_order_relaxed)) ||
+        (g_drawNavi && g_naviWanted.load(std::memory_order_relaxed)) ||
+        g_screenBlack.load(std::memory_order_relaxed) > 0.0f) {
         try {
             Draw(sc);
         } catch (...) {

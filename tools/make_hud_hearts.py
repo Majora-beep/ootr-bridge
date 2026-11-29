@@ -1,15 +1,24 @@
 """Build the heart sprites the Skyrim plugin draws in place of Skyrim's health bar (follow mode), from the remake's
 own HUD textures.
 
-    python -I tools/make_hud_hearts.py
-in:  exported/UI_Common/ (tools/bfres2dae/bntxdump.ps1 of UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.bntx,
+    python -I tools/make_hud_hearts.py [--src exported/UI_Common_hearts]
+in:  exported/UI_Common/ (or --src: the same textures from a Longshot heart mod's Common bntx, e.g. "Classic HUD
+     Hearts", which only swaps HeartW_00; tools/build_assets.py --hearts-mod dumps it to exported/UI_Common_hearts/)
+     exported/UI_Common/ (tools/bfres2dae/bntxdump.ps1 of UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.bntx,
      decompressed from romfs with the zs dictionary)
-out: mod/textures/oot/hud/hearts.dds  - 5 tiles of 96x96 side by side: 0, 1, 2, 3, 4 quarters filled.
+out: mod/textures/oot/hud/hearts.dds  - 96x96 tiles, 5 across, 3 rows (480x288):
+       row 0: normal hearts, 0, 1, 2, 3, 4 quarters filled;
+       row 1: the same with Double Defense (the gold rim);
+       row 2: Double Defense's gain flash: the rim's glow (HeartFrameGlow_00), the white rim (HeartFrame_01).
      Uncompressed B8G8R8A8 with premultiplied alpha (DirectXTK SpriteBatch's default blend), sRGB values as stored.
 
-Each tile, bottom to top: the soft shadow (HeartSh_01, black, 60%), the empty heart (HeartBase_00 darkened), the red
-heart (HeartW_00) cut to the remake's own quarter shapes (HeartGlowBase_01/02/03 alpha, sharpened), the gold rim
-(HeartFrame_00).
+Each heart tile, bottom to top: the soft shadow (HeartSh_01, black, 60%), the empty heart (HeartBase_00 darkened), the
+red heart (HeartW_00) cut to the remake's own quarter shapes (HeartGlowBase_01/02/03 alpha, sharpened), then the rim:
+the thin container outline (HeartBaseFrame_00, 60%) on normal hearts, the gold rim (HeartFrame_00) with Double Defense.
+The remake's layouts say which is which (Common.blarc, PaHeartGaugeChild*/PaDataFileHeart_00: P_HeartNormal_* panes and
+P_DoubleDefense_* panes, HeartFrame_00 / HeartFrameGlow_00 / HeartFrame_01, the IsDoubleDefense state and the
+DefenceBorn animation). User, 2026-11-29: the Double Defense perk "would add a gold trim around the hearts just like in
+oot" - so plain hearts have no gold rim (they had one from 2026-11-25 to 2026-11-29).
 """
 from __future__ import annotations
 
@@ -26,7 +35,10 @@ TILE = 96
 
 
 def load(name: str) -> np.ndarray:
-    im = Image.open(SRC / f"{name}.png").convert("RGBA")
+    p = SRC / f"{name}.png"
+    if not p.exists():  # a heart mod's dump may hold only what it changes
+        p = ROOT / "exported" / "UI_Common" / f"{name}.png"
+    im = Image.open(p).convert("RGBA")
     if im.size != (TILE, TILE):
         im = im.resize((TILE, TILE), Image.LANCZOS)
     return np.asarray(im).astype(np.float32) / 255
@@ -53,9 +65,17 @@ def write_dds_bgra(path: Path, rgba: np.ndarray) -> None:
 
 
 def main() -> None:
+    global SRC
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--src", type=Path, default=SRC, help="folder of the Common bntx's PNGs to take the hearts from")
+    SRC = ap.parse_args().src
+    print(f"hearts from {SRC}")
     red, base, frame, shadow = load("HeartW_00_ASTC4x4"), load("HeartBase_00"), load("HeartFrame_00"), load("HeartSh_01_BC4A")
-    tiles = []
-    for k in range(5):
+    outline = load("HeartBaseFrame_00")
+    outline[..., 3] *= 0.6
+
+    def heart(k: int, rim: np.ndarray) -> np.ndarray:
         if k == 0:
             m = np.zeros(red.shape[:2], np.float32)
         elif k == 4:
@@ -73,9 +93,13 @@ def main() -> None:
         f = red.copy()
         f[..., 3] *= m
         t = over(t, f)
-        t = over(t, frame)
-        tiles.append(t)
-    atlas = np.concatenate(tiles, axis=1)
+        return over(t, rim)
+
+    blank = np.zeros_like(red)
+    rows = [[heart(k, outline) for k in range(5)],
+            [heart(k, frame) for k in range(5)],
+            [load("HeartFrameGlow_00"), load("HeartFrame_01"), blank, blank, blank]]
+    atlas = np.concatenate([np.concatenate(r, axis=1) for r in rows], axis=0)
     atlas[..., :3] *= atlas[..., 3:4]  # premultiplied alpha
     OUT.parent.mkdir(parents=True, exist_ok=True)
     write_dds_bgra(OUT, atlas)
