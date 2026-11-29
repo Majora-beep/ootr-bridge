@@ -3609,3 +3609,9 @@ User (tested 05:14): "sun song time still not advancing like it should also the 
   as the fallback when the mod isn't running. Reader restarted (tab c20).
 - Not loaded yet: Longshot was started 05:45:57, the mod installed 05:51. Needs a Longshot restart; then hsml.log
   should say "[OoTBridge Equip] running". Untested: the per-frame hook choice and calling a guest routine from it.
+- 06:15 "add more pages to our custom ui menu for powers": the menu's tabs are Items | Shouts | Powers (LB back, RB on,
+  wrapping; was a two-way flip with the Thu'um). thuum_menu.inl: Collect's 30 cap gone; Refresh(p, shouts) keeps one
+  kind; Entry.greater (kPower vs kLesserPower). menu_ui.inl: DrawFrame draws N tabs (shoulders follow);
+  thuum::DrawPage shows the cursor's page of 30 (6 x 5; the cursor runs on through pages), page dots + arrows when
+  there are more, per-kind empty text, powers captioned Greater (once a day) / Lesser. Built clean, DLL deployed
+  (backup *.before-powertabs); not seen in game yet.

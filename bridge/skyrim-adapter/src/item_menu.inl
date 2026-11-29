@@ -11,7 +11,7 @@
 // ootbridge/items.h is included at the top of plugin.cpp (outside the anonymous namespace).
 
 namespace thuum {  // src/thuum_menu.inl: the Thu'um page (Skyrim shouts and powers on RT)
-void Refresh(RE::PlayerCharacter* p);
+void Refresh(RE::PlayerCharacter* p, bool shouts);
 void Tick(RE::PlayerCharacter* p, int dx, int dy, bool select);
 void Draw(DirectX::SpriteBatch& batch, ID3D11Device* device, float W, float H);
 bool OnRt();
@@ -199,8 +199,11 @@ std::atomic<long long> backDownNs{0};    // Back held since (0 = up)
 std::atomic<bool> backFired{false};      // this hold already opened the grid
 std::atomic<int> navX{0}, navY{0};       // d-pad steps not handled yet
 std::atomic<int> selects{0}, closes{0};
-std::atomic<int> page{0};       // 0 OoT's items, 1 the Thu'um (Skyrim shouts and powers; LB / RB flips)
-std::atomic<int> pageFlips{0};
+// 0 OoT's items, 1 Skyrim's shouts, 2 its powers (user, 2026-11-29: "add more pages to our custom ui menu for
+// powers"); LB goes back a tab, RB on, round and round
+constexpr int kTabs = 3;
+std::atomic<int> page{0};
+std::atomic<int> pageFlips{0};  // tab steps not handled yet (signed)
 std::atomic<float> stickX{0.0f}, stickY{0.0f};
 // The RB quick select (user, 2026-11-29, through the "Passthrough method attempt" session: "can you make an RB menu for
 // skyrim like in OOT so it works better", "whatever gear item is selected in the skyrim side should be auto equipped
@@ -283,8 +286,8 @@ bool OnInput(RE::InputEvent* e) {
             case 0x8: ++navX; break;     // right
             case 0x1000: ++selects; break;  // A
             case 0x2000: ++closes; break;   // B
-            case 0x100:                     // LB
-            case 0x200: ++pageFlips; break; // RB: the other page
+            case 0x100: --pageFlips; break; // LB: the tab before
+            case 0x200: ++pageFlips; break; // RB: the next tab
             default: break;
         }
     }
@@ -583,9 +586,9 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         Close("closed by the player");
         return;
     }
-    if (pageFlips.exchange(0) % 2) {
-        page = 1 - page.load();
-        if (page.load() == 1) thuum::Refresh(player);
+    if (const int flips = pageFlips.exchange(0); flips % kTabs) {
+        page = ((page.load() + flips) % kTabs + kTabs) % kTabs;
+        if (page.load() >= 1) thuum::Refresh(player, page.load() == 1);  // the shouts' or the powers' list
     }
     // d-pad steps, then the stick with OoT-like repeat (first step at once, then after 0.35 s every 0.12 s)
     int dx = navX.exchange(0), dy = navY.exchange(0);
@@ -609,7 +612,7 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
             nextNs = now + 120000000LL;
         }
     }
-    if (page.load() == 1) {
+    if (page.load() >= 1) {
         thuum::Tick(player, dx, dy, selects.exchange(0) > 0);
         return;
     }
@@ -841,7 +844,7 @@ void Draw(DirectX::SpriteBatch& batch, ID3D11Device* device, float W, float H) {
         return;
     }
     if (!open.load()) return;
-    if (page.load() == 1) {
+    if (page.load() >= 1) {
         thuum::Draw(batch, device, W, H);
         return;
     }

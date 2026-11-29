@@ -282,9 +282,12 @@ void DrawFrame(DirectX::SpriteBatch& b, const Frame& f, int tab, bool itemsBackg
     }
     // tabs
     const float ty = f.Y(L("tabs", 0)), tsp = L("tabs", 1) * f.k, tpx = L("tabs", 2) * f.k;
-    const std::wstring labels[2] = {Word("tab.items", L"Items"), Word("tab.thuum", L"Thu'um")};
-    for (int i = 0; i < 2; ++i) {
-        const float tx = f.cx + (i - 0.5f) * tsp;
+    constexpr int kTabCount = 3;
+    const std::wstring labels[kTabCount] = {Word("tab.items", L"Items"), Word("tab.shouts", L"Shouts"),
+                                            Word("tab.powers", L"Powers")};
+    const float mid = (kTabCount - 1) * 0.5f;
+    for (int i = 0; i < kTabCount; ++i) {
+        const float tx = f.cx + (i - mid) * tsp;
         if (i == tab) {
             const float sw = L("tab.sel", 0) * f.k, sh = L("tab.sel", 1) * f.k;
             Put(b, sheet, S("tab sel"), tx - sw * 0.5f, 0, sw, sh);
@@ -294,7 +297,7 @@ void DrawFrame(DirectX::SpriteBatch& b, const Frame& f, int tab, bool itemsBackg
     const float so = L("shoulder", 0) * f.k, sgh = L("shoulder", 1) * f.k;
     for (int i : {-1, 1}) {
         const RECT* g = S(i < 0 ? "btn LB" : "btn RB");
-        PutC(b, sheet, g, f.cx + i * (0.5f * tsp + so), ty, sgh * Aspect(g), sgh);
+        PutC(b, sheet, g, f.cx + i * (mid * tsp + so), ty, sgh * Aspect(g), sgh);
     }
     // hearts and magic, top left (the remake's menu keeps them in its header)
     hearts::DrawHeartsAt(b, f.X(L("hearts", 0)), f.Y(L("hearts", 1)), L("hearts", 2) * f.k, L("hearts", 3) * f.k,
@@ -653,12 +656,18 @@ void DrawPage(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H, c
     if (!EnsureArt(device)) return;
     ootdialogue::EnsureLoaded(device);
     const Frame f = MakeFrame(W, H);
-    DrawFrame(b, f, 1, false);
+    const bool shouts = g_showShouts.load();
+    DrawFrame(b, f, shouts ? 1 : 2, false);
     const int n = static_cast<int>(list.size());
     const int cols = std::max(1, static_cast<int>(L("thuum.grid", 4, 6)));
-    for (int i = 0; i < n; ++i) {
+    // pages of 5 rows: the one the cursor is on (the cursor runs on through them; Tick's grid spans the whole list)
+    constexpr int kRows = 5;
+    const int perPage = cols * kRows, pages = std::max(1, (n + perPage - 1) / perPage);
+    const int pageNo = std::clamp(cur, 0, std::max(0, n - 1)) / perPage, first = pageNo * perPage;
+    for (int i = first; i < std::min(n, first + perPage); ++i) {
         const auto& e = list[i];
-        const float x = f.X(L("thuum.grid", 0) + (i % cols) * L("thuum.grid", 2)), y = f.Y(L("thuum.grid", 1) + (i / cols) * L("thuum.grid", 3));
+        const int at = i - first;
+        const float x = f.X(L("thuum.grid", 0) + (at % cols) * L("thuum.grid", 2)), y = f.Y(L("thuum.grid", 1) + (at / cols) * L("thuum.grid", 3));
         const int shape = e.shout ? 10 : 12;
         DrawCell(b, f, x, y, shape, e.id == g_onRt.load(), i == cur, e.shout ? "#shout" : "#power", true, -1, false);
         if (e.shout) {  // three pips under the icon: the words unlocked
@@ -669,13 +678,33 @@ void DrawPage(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H, c
             }
         }
     }
+    if (pages > 1) {  // the page dots under the grid, the lit one this page; arrows when there are pages each way
+        const float py = f.Y(L("thuum.grid", 1) + kRows * L("thuum.grid", 3) - L("thuum.grid", 3) * 0.35f);
+        const float gx = f.X(L("thuum.grid", 0) + (cols - 1) * 0.5f * L("thuum.grid", 2));
+        const float dot = 26.0f * f.k, gap = 52.0f * f.k;
+        for (int k = 0; k < pages; ++k) {
+            Spr(b, k == pageNo ? "page on" : "page off", gx + (k - (pages - 1) * 0.5f) * gap, py, dot, dot);
+        }
+        const float as = 110.0f * f.k, ax = (pages - 1) * 0.5f * gap + 90.0f * f.k;
+        const RECT* ar = S("arrow");
+        if (pageNo > 0) PutC(b, gpu.sheet.Get(), ar, gx - ax, py, as, as);
+        if (pageNo < pages - 1 && ar) {
+            const RECT d{static_cast<LONG>(gx + ax - as * 0.5f), static_cast<LONG>(py - as * 0.5f),
+                         static_cast<LONG>(gx + ax + as * 0.5f), static_cast<LONG>(py + as * 0.5f)};
+            b.Draw(gpu.sheet.Get(), d, ar, DirectX::Colors::White, 0.0f, DirectX::XMFLOAT2{0, 0},
+                   DirectX::SpriteEffects_FlipHorizontally);
+        }
+    }
     if (n == 0) {
-        Text(b, Word("thuum_none", L"No shouts or powers learned yet"), f.X(-800), f.Y(0), 70.0f * f.k);
+        Text(b, shouts ? Word("shouts_none", L"No shouts learned yet") : Word("powers_none", L"No powers learned yet"),
+             f.X(-800), f.Y(0), 70.0f * f.k);
         DrawHints(b, f, false);
         return;
     }
     const auto& e = list[std::clamp(cur, 0, n - 1)];
-    std::wstring cap = e.shout ? Word("shout", L"Shout") : Word("power", L"Power");
+    std::wstring cap = e.shout ? Word("shout", L"Shout")
+                     : e.greater ? Word("power_greater", L"Greater Power: once a day")
+                                 : Word("power_lesser", L"Lesser Power: as often as you like");
     if (e.shout) {
         std::wstring w = Word("words", L"Words of Power learned: {0} of 3");
         if (const auto p = w.find(L"{0}"); p != std::wstring::npos) w.replace(p, 3, std::to_wstring(e.words));

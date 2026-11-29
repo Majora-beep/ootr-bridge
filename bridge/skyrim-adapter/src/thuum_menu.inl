@@ -19,7 +19,9 @@ struct Entry {
     bool shout = false;
     std::string name;
     int words = 0;  // shouts: words unlocked (1-3)
+    bool greater = false;  // powers: a greater power (once a day), else a lesser one
 };
+std::atomic<bool> g_showShouts{true};  // the tab up: shouts, else powers (2026-11-29: a tab each, pages of 30)
 std::mutex g_mutex;
 std::vector<Entry> g_entries;  // copy for the render thread (under g_mutex)
 std::atomic<int> g_cursor{0};
@@ -46,7 +48,7 @@ std::vector<Entry> Collect(RE::PlayerCharacter* p) {
         if (t != RE::MagicSystem::SpellType::kPower && t != RE::MagicSystem::SpellType::kLesserPower) return;
         const char* n = s->GetName();
         if (!n || !*n) return;
-        out.push_back({s->GetFormID(), false, n, 0});
+        out.push_back({s->GetFormID(), false, n, 0, t == RE::MagicSystem::SpellType::kPower});
     };
     auto addShout = [&](RE::TESShout* sh) {
         if (!sh || !seen.insert(sh->GetFormID()).second) return;
@@ -69,20 +71,19 @@ std::vector<Entry> Collect(RE::PlayerCharacter* p) {
     std::stable_sort(out.begin(), out.end(), [](const Entry& a, const Entry& b) {
         return a.shout != b.shout ? a.shout : a.name < b.name;  // shouts first, then powers, by name
     });
-    if (out.size() > 30) out.resize(30);
-    return out;
+    return out;  // every one: the page shows 30 at a time (src/menu_ui.inl)
 }
 
-// The page came up (main thread): fresh list, the cursor on what is on RT.
-void Refresh(RE::PlayerCharacter* p) {
+// A tab came up (main thread): a fresh list of its kind (shouts or powers), the cursor on what is on RT.
+void Refresh(RE::PlayerCharacter* p, bool shouts) {
+    g_showShouts = shouts;
     auto list = p ? Collect(p) : std::vector<Entry>{};
+    std::erase_if(list, [shouts](const Entry& e) { return e.shout != shouts; });
     int c = 0;
     for (std::size_t i = 0; i < list.size(); ++i) {
         if (list[i].id == g_onRt.load()) c = static_cast<int>(i);
     }
-    std::size_t shouts = 0;
-    for (auto& e : list) shouts += e.shout ? 1 : 0;
-    spdlog::info("thu'um: page shown, {} shouts and {} powers", shouts, list.size() - shouts);
+    spdlog::info("thu'um: {} tab shown, {} of them", shouts ? "shouts" : "powers", list.size());
     std::lock_guard lock(g_mutex);
     g_entries = std::move(list);
     g_cursor = c;
