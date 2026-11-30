@@ -128,6 +128,17 @@ def extract_textures(names: set[str]) -> int:
 STB = ROOT / "tools" / "dl-switchtoolbox" / "SwitchToolbox"
 
 
+def _dae_done(dae: Path, since: float) -> bool:
+    try:
+        if dae.stat().st_mtime < since:
+            return False
+        with open(dae, "rb") as fh:
+            fh.seek(max(0, dae.stat().st_size - 64))
+            return b"</COLLADA>" in fh.read()
+    except OSError:
+        return False
+
+
 def run_bfres2dae(models: list[str]) -> str:
     """BfresExport.exe (built by tools/bfres2dae/run.ps1) on the models, one process per model with a time limit:
     seen once 2026-11-26, the exporter wrote everything and then never exited."""
@@ -142,15 +153,17 @@ def run_bfres2dae(models: list[str]) -> str:
         with open(logf, "w") as fh:
             p = subprocess.Popen([str(exe), str(EXTRACTED), str(EXPORTED), f"Model/{m}.bfres"], cwd=STB,
                                  stdout=fh, stderr=subprocess.STDOUT)
-            # It often writes everything and then never exits: stop it once its "<model> -> <dae> (N meshes" line is
-            # out (else each model sat out the whole time limit, 10 min apiece).
+            # It often writes everything and then hangs inside Switch Toolbox's DAE export, before its own "-> <dae>"
+            # line: stop it once this run's DAE is complete (else each model sat out the whole time limit, 10 min
+            # apiece). The textures are written before the DAE.
+            start = time.time() - 2
             for _ in range(600):
                 try:
                     p.wait(timeout=1)
                     break
                 except subprocess.TimeoutExpired:
-                    if re.search(r" -> .*\(\d+ meshes", logf.read_text(errors="replace")):
-                        time.sleep(1)   # let it finish writing the textures it reported
+                    if _dae_done(dae_path(m), start):
+                        time.sleep(1)
                         break
             if p.poll() is None:
                 p.kill()   # this process only (its own PID)
@@ -160,11 +173,22 @@ def run_bfres2dae(models: list[str]) -> str:
     return log
 
 
+def _stale_textures(m: str) -> bool:
+    """the last export of m was missing textures that are extracted now (e.g. a build stopped between the export and
+    its re-export): its DAE lacks those PNGs, so it is not up to date"""
+    logf = EXPORTED / f"item_export_{m}.log"
+    if not logf.exists():
+        return False
+    return any((EXTRACTED / "Tex" / f"{t}.bntx").exists()
+               for t in re.findall(r"missing texture (\S+)", logf.read_text(errors="replace")))
+
+
 def export_daes(force: bool) -> None:
     extract_models()
     todo = [m for m in MODELS.values()
             if force or not (EXPORTED / m / f"{m.split('.', 1)[1]}.dae").exists()
-            or (EXPORTED / m / f"{m.split('.', 1)[1]}.dae").stat().st_mtime < (EXTRACTED / "Model" / f"{m}.bfres").stat().st_mtime]
+            or (EXPORTED / m / f"{m.split('.', 1)[1]}.dae").stat().st_mtime < (EXTRACTED / "Model" / f"{m}.bfres").stat().st_mtime
+            or _stale_textures(m)]
     for attempt in range(2):
         if not todo:
             return

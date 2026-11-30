@@ -341,15 +341,17 @@ makes them from your own files.*
 built from your own copy of the games by one script, `tools/build_assets.py`. Nothing from Nintendo's or Bethesda's
 games is redistributed here.
 
-> **Reproducibility (checked 2026-11-29):** `build_assets.py` was run in a clean copy of this repo with nothing but the
-> game files, and every output was compared with the author's installed build. Link's clips (adult and young), Navi,
-> Epona, the items and drops, the Great Spin effect, both perk plugins, the voices and sounds, the HUD and menu
-> sprites, the weapon icons and the Song Lock came out byte-identical. Cloth and item tables matched to the last
-> rounding digit, and the hearts matched when built with `--hearts-mod "Classic HUD Hearts"`. What is meant to differ
-> does: Link's clothing, because the author uses Longshot clothing mods ("Link Overhaul" textures, "Simple Tunic"
-> meshes, "1998 - Young Link" for young Link; `--child 1998` builds that one, the rest are manual steps in
-> [MODLOG.md](MODLOG.md)). In the safe field, one start position sits a few units higher. Matching versions are
-> required: Longshot v3.2.0 and Skyrim 1.7.104.
+> **Reproducibility (checked 2026-11-30):** `build_assets.py` was run in a clean copy of this repo with nothing but the
+> game files (and, for the optional steps, Relics of Hyrule, the Goron/Zora tunic mods and the music folders), and
+> every output was compared with the author's installed build. Link's clips (adult and young), Navi, Epona, the items
+> and drops, the Great Spin effect, both perk plugins, the voices and sounds, the music, the HUD and menu sprites, the
+> weapon icons, the Song Lock, OoT's creatures (meshes, textures, animations) and all 82 Relics of Hyrule models came out
+> byte-identical. Cloth and item tables matched to the last rounding digit, and the hearts matched when built with
+> `--hearts-mod "Classic HUD Hearts"`. What is meant to differ does: Link's clothing, because the author uses Longshot
+> clothing mods ("Link Overhaul" textures, "Simple Tunic" meshes, "1998 - Young Link" for young Link; `--child 1998`
+> builds that one) and bakes the tunics' woven tile into them (`tools/bake_cloth_tile.py`); those are manual steps in
+> [MODLOG.md](MODLOG.md). In the safe field, one start position sits a few units higher. A full build takes about ten
+> minutes (the first run takes longer: it downloads the tools and exports every model). Matching versions are required: Longshot v3.2.0 and Skyrim 1.7.104.
 
 ## Requirements
 - **Skyrim Special Edition 1.7.104** (AE runtime) + [SKSE64](https://skse.silverlock.org/) +
