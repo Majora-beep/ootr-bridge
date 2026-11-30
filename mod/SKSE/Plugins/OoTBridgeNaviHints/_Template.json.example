@@ -1,10 +1,11 @@
-// A template for your own Navi hints (or a location mod's). Copy it to a new name ending in .json, e.g.
-// "50_MyMod.json", in this same folder (Data\SKSE\Plugins\OoTBridgeNaviHints\). Every .json here is loaded, in file
-// name order; a hint with the same "id" as an earlier one replaces it, so files that sort later win.
+// A template for your own Navi hints and comments (or a location mod's). Copy it to a new name ending in .json, e.g.
+// "90_MyHints.json", in this same folder (Data\SKSE\Plugins\OoTBridgeNaviHints\). Every .json here is loaded, in file
+// name order; an entry with the same "id" as an earlier one replaces it, so files that sort later win.
+// Step-by-step guide: "_How to add hints and comments.txt" in this folder.
 //
-// Finding a place's name and ID: set NaviHintDebug=1 in OoTBridgeSkyrim.ini ([Navi]) and press D-pad right there.
-// The SKSE log (OoTBridgeSkyrim.log) then lists the location chain, its keywords and the cell, written the way a hint
-// names them. NaviHintDebug=2 shows the same in Navi's window instead of a hint.
+// Finding a place's name and ID: set NaviHintDebug=2 in OoTBridgeSkyrim.ini ([Navi]) and press D-pad right there:
+// Navi shows the location chain, its keywords and the cell, written the way a hint names them (1 = only in the SKSE
+// log, OoTBridgeSkyrim.log).
 //
 // Comments like these (// and /* */) are fine in the file.
 {
@@ -28,9 +29,28 @@
     },
     {
       "id": "mymod.questhint",
-      "quest": { "id": "MyQuestEditorID", "running": true, "minStage": 10, "maxStage": 40 },
+      "quest": { "id": "MyQuestEditorID", "minStage": 10, "maxStage": 40 },
       "text": "Shown anywhere while the quest is between stages 10 and 40."
     },
     { "id": "general.night", "disable": true }       // removes a hint from 00_General.json
+  ],
+  // her little comments in the speech balloon: an "event" says when (enterLocation, combat, lockOn, kill, lowHealth,
+  // night, dawn, weather, levelUp, idle, swim), the rest works like a hint
+  "comments": [
+    {
+      "id": "mymod.c.arrive",
+      "event": "enterLocation",
+      "location": "MyLocationMod.esp|0x000D62",
+      "text": ["What a place!", "Wow, look at this!"]  // one is picked at random
+    },
+    {
+      "id": "mymod.c.wolf",
+      "event": "lockOn",
+      "targetRace": "WolfRace",                       // lockOn / kill: a race editor ID, or "targetKeyword"
+      "chance": 0.5,                                  // only half the time
+      "cooldown": 600,                                // at most every 10 minutes
+      "text": "A wolf! Watch out for the pack!"
+    },
+    { "id": "c.idle", "disable": true }              // removes a comment from 05_Comments.json
   ]
 }

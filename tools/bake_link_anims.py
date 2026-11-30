@@ -4,7 +4,7 @@ on Link's model when Skyrim's world has a ledge in front of him.
 
 Source: work/link_climb_anims.json, sampled from the user's own romfs (Model/Player_Adult_0*_Animation.anim.bfres) with
 tools/bfres2dae AnimSample.exe:
-    AnimSample.exe X:\\OoTLinkSkyrim\\extracted work\\link_climb_anims.json "(?i)climb|grab|hang|cliff|..." Model\\Player_Adult_01_Animation.anim.bfres ...
+    AnimSample.exe extracted work\\link_climb_anims.json "(?i)climb|grab|hang|cliff|..." Model\\Player_Adult_01_Animation.anim.bfres ...
 
 Tracks: every bone is flagged QUATERNION, but most store Euler angles (X/Y/Z, W = 1, applied Rz*Ry*Rx as for Navi):
 a track is a quaternion if any frame has W != 1, else Euler. Checked: decoded frames reproduce the bind pose for still
@@ -58,6 +58,12 @@ SRC_LSWORD = ROOT / "work" / "link_lsword_anims.json"
 # those angles, Hook_Move_Cliff_Ed_U90 pulled up onto a ledge from below (the wall lift's end). Sampled with
 #     AnimSample.exe extracted work\link_hookmove_anims.json "^Hook_.*$" Model\Player_Adult_02_H_Animation.anim.bfres
 SRC_HOOKMOVE = ROOT / "work" / "link_hookmove_anims.json"
+# Doors and chests (2026-11-29, user: "you could use links own door opening animation from oot" - with Animated
+# Interactions installed): the remake's door push (Player_Adult_01: DoorPushOpenL at the door / 45 cm back) and its
+# treasure chest opening (Player_Adult_Demo), played on Link's model when follow's A opens a Skyrim door or chest
+# (src/animated_interactions.inl). Sampled with
+#     AnimSample.exe extracted work\link_door_anims.json "^(DoorPushOpen[LR]_(0|45)cm_F_Ang0_Foot[LR]|Demo_Front_OpenTreasureBox_Adult)$" Model\Player_Adult_01_Animation.anim.bfres Model\Player_Adult_Demo_Animation.anim.bfres
+SRC_DOOR = ROOT / "work" / "link_door_anims.json"
 SKEL = ROOT / "work" / "oot_skeleton.json"
 # Child Link's own clips (2026-11-28: "child link cannot raise shield" - his crouch behind the shield), sampled from
 # Player_Child_0*_Animation.anim.bfres the same way: written as "Child_<name>", bones he has no track for at the child
@@ -82,7 +88,13 @@ CHILD_CLIPS = ["Guard_Crouch", "Boomerang_Charge_ShieldGuard",
                "Pose_BombChu", "Lift_Put_BombChu", "Pose_Boomerang",
                # young Link holding a found item up (2026-11-29: "the animation when link finds something new isnt
                # playing correctly" - child Link had no item-get pose)
-               "Evt_Get"]
+               "Evt_Get",
+               # the real item get: Link raising the found item over his head and holding it there (2026-11-29: the
+               # remake's Evt_Get keeps his hands at his waist - "link doesnt hold the item above his head")
+               "Demo_Get_Child", "Demo_Get_Child_Loop",
+               # his standing legs under the boomerang / slingshot aim (2026-11-29: "young link is doing a crouch before he
+               # throws his boomerang or shoots his slingshot"; frame 0 only, from Player_Child_04_Animation.anim.bfres)
+               "Wait"]
 OUT = ROOT / "mod" / "SKSE" / "Plugins" / "OoTBridgeLinkAnims.bin"
 FPS = 30.0
 CLIPS = ["Stair_HandClimb_90cm", "Stair_HandClimb_90cm_Sword", "Stair_HandClimb_140cm", "Stair_HandClimb_140cm_Sword",
@@ -91,15 +103,30 @@ CLIPS = ["Stair_HandClimb_90cm", "Stair_HandClimb_90cm_Sword", "Stair_HandClimb_
          # the Biggoron Sword (SRC_LSWORD); the Horizontal ones are stored cut to 31 characters
          "LSword_Attack_Horizontal1_From_L", "LSword_Attack_Horizontal2_From_R", "LSword_Attack_Vertical1_From_L",
          "LSword_Attack_Horizontal6_From_R", "LSword_Attack_Jump_Land", "Pose_LSword",
+         # adult Link raising a found item over his head and holding it (SRC_GET; Player_Adult_Demo_Animation)
+         "Demo_Get_Adult", "Demo_Get_Adult_Loop",
          # riding (2026-11-29: "links riding animation doesnt fit the horse"): the remake's rider set from
          # Player_Adult_02_H_Animation, the same lengths as Epona's gaits so they keep in step (src/rider_pose.inl)
          "Horse_Wait", "Horse_Move_Gear_1", "Horse_Move_Gear_2", "Horse_Move_Gear_3", "Horse_Move_Gear_Top",
          "Horse_Move_Back", "Horse_Wait_Curve_L_Loop", "Horse_Wait_Curve_R_Loop", "Horse_Jump_Gear_Top",
          "Horse_Free_Fall_Ed",
+         # mounted combat (2026-11-29: "a mounted combat system like the one in oot" - OoT on Epona is the bow only):
+         # holding the bow riding, the draw, the aim, the shot, the reload, and being hit on horseback
+         "Pose_Horse_Bow", "Pose_Horse_Bow_Gear_3", "Pose_Horse_Bow_Gear_Top", "Horse_Bow_Attack_Charge_St",
+         "Horse_Bow_Attack_Charge", "Horse_Bow_Attack_Shoot", "Horse_Bow_Attack_Load", "Horse_Damage",
          # the hookshot flight (SRC_HOOKMOVE)
          "Hook_Move_D90", "Hook_Move_D45", "Hook_Move", "Hook_Move_U45", "Hook_Move_U90",
          "Hook_Move_Ed_D90", "Hook_Move_Ed_D45", "Hook_Move_Ed", "Hook_Move_Ed_U45", "Hook_Move_Ed_U90",
-         "Hook_Move_Cliff_Ed_U90"]
+         "Hook_Move_Cliff_Ed_U90",
+         # the remake's wall climb, on Skyrim walls climbed with the FreeClimb mod (2026-11-29: "take the climbing
+         # animation that link uses in oot and make it compatible with this mod"; src/freeclimb_pose.inl). From
+         # SRC (sampled with the mantle clips): hanging, moving slow / fast in eight directions, hops, the catch, the top
+         "Wall_Climb_Wait", "Wall_Climb_Ready", "Wall_Climb_Up_Ed",
+         *[f"Wall_Climb_Move_{s}_{d}" for s in ("Slow", "Fast") for d in ("U", "UR", "R", "DR", "D", "DL", "L", "UL")],
+         "Wall_Climb_Jump_U_FootL", "Wall_Climb_Jump_U_FootR", "Wall_Climb_Jump_L", "Wall_Climb_Jump_R",
+         "Wall_Climb_Jump_UL", "Wall_Climb_Jump_UR",
+         # doors and chests (SRC_DOOR)
+         "DoorPushOpenL_0cm_F_Ang0_FootL", "DoorPushOpenL_45cm_F_Ang0_FootL", "Demo_Front_OpenTreasureBox_Adult"]
 
 
 def euler_xyz(rx: float, ry: float, rz: float) -> np.ndarray:
@@ -132,7 +159,7 @@ def mat_to_quat(R: np.ndarray) -> np.ndarray:
 
 def main() -> None:
     data = json.loads(SRC.read_text())
-    for extra in (SRC_SWIM, SRC_HOOK, SRC_AIR, SRC_FACE, SRC_GET, SRC_HAMMER, SRC_LSWORD, SRC_HOOKMOVE):
+    for extra in (SRC_SWIM, SRC_HOOK, SRC_AIR, SRC_FACE, SRC_GET, SRC_HAMMER, SRC_LSWORD, SRC_HOOKMOVE, SRC_DOOR):
         if extra.exists():
             data.update(json.loads(extra.read_text()))
     clips = list(CLIPS)

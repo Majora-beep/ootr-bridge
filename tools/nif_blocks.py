@@ -45,6 +45,10 @@ def blocks(path):
         if t in NET:
             o = 4 if t == "BSLightingShaderProperty" else 0  # SSE: a lighting shader starts with its shader type
             name, nextra = struct.unpack_from("<iI", b, o)
+            if o + 12 + 4 * nextra > len(b):  # not the layout we expect (e.g. an effect shader nifly wrote shifted)
+                out.append((k, t, sizes[k], "unreadable header", i))
+                i += sizes[k]
+                continue
             refs = struct.unpack_from(f"<{nextra}i", b, o + 8) if nextra < 64 else ("?",)
             ctrl = struct.unpack_from("<i", b, o + 8 + 4 * min(nextra, 64))[0]
             info = f"name {strs[name] if 0 <= name < len(strs) else name!r}, extra {list(refs)}, controller {ctrl}"

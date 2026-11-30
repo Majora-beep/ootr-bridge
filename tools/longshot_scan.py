@@ -42,7 +42,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SCAN_DIR = ROOT / "work" / "scan"
 CMD_FILE = SCAN_DIR / "cmd.json"
 OUT_FILE = SCAN_DIR / "out.json"
-IMAGE_DIR = Path(r"X:\Longshot\LongshotLauncher-data\work\sa\image")
+IMAGE_DIR = Path(os.environ.get("OOTR_LONGSHOT_SA") or SystemExit(
+    "set OOTR_LONGSHOT_SA to Longshot's analysis image folder (<LongshotLauncher-data>\\work\\sa\\image)"))
 GUEST_IMAGE_BASE = 0x80000000
 KNOWN_GUEST_BASE = 0x100000000000  # host address of guest address 0 in Longshot v3.0.0
 

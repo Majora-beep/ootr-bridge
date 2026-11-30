@@ -280,8 +280,19 @@ void CommentsTick(RE::PlayerCharacter* player, bool loaded, bool blocked) {
 Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> g_balloonTex;
 bool g_balloonTried = false;
 
-void DrawComment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H, const Snap& s) {
-    if (s.comment.empty()) return;
+// One speech balloon in the remake's balloon art: Navi's comments, and other speakers' lines (outfit_look.inl's NPC
+// remarks: their name on the first line, in nameColor). Anchored where its tail points (0..1 of the screen, y down).
+struct Balloon {
+    std::wstring text, name;
+    std::int64_t startNs = 0, endNs = 0;
+    bool anchor = false;
+    float x = 0.5f, y = 0.25f;
+    RE::NiColor fill, edge;
+    DirectX::XMFLOAT4 nameColor{1.0f, 0.85f, 0.45f, 1.0f};
+};
+
+void DrawBalloon(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H, const Balloon& bl) {
+    if (bl.text.empty()) return;
     if (!g_balloonTried) {
         g_balloonTried = true;
         if (FAILED(DirectX::CreateDDSTextureFromFile(device, L"Data\\textures\\oot\\hud\\navi_balloon.dds", nullptr, &g_balloonTex))) {
@@ -292,8 +303,8 @@ void DrawComment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H
     }
     using namespace ootdialogue;
     const std::int64_t now = NowNs();
-    const float local = static_cast<float>(now - s.commentStartNs) / 1e9f;
-    const float left = static_cast<float>(s.commentEndNs - now) / 1e9f;
+    const float local = static_cast<float>(now - bl.startNs) / 1e9f;
+    const float left = static_cast<float>(bl.endNs - now) / 1e9f;
     const float in = std::clamp(local / 0.18f, 0.0f, 1.0f);
     const float alpha = in * std::clamp(left / 0.35f, 0.0f, 1.0f);
     if (alpha <= 0.0f) return;
@@ -301,7 +312,9 @@ void DrawComment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H
     const auto& tf = *r.text;
     const float k = std::max(0.3f, g_settings.naviCommentScale) * pop;
     const float ts = 0.021f * H / kTextPx * k;
-    const auto lines = Wrap(tf, s.comment, 0.30f * W / ts);
+    auto lines = Wrap(tf, bl.text, 0.30f * W / ts);
+    const size_t first = bl.name.empty() ? 0 : 1;  // lines[0] is the speaker's name
+    if (first) lines.insert(lines.begin(), bl.name);
     float textW = 0.0f;
     for (const auto& l : lines) textW = std::max(textW, Measure(tf, l) * ts);
     const float lineH = tf.GetLineSpacing() * ts * 1.1f;
@@ -311,14 +324,14 @@ void DrawComment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H
     const float pad = 24.0f * sc;
     const float mid = std::max(0.0f, textW + 2.0f * pad - 144.0f * sc);
     const float bw = 171.0f * sc + mid, bh = 117.0f * sc;
-    const float ax = s.commentAnchor ? s.commentX * W : 0.5f * W;
-    const float ay = s.commentAnchor ? s.commentY * H : 0.25f * H;
+    const float ax = bl.anchor ? bl.x * W : 0.5f * W;
+    const float ay = bl.anchor ? bl.y * H : 0.25f * H;
     float x0 = ax - 35.0f * sc, y0 = ay - 0.012f * H - 103.0f * sc;
     x0 = std::clamp(x0, 0.01f * W, std::max(0.01f * W, 0.99f * W - bw));
     y0 = std::clamp(y0, 0.01f * H, std::max(0.01f * H, 0.95f * H - bh));
     if (g_balloonTex) {
-        const auto& fc = g_settings.naviCommentFill;
-        const auto& ec = g_settings.naviColorIdle;
+        const auto& fc = bl.fill;
+        const auto& ec = bl.edge;
         const float fa = alpha * 0.88f;
         const DirectX::XMVECTORF32 fill{{{fc.red * fa, fc.green * fa, fc.blue * fa, fa}}};
         const DirectX::XMVECTORF32 edge{{{ec.red * alpha, ec.green * alpha, ec.blue * alpha, 0.0f}}};  // added light
@@ -342,8 +355,22 @@ void DrawComment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H
     for (size_t i = 0; i < lines.size(); ++i) {
         const float lw = Measure(tf, lines[i]) * ts;
         Text(b, tf, lines[i], cx - lw * 0.5f, cy - textH * 0.5f + lineH * static_cast<float>(i) + (lineH - tf.GetLineSpacing() * ts) * 0.5f,
-             ts, {1, 1, 1, 1}, alpha);
+             ts, i < first ? bl.nameColor : DirectX::XMFLOAT4{1, 1, 1, 1}, alpha);
     }
+}
+
+void DrawComment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H, const Snap& s) {
+    if (s.comment.empty()) return;
+    Balloon bl;
+    bl.text = s.comment;
+    bl.startNs = s.commentStartNs;
+    bl.endNs = s.commentEndNs;
+    bl.anchor = s.commentAnchor;
+    bl.x = s.commentX;
+    bl.y = s.commentY;
+    bl.fill = g_settings.naviCommentFill;
+    bl.edge = g_settings.naviColorIdle;
+    DrawBalloon(b, device, W, H, bl);
 }
 
 }  // namespace navihints

@@ -137,7 +137,7 @@ def main():
     (out_mod / "README.txt").write_text(
         "OoTBridge Safe Field (OoT x Skyrim bridge): Hyrule Field (adult and child) without exits, enemies, NPCs, animals, events,\n"
         "grottos, chests, signs or Navi hints, so Link can walk freely while you play Skyrim. Built by\n"
-        "X:\\OoTLinkSkyrim\\tools\\make_safe_field.py from your own game files. Remove this folder to get the normal\n"
+        "tools\\make_safe_field.py (OOTR Bridge) from your own game files. Remove this folder to get the normal\n"
         "field back (Longshot reads mods at start).\n")
 
 

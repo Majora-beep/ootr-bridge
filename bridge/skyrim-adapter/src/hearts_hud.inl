@@ -24,6 +24,8 @@ OverlayDrawFn g_drawDialogue = nullptr;
 std::atomic<bool> g_dialogueWanted{false};
 // And one for the OoT HUD (src/oot_hud.inl): drawn after the hearts, before the item menu (which stays on top).
 OverlayDrawFn g_drawHud = nullptr;
+// Drawn first, under the hearts and the compass (the Lens of Truth's screen overlay, src/oot_hud.inl), while the HUD is.
+OverlayDrawFn g_drawUnder = nullptr;
 std::atomic<bool> g_hudWanted{false};
 // And the restyled compass bar (src/compass_ui.inl): drawn before the OoT HUD.
 OverlayDrawFn g_drawCompass = nullptr;
@@ -67,6 +69,7 @@ struct Gpu {
     ComPtr<ID3D11ShaderResourceView> tex;
     ComPtr<ID3D11ShaderResourceView> arrowTex;  // null if missing: hearts still draw
     ComPtr<ID3D11ShaderResourceView> arrowTrimTex;  // OoT's white edge, drawn untinted over the arrow (null: no trim)
+    ComPtr<ID3D11ShaderResourceView> arrowGlowTex;  // the soft halo under each arrow, additive (null: no halo)
     ComPtr<ID3D11ShaderResourceView> whiteTex;  // 1x1 white: the age switch's black fade (g_screenBlack)
     bool ddRows = false;  // hearts.dds has the Double Defense rows (480x288; an older 480x96 atlas has not)
     std::uint64_t frames = 0;
@@ -231,6 +234,10 @@ bool Init(IDXGISwapChain* sc) {
                                                  &g.arrowTrimTex))) {
         spdlog::warn("hearts: textures\\oot\\hud\\lockon_arrow_trim.dds not loaded; lock-on arrows without the white trim");
     }
+    if (FAILED(DirectX::CreateDDSTextureFromFile(g.device.Get(), L"Data\\textures\\oot\\hud\\lockon_arrow_glow.dds", nullptr,
+                                                 &g.arrowGlowTex))) {
+        spdlog::warn("hearts: textures\\oot\\hud\\lockon_arrow_glow.dds not loaded; lock-on arrows without their halo");
+    }
     {
         const std::uint32_t white = 0xFFFFFFFFu;
         D3D11_TEXTURE2D_DESC td{};
@@ -279,6 +286,30 @@ void Draw(IDXGISwapChain* sc) {
     if (FAILED(sc->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
     D3D11_TEXTURE2D_DESC desc{};
     back->GetDesc(&desc);
+    // Community Shaders' HDR output (2026-11-29, traversal_compat.inl): the art is sRGB for an 8-bit back buffer
+    // 2026-11-29: Community Shaders' Upscaling makes the buffer 10-bit for frame generation and keeps the SDR (sRGB)
+    // colour space when its HDR is off, where 8-bit sRGB art draws right: only an HDR colour space is warned about
+    // (its "HDR Display" / "enableHDR" in SettingsUser.json; no file or no key keeps the warning).
+    static bool hdrWarned = false;
+    bool hdrSpace = true;
+    if (!hdrWarned && desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM) {
+        std::ifstream f("Data\\SKSE\\Plugins\\CommunityShaders\\SettingsUser.json");
+        std::stringstream ss;
+        ss << f.rdbuf();
+        const std::string js = ss.str();
+        const auto at = js.find("\"enableHDR\"");
+        if (at != std::string::npos) {
+            const auto colon = js.find(':', at);
+            const auto v = colon != std::string::npos ? js.find_first_not_of(" \t", colon + 1) : std::string::npos;
+            hdrSpace = v != std::string::npos && js.compare(v, 4, "true") == 0;
+        }
+    }
+    if (!hdrWarned && hdrSpace &&
+        (desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM || desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)) {
+        hdrWarned = true;
+        spdlog::warn("hearts: the back buffer is HDR (format {}, Community Shaders' HDR?) - the OoT HUD's colours may "
+                     "look washed out or dim; turn HDR off there if they do", static_cast<int>(desc.Format));
+    }
     // A view made per frame and dropped after: holding the back buffer would block the game's ResizeBuffers.
     ComPtr<ID3D11RenderTargetView> rtv;
     if (FAILED(g.device->CreateRenderTargetView(back.Get(), nullptr, &rtv))) {
@@ -301,6 +332,7 @@ void Draw(IDXGISwapChain* sc) {
     const double rate = g_hearts.low.load() ? 2.6 : 1.3;  // beats per second
     const float beat = static_cast<float>(std::max(0.0, std::sin(t * rate * 2.0 * 3.14159265)));
     g.batch->Begin(DirectX::SpriteSortMode_Deferred, g.states->AlphaBlend(), g.states->LinearClamp());
+    if (hudOn && g_drawUnder) g_drawUnder(*g.batch, g.device.Get(), W, H);  // under everything else
     for (int i = 0; i < containers; ++i) {
         const int q = std::clamp(quarters - 4 * i, 0, 4);
         const RECT src = HeartSrc(q);
@@ -315,13 +347,22 @@ void Draw(IDXGISwapChain* sc) {
         const float ta = static_cast<float>(std::max(0LL, NowNs() - g_arrows.sinceNs.load())) / 1e9f;
         const float fly = 1.0f + 2.0f * std::pow(std::max(0.0f, 1.0f - ta / 0.2f), 2.0f);  // OoT's arrows close in
         const float spin = std::fmod(ta * 1.2f, 6.2831853f);
-        const float size = std::clamp(r * 0.5f, 14.0f, 0.06f * H);
+        // 2026-11-29 (a remake screenshot): smaller than before against the ring (the triangle ~1/3 of its radius),
+        // pale salmon fill, white trim, a soft warm halo (tools/make_lockon_arrow.py)
+        const float size = std::clamp(r * 0.38f, 12.0f, 0.05f * H);
         const auto& c = g_settings.lockArrowColor;
         const DirectX::XMVECTORF32 tint{{{c.red, c.green, c.blue, 1.0f}}};
+        const auto& gc = g_settings.lockArrowGlow;
+        const DirectX::XMVECTORF32 glowTint{{{gc.red, gc.green, gc.blue, 0.0f}}};  // alpha 0: added (premultiplied)
+        const bool glow = g.arrowGlowTex && gc.red + gc.green + gc.blue > 0.0f;
         for (int k = 0; k < 4; ++k) {
             const float a = spin + 0.7853982f + k * 1.5707963f;
             const DirectX::XMFLOAT2 pos{cx + std::cos(a) * r * fly, cy + std::sin(a) * r * fly};
             // the sprite's tip points down (+y); turned by a + 90 degrees it points at the centre
+            if (glow) {  // 128 px, twice the sprite's area round the same triangle
+                g.batch->Draw(g.arrowGlowTex.Get(), pos, nullptr, glowTint, a + 1.5707963f, DirectX::XMFLOAT2{64.0f, 64.0f},
+                              size / 64.0f);
+            }
             g.batch->Draw(g.arrowTex.Get(), pos, nullptr, tint, a + 1.5707963f, DirectX::XMFLOAT2{32.0f, 32.0f}, size / 64.0f);
             // User, 2026-11-27: "add a white trim along the arrows of the ztargetting feature" - untinted, over the fill
             if (g.arrowTrimTex) {

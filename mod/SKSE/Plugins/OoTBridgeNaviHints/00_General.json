@@ -6,7 +6,8 @@
 //     keywords on their own places, so a new mod's crypt or city gets these hints without a file of its own.
 //
 // Edit freely: change a "text", add lines to its list (each press gives the next one), or add hints of your own.
-// Changes are picked up on the next press, no restart needed. The full format is in docs/NAVI.md; in short:
+// Changes are picked up on the next press, no restart needed. Step-by-step guide: "_How to add hints and
+// comments.txt" in this folder; the full format is in docs/NAVI.md. In short:
 //   "location"   location name, editor ID or "Plugin.esp|0x123456"; also matches everything inside it
 //   "keyword"    a location keyword's editor ID, e.g. "LocTypeDungeon"
 //   "cell" / "worldspace" / "interior": true|false

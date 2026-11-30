@@ -531,6 +531,29 @@ void BoomerangAimOverlay() {
     swim::Overlay(clip, t, w * w * (3.0f - 2.0f * w), true, true);
 }
 
+// Child Link standing while he readies the boomerang or slingshot (2026-11-29: "young link is doing a crouch before he
+// throws his boomerang or shoots his slingshot"): OoT's own charge clips bend his knees and drop his hips; the remake's
+// child Wait (frame 0) over his hips and legs only, so the arms keep the aim clips above. Not while he moves (OoT's
+// walk stays his). In / out over 0.12 s.
+void ChildAimStandOverlay() {
+    static float w = 0.0f;
+    static Clock::time_point last{};
+    const auto now = Clock::now();
+    const float dt = last.time_since_epoch().count() == 0 ? 0.0f
+                                                         : std::clamp(std::chrono::duration<float>(now - last).count(), 0.0f, 0.1f);
+    last = now;
+    const bool want = itemtools::ChildAimStand() && g_linkSpeed < 0.3f;
+    w = std::clamp(w + (want ? dt : -dt) / 0.12f, 0.0f, 1.0f);
+    if (w <= 0.0f || !LoadMantleAnims()) return;
+    static int clip = -2;
+    if (clip == -2) {
+        clip = g_mantleAnims.Find("Child_Wait");
+        if (clip < 0) spdlog::warn("item models: Child_Wait missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+        else spdlog::info("item models: child aim stance ready (Child_Wait under the arms)");
+    }
+    swim::Overlay(clip, 0.0f, w * w * (3.0f - 2.0f * w), true, false, false, true);
+}
+
 // Child Link's slingshot (2026-11-28: "child links slingshot has no animations"): the remake's own clips over his
 // upper body - Sling_Attack_Charge_St raising it as RT goes down, Sling_Attack_Charge held while aiming, then
 // Sling_Attack_Shoot as the seed leaves and Sling_Attack_Load (itemtools::SlingAnim). In 0.1 s, out with the reload.
@@ -703,6 +726,7 @@ void PoseOverlays() {
     BoomerangAimOverlay();
     StickHoldOverlay();
     SlingOverlay();
+    ChildAimStandOverlay();  // his legs straight under the boomerang / slingshot aim
     ChildHoldOverlay();
     ChildShotOverlay();
     BiggoronOverlay();
@@ -832,11 +856,62 @@ std::string g_nockModel;
 // cleared on unskinned pieces - vanilla ground models carry it and then draw nowhere; 2026-11-27: the nocked arrow
 // was attached but "still invisible", while Skyrim's gear on Link, made this way, shows), its BSFadeNode root swapped
 // for a plain NiNode as well.
+// Leaf-animated models (2026-11-29: two renderer crashes, access violation reading -1 in BSBatchRenderer one frame
+// after a grass cut, grass_cut.inl's clippings): Skyrim's plants (shrubs, flowers, flora, landscape grass) have a
+// BSLeafAnimNode root and shapes with the Tree_Anim shader flag, which reads its wind from that node; with the root
+// swapped for a plain node it reads garbage. Such a copy is made a deep copy (NiObject::CreateDeepCopy: its own shader
+// properties, never the shared ones the world's plants draw with) and Tree_Anim is cleared on it: the copy is drawn
+// still, as an ordinary lit shape.
+bool HasTreeAnim(RE::NiAVObject* o, int depth = 0) {
+    if (!o || depth > 32) return false;
+    if (auto* geo = o->AsGeometry()) {
+        auto* sp = geo->GetGeometryRuntimeData().shaderProperty.get();
+        return sp && sp->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTreeAnim);
+    }
+    if (auto* n = o->AsNode()) {
+        for (auto& ch : n->GetChildren()) {
+            if (HasTreeAnim(ch.get(), depth + 1)) return true;
+        }
+    }
+    return false;
+}
+int ClearTreeAnim(RE::NiAVObject* o, int depth = 0) {
+    if (!o || depth > 32) return 0;
+    if (auto* geo = o->AsGeometry()) {
+        auto* sp = geo->GetGeometryRuntimeData().shaderProperty.get();
+        if (sp && sp->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTreeAnim)) {
+            sp->SetFlags(RE::BSShaderProperty::EShaderPropertyFlag8::kTreeAnim, false);
+            return 1;
+        }
+        return 0;
+    }
+    int n = 0;
+    if (auto* node = o->AsNode()) {
+        for (auto& ch : node->GetChildren()) n += ClearTreeAnim(ch.get(), depth + 1);
+    }
+    return n;
+}
 RE::NiNode* LoadSkyrimModelCopy(const char* path) {
     auto* m = MakeGearCopy(path, 4);
     if (!m || !m->AsFadeNode()) return m;
+    RE::NiPointer<RE::NiNode> shallow;  // the first copy, while the deep one is made from it
+    RE::NiPointer<RE::NiObject> deep;   // kept alive until its children have moved to the plain root
+    if (HasTreeAnim(m)) {
+        shallow.reset(m);
+        m->CreateDeepCopy(deep);
+        auto* dn = deep ? netimmerse_cast<RE::NiNode*>(deep.get()) : nullptr;
+        // a deep copy keeps its root's type (BSLeafAnimNode, a fade node): anything else is refused, not guessed at
+        if (!dn || !dn->AsFadeNode() || !HasTreeAnim(dn)) {
+            spdlog::warn("models: {} is leaf-animated and its deep copy failed; not shown", path);
+            return nullptr;
+        }
+        const int cleared = ClearTreeAnim(dn);
+        static int logged = 0;
+        if (logged++ < 20) spdlog::info("models: {} leaf-animated: deep copy, Tree_Anim cleared on {} shape(s)", path, cleared);
+        m = dn;  // its children move to the plain root below; `deep` keeps it alive until then
+    }
     auto* plain = RE::NiNode::Create(static_cast<std::uint16_t>(m->GetChildren().size()));
-    if (!plain) return m;
+    if (!plain) return deep ? nullptr : m;  // (a deep copy dies with `deep` on return)
     plain->name = m->name;
     plain->local = m->local;
     RE::NiPointer<RE::NiNode> hold(m);  // the old root goes when the last child has moved
@@ -1231,6 +1306,11 @@ void Update(RE::PlayerCharacter* player) {
     const bool time = itemmenu::Ocarina() == 2;
     ShowSet("ocarina_time", ocarina && time);
     ShowSet("ocarina_fairy", ocarina && !time);
+    // the Lens of Truth's goggles while it is on (user, 2026-11-29: "when hitting up on the dpad to activate the lens the
+    // model should appear on link on the skyrim side"): the remake's armor for his age, on Head_2
+    const bool lens = lenstruth::Active();
+    ShowSet("glasstruth_adult", lens && adult);
+    ShowSet("glasstruth_child", lens && child);
     SlingBand();
     UpdateChildFlight();
     itemget::UpdateHeld();

@@ -7,8 +7,9 @@ in:  exported/UI_Common/ (tools/bfres2dae/bntxdump.ps1 of UI/Layout2Archive/Comm
      <romfs>/Font2/Scalable/*.bfotf.zs (zstd, then the Switch font XOR: word 0 ^ 0x7F9A0218 is the key, word 1 ^ key is
      the size, the font follows XORed with the key word by word, big endian)
 out: mod/textures/oot/ui/dialogue.dds          - the window pieces, 1600x672 B8G8R8A8, premultiplied alpha
-     mod/textures/oot/ui/dialogue_text.spritefont - Clarimo UD PE DemiBold, 64 px (the remake's text face)
-     mod/textures/oot/ui/dialogue_name.spritefont - Cetra Display Pro Medium, 56 px (name tags)
+     mod/textures/oot/ui/dialogue_text.spritefont - Cetra Display Pro Medium, 64 px (the remake's emphasis face)
+     mod/textures/oot/ui/dialogue_name.spritefont - Cetra Display Pro Medium, 56 px
+     mod/textures/oot/ui/dialogue_body.spritefont - Cetra Display Pro Regular, 64 px (the remake's text face: lines, captions)
 
 Atlas layout (the plugin's kRects must match):
      window    (   0,   0, 1467, 400)  shadow + dark base + white deco rim
@@ -105,9 +106,11 @@ def build_atlas() -> None:
         atlas[y:y + h, x:x + w] = img
 
     dark = (0.035, 0.045, 0.075)
-    window = layers(tint(load("MessageWindowCommonBaseSh_00"), (0, 0, 0), 0.55),
-                    tint_mul(load("MessageWindowCommonBase_00"), (0.05, 0.065, 0.11), 0.86),
-                    tint(load("MessageWindowCommonDeco_00"), (1, 1, 1), 0.92))
+    # 2026-11-29, against the user's screenshot of the remake's talk window ("i need them to be exactly like that"):
+    # a see-through neutral black (the world shows through), the scrollwork a dim grey, not white
+    window = layers(tint(load("MessageWindowCommonBaseSh_00"), (0, 0, 0), 0.5),
+                    tint_mul(load("MessageWindowCommonBase_00"), (0.022, 0.021, 0.019), 0.64),
+                    tint(load("MessageWindowCommonDeco_00"), (0.38, 0.37, 0.34), 0.9))
     put(window, 0, 0)
     base = tint_mul(load("MessageBtnBase_00"), dark, 0.88)
     sh = tint(load("MessageBtnBaseSh_00"), (0, 0, 0), 0.5)
@@ -116,8 +119,9 @@ def build_atlas() -> None:
                tint(load("MessageBtnLineSelect_00"), (1.0, 0.86, 0.42), 1.0)), 533, 400)
     put(tint(load("MessageBtnBaseDecideGlow_00"), (1.0, 0.85, 0.45), 0.8), 1066, 400)
     name = load("MessageNameTextBg_03")
-    put(layers(tint_mul(name, (0.05, 0.065, 0.11), 0.92), tint(load("MessageNameTextBg_01"), (1, 1, 1), 0.9)), 0, 533)
-    put(layers(tint(load("AbtnArrowSh_00"), (0, 0, 0), 0.6), tint_mul(load("AbtnArrow_00"), (1.0, 0.92, 0.55))), 220, 533)
+    # the name tag: the remake's soft greyish tan, no bright rim; the "next" arrow white
+    put(layers(tint_mul(name, (0.44, 0.41, 0.37), 0.88), tint(load("MessageNameTextBg_01"), (0.55, 0.52, 0.47), 0.5)), 0, 533)
+    put(layers(tint(load("AbtnArrowSh_00"), (0, 0, 0), 0.6), tint_mul(load("AbtnArrow_00"), (0.97, 0.97, 0.95))), 220, 533)
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "dialogue.dds").write_bytes(dds_bgra(ATLAS_W, ATLAS_H, premul(atlas)))
     preview = Image.new("RGBA", (ATLAS_W, ATLAS_H), (70, 110, 70, 255))
@@ -211,8 +215,12 @@ def make_spritefont(font_name: str, px: int, out: Path) -> None:
 
 def main() -> None:
     build_atlas()
-    make_spritefont("ClarimoUDPE-DemiBold", 64, OUT / "dialogue_text.spritefont")
+    # the remake's own text faces (romfs Font2 Font.bfarc: "Normal" = Cetra Display Pro Regular, "NormalBgWhite" = its
+    # Medium; Clarimo is only its Japanese fallback) - 2026-11-29, found matching the user's screenshot of the talk window
+    make_spritefont("CetraDisplayPro-Medium", 64, OUT / "dialogue_text.spritefont")
     make_spritefont("CetraDisplayPro-Medium", 56, OUT / "dialogue_name.spritefont")
+    # the remake's talk window sets its lines and name tags in the regular weight (2026-11-29 screenshot)
+    make_spritefont("CetraDisplayPro-Regular", 64, OUT / "dialogue_body.spritefont")
 
 
 if __name__ == "__main__":

@@ -347,7 +347,7 @@ struct ToolSettings {
     float bombFuseMs = 3500.0f, bombThrow = 350.0f, bombRadius = 260.0f, bombDamage = 40.0f;
     float bombThrowDelayMs = 150.0f, bombThrowUp = 300.0f;  // throw animation to release; upward speed (u/s) of the arc
     float chuSpeed = 300.0f, chuFuseMs = 4000.0f, chuDropDelayMs = 300.0f;
-    float hookshotRange = 700.0f, longshotRange = 1400.0f, chainSpeed = 2400.0f, pullSpeed = 1000.0f;
+    float hookshotRange = 850.0f, longshotRange = 1700.0f, chainSpeed = 2400.0f, pullSpeed = 1000.0f;
     float wallLift = 1500.0f, wallLiftSpeed = 800.0f;  // the hookshot's wall lift: highest face it reels Link up (0 off)
     float dinDelayMs = 900.0f, dinRadius = 600.0f, dinDamage = 50.0f;
     float nayruDelayMs = 1200.0f;
@@ -593,11 +593,15 @@ struct Pull {
     float delay = 0.0f, dur = 0.0f, heading = 0.0f;
     bool high = false;     // hooked above Link's reach from the ground: hanging below the claw when he gets there
     bool surface = false;  // the claw bit the world (not a big actor): a wall it can lift Link up
+    bool fcWait = false;   // stage 2 handed to FreeClimb (freeclimb_compat.inl HookCatch): follow is paused meanwhile
     // stage 3: Link's feet up the face (path, pathLen long), the claw hopping from clawFrom to the lip (edge), then the
     // climb onto the top at climbTo
     std::vector<RE::NiPoint3> path;
     float pathLen = 0.0f;
     RE::NiPoint3 clawFrom{}, edge{}, climbTo{};
+    // stage 0: where Link was last placed clear of the world (PullBlocked checks each step from here)
+    RE::NiPoint3 last{};
+    bool lastSet = false;
 } g_pull;
 // The remake's hookshot clips on Link through the pull (user, 2026-11-28: "port over the animation link does when hes
 // being pulled by the hookshot"). The remake has no clip named for the pull; its hookshot set has Wall_Hit_Hook
@@ -791,6 +795,15 @@ float HammerHoldWeight() {
     return std::clamp((since - swing) / 0.25f, 0.0f, 1.0f);
 }
 int HookShown() { return Clock::now() < g_hookShowUntil ? g_hookKind : 0; }
+// The hookshot / longshot up, its chain out or Link pulled, and 0.8 s after: OoT's sword is not out, whatever its flags
+// say (2026-11-29: "when pulling out the hookshot link shakes" - the log had "OoT Link has out his sword -> Skyrim
+// weapon drawn" as the longshot came up, Skyrim's draw fighting the aim pose).
+bool HookBusy() {
+    static Clock::time_point lastBusy{};
+    const auto now = Clock::now();
+    if (HookShown() != 0 || g_hook.phase != 0 || g_pull.active) lastBusy = now;
+    return lastBusy.time_since_epoch().count() != 0 && now - lastBusy < std::chrono::milliseconds(800);
+}
 bool ChildToolInHand();  // the Deku Stick or slingshot (child tools, below)
 bool ToolInHand() { return HammerActive() || HookShown() != 0 || ChildToolInHand(); }
 int HookPhase() { return g_hook.phase; }
@@ -833,6 +846,11 @@ int PullAnim(float& t, float& w) {
             const float k = g_pull.dur > 0.0f ? std::clamp(s / g_pull.dur, 0.0f, 1.0f) : 1.0f;
             t = (7.0f + 38.0f * k) / kPullClipFps;
             return kPullClipClimb;
+        }
+        if (g_pull.fcWait) {  // waiting on FreeClimb: the brace held; on the wall the Wall_Climb clips take over
+            if (freeclimb::Climbing()) return kPullClipNone;
+            t = std::clamp(s, 0.0f, kPullHang);
+            return kPullClipWallHit;
         }
         t = std::clamp(s, 0.0f, 52.0f / kPullClipFps);  // stage 2: on the wall, then the drop
         return kPullClipWallHit;
@@ -964,16 +982,87 @@ RE::NiPoint3 LiftPathAt(float s) {
     return p.empty() ? RE::NiPoint3{} : p.back();
 }
 
+// The pull meeting the world on its way (2026-11-29: "hookshot can pull link though ground and certain objects add a
+// feature that stops the hookshot pull if link collides with anything"). Each step of the flight, from where he was
+// placed last to where the pull puts him now: level rays at his knees, waist and head (kPullBodyH, feet up), reaching
+// kPullBodyR ahead for his body. The ground first lifts him over a bump up to kPullStepUp tall (he slides along it, as
+// the follow does); anything else in the way stops him where he was. The last kPullFreeEnd units before the claw are
+// not checked (the face the claw is in).
+constexpr float kPullBodyH[] = {35.0f, 80.0f, 125.0f};
+constexpr float kPullBodyR = 22.0f, kPullStepUp = 35.0f, kPullFreeEnd = 60.0f;
+
+// The ground right under p, lifted to at most kPullStepUp above it: p with that height (p itself: no bump).
+RE::NiPoint3 PullOverGround(RE::PlayerCharacter* player, RE::NiPoint3 p) {
+    const RE::NiPoint3 top{p.x, p.y, p.z + kPullStepUp}, bottom{p.x, p.y, p.z - 2.0f};
+    const float f = RayHit(player, top, bottom);
+    if (f <= 1.0f) p.z = top.z + (bottom.z - top.z) * f;
+    return p;
+}
+
+// Something solid between Link at a and at b (actors pass)? what: the height it was met at.
+bool PullBlocked(RE::PlayerCharacter* player, const RE::NiPoint3& a, const RE::NiPoint3& b, float& what) {
+    RE::NiPoint3 d = b - a;
+    const float len = d.Unitize();
+    if (len < 0.5f) return false;
+    for (const float h : kPullBodyH) {
+        const RE::NiPoint3 up{0.0f, 0.0f, h};
+        if (RayHit(player, a + up, b + up + d * kPullBodyR) <= 1.0f) {
+            what = h;
+            return true;
+        }
+    }
+    return false;
+}
+
 // FollowTick, like a mantle: while the hookshot pulls, this places the player (OoT's steps are not followed).
 bool PullTick(RE::PlayerCharacter* player, RE::NiPoint3& outPos, float& outHeading) {
     if (!g_pull.active || !player) return false;
     const auto now = Clock::now();
+    if (g_pull.fcWait) {  // follow is back after the FreeClimb handover (freeclimb_compat.inl FollowPaused)
+        g_pull.fcWait = false;
+        if (freeclimb::TakeHookResult() == 1) {
+            g_pull.active = false;  // he climbed off the claw: the pull is over
+            spdlog::info("tools: hookshot: FreeClimb took Link onto the wall; the pull ends");
+            return false;
+        }
+        g_pull.from = player->GetPosition();  // not taken: a short brace from where he hung, then the drop
+        g_pull.start = now - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(kPullHang - 0.15f));
+        g_pull.delay = 0.0f;
+    }
     const float t = std::chrono::duration<float>(now - g_pull.start).count() - g_pull.delay;
     if (t < 0.0f) return false;  // the chain is still flying out
     outHeading = g_pull.heading;
     if (g_pull.stage == 0) {
         const float k = g_pull.dur > 0.0f ? std::min(1.0f, t / g_pull.dur) : 1.0f;
         outPos = g_pull.from + (g_pull.to - g_pull.from) * k;
+        if ((g_pull.to - outPos).Length() > kPullFreeEnd) {
+            const RE::NiPoint3 prev = g_pull.lastSet ? g_pull.last : g_pull.from;
+            outPos = PullOverGround(player, outPos);  // not under the ground: over the bump
+            float at = 0.0f;
+            if (PullBlocked(player, prev, outPos, at)) {
+                // stopped where he was: on his feet if that is the ground, else a fall from there
+                outPos = prev;
+                g_hook.phase = 3;  // the claw lets go and reels back
+                const float ground = FarGroundZ(player, prev);
+                spdlog::info("tools: hookshot pull stopped: something in the way at {:.0f} u up, {:.0f} u short of the claw "
+                             "({:.0f} u over the ground)", at, (g_pull.to - prev).Length(), prev.z - ground);
+                if (prev.z - ground < 30.0f) {
+                    g_pull.active = false;
+                    outPos.z = std::max(prev.z, ground);
+                    StartPullTail(kPullClipMoveEd, 0.0f, 17.0f);
+                } else {
+                    g_pull.stage = 2;
+                    g_pull.from = prev;
+                    g_pull.to = {prev.x, prev.y, ground};
+                    g_pull.fcWait = false;
+                    g_pull.delay = 0.0f;
+                    g_pull.start = now - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(kPullHang));
+                }
+                return true;
+            }
+            g_pull.last = outPos;
+            g_pull.lastSet = true;
+        }
         if (k < 1.0f) return true;
         if (PlanWallLift(player, outPos)) {
             g_pull.stage = 3;
@@ -1005,7 +1094,11 @@ bool PullTick(RE::PlayerCharacter* player, RE::NiPoint3& outPos, float& outHeadi
             g_pull.stage = 2;
             g_pull.to = outPos;
             g_pull.to.z = FarGroundZ(player, outPos);
-            spdlog::info("tools: hookshot: nothing to climb onto; dropping {:.0f} u", outPos.z - g_pull.to.z);
+            // FreeClimb (2026-11-29: "will i be able to attach to a wall then enter the climbing animation"): held at
+            // the claw for FreeClimb to take him onto the wall; if it doesn't, the hang and drop below as before
+            g_pull.fcWait = freeclimb::HookCatch(player, outPos, g_pull.heading);
+            spdlog::info("tools: hookshot: nothing to climb onto; {} {:.0f} u", g_pull.fcWait ? "FreeClimb's chance, else dropping" : "dropping",
+                         outPos.z - g_pull.to.z);
         }
         return true;
     }
@@ -1137,8 +1230,13 @@ void PutHammerAway(const char* why) {
 
 // OoT's swing belongs to a tool: no sword attack or slash shout for it (plugin.cpp UpdateSwingAttacks).
 bool g_stickHeldFwd = false;  // set from the Deku Stick code (declared later)
+Clock::time_point g_lastRtPress{};
 bool OwnsSwing() {
     if (g_hammerHeld || g_stickHeldFwd) return true;
+    // child Link's item button: OoT raises the same swing bit for the slingshot / boomerang as for a slash, so a swing
+    // starting while RT is held or just pressed is the tool's (2026-11-29: "for the slingshot specifically he draws the
+    // sword and swings it when RT is held" - the "slash" put the slingshot away and drew his sword)
+    if (g_linkChild && (rtHeld.load() || Clock::now() - g_lastRtPress < std::chrono::milliseconds(600))) return true;
     for (auto& b : g_bombs) {
         if (!b.thrown) return true;
     }
@@ -1175,9 +1273,10 @@ void OnOoTHitbox() {
 // Skyrim greatsword / battleaxe / warhammer in adult Link's hands the remake's two-handed set plays over him: Pose_LSword
 // while OoT's sword is out, and on each OoT swing an LSword attack - three slashes in turn, a wide one for the spin,
 // the jump attack's landing. OoT's own hitbox still lands the hits.
+bool g_ootRealBiggoron = false;  // OoT itself holds the Biggoron Sword (the equip mod confirmed it)
 bool BiggoronLook() {
     auto* player = RE::PlayerCharacter::GetSingleton();
-    if (!player || g_linkChild || !g_engaged) return false;
+    if (!player || g_linkChild || !g_engaged || g_ootRealBiggoron) return false;  // OoT's own moves when it holds it
     auto* obj = player->GetEquippedObject(false);
     auto* weap = obj ? obj->As<RE::TESObjectWEAP>() : nullptr;
     return weap && (weap->IsTwoHandedSword() || weap->IsTwoHandedAxe());
@@ -1202,7 +1301,8 @@ const char* BigShot(float& t) {
     t = std::chrono::duration<float>(Clock::now() - g_bigShotAt).count();
     return g_bigShot;
 }
-bool BigHold() { return g_ootSword == 1 && BiggoronLook(); }
+bool GuardNoSword();
+bool BigHold() { return g_ootSword == 1 && BiggoronLook() && !GuardNoSword(); }  // (LT with a two-hander: Z-target only)
 
 void NoteOoTSword(int ootSword) {
     if (ootSword == 1 && g_ootSword != 1) PutHammerAway("OoT Link has his sword out");
@@ -1225,6 +1325,9 @@ float NearestOnLine(const RE::NiPoint3& from, const RE::NiPoint3& dir, float max
 void CarryTo(int carrier, const RE::NiPoint3& at);                     // each frame, where the carrier is
 int Deliver(int carrier);                                              // back at Link: collected
 }  // namespace ootdrops
+namespace mirrorshield {  // src/mirror_shield.inl (included later): spell missiles on the raised Mirror Shield
+bool CatchProjectile(RE::PlayerCharacter* player, RE::Projectile* proj);
+}  // namespace mirrorshield
 namespace itemtools {
 constexpr int kCarrierHook = 1, kCarrierBoom = 2;
 
@@ -1759,6 +1862,7 @@ bool HoverBackToLedge(RE::NiPoint3& target) {
 struct ArrowLine {
     RE::NiPoint3 origin, dir;
     float pitch = 0.0f, heading = 0.0f;
+    RE::ProjectileHandle arrow;  // the arrow it rides on (the magic follows it each frame: ArrowFrame)
 };
 void MagicArrow(RE::PlayerCharacter* player, std::string_view rt, const ArrowLine* line);
 void MagicArrow(RE::PlayerCharacter* player, std::string_view rt) { MagicArrow(player, rt, nullptr); }
@@ -1788,11 +1892,36 @@ struct OurArrow {
     RE::NiPoint3 from;
     Clock::time_point at;
     bool traced = false;
-    std::string model;  // the ammo's model: item_models.inl shows a copy on the arrow in flight  // 2026-11-27 "now it doesnt show when shot": where it is 0.15 s on, and its 3D
+    std::string model;  // the ammo's model: item_models.inl shows a copy on the arrow in flight
+    // a magic arrow's spell: pinned to its arrow each frame (2026-11-29: "elemental arrows arent traveling like they do
+    // in oot, they should travel just like how regular arrows currently are" - Skyrim moved the Firebolt / Ice Spike /
+    // Sun Fire its own way beside the arrow); it lands where the arrow does
+    RE::ProjectileHandle follow;
+    // since the second try (same day, "elemental arrows are still not functioning the same as regular arrows in terms of
+    // trajectory"): no spell flies at all - the arrow carries it. Its projectile model rides on the arrow (fxModel, drawn
+    // like the ammo copy) and the spell is launched where the arrow hits, from just short of it along the arrow's line
+    RE::SpellItem* element = nullptr;
+    std::string fxModel;  // 2026-11-27 "now it doesnt show when shot": where it is 0.15 s on, and its 3D
 };
 std::vector<OurArrow> g_arrows;
 
 bool AimRay(RE::NiPoint3& o, RE::NiPoint3& d);  // the aim view's ray, or its last for 0.3 s (below)
+// ---- the bow on horseback (Epona's steering riding) ----
+bool g_mountedBow = false;
+std::atomic<bool> g_mountedAiming{false};  // the reticle (oot_hud.inl, render thread)
+// Skyrim's camera: where it is and the way it looks (its root node's Y axis)
+bool MountedAimRay(RE::NiPoint3& o, RE::NiPoint3& d) {
+    auto* cam = RE::PlayerCamera::GetSingleton();
+    auto* node = cam ? cam->cameraRoot.get() : nullptr;
+    if (!node) return false;
+    o = node->world.translate;
+    d = {node->world.rotate.entry[0][1], node->world.rotate.entry[1][1], node->world.rotate.entry[2][1]};
+    return d.Unitize() > 0.5f;
+}
+bool MountedAiming() { return g_mountedAiming.load(); }
+// For rider_pose.inl: 0 no bow, 1 held, 2 drawn (RT held or the shot pending; since = seconds drawn), 3 just shot
+// (since = seconds since the arrow).
+int MountedBowStage(float& since);
 void MagicArrow(RE::PlayerCharacter* player, std::string_view rt, const ArrowLine* line) {
     if (!g_tools.magicArrows) return;
     if (rt != "FireArrow" && rt != "IceArrow" && rt != "LightArrow") return;  // a plain arrow
@@ -1811,6 +1940,20 @@ void MagicArrow(RE::PlayerCharacter* player, std::string_view rt, const ArrowLin
         return;
     }
     if (line) {
+        for (auto& a : g_arrows) {
+            if (a.handle != line->arrow) continue;
+            a.element = spell;
+            for (auto* e : spell->effects) {  // the spell's own projectile model, on the arrow in flight
+                auto* proj = e && e->baseEffect ? e->baseEffect->data.projectileBase : nullptr;
+                if (proj && proj->GetModel() && *proj->GetModel()) {
+                    a.fxModel = proj->GetModel();
+                    break;
+                }
+            }
+            spdlog::info("tools: {} -> {} carried by the arrow{}", what, spell->GetName(),
+                         a.fxModel.empty() ? "" : std::format(" ({})", a.fxModel));
+            return;
+        }
         RE::ProjectileHandle h;
         RE::Projectile::LaunchSpell(&h, player, spell, line->origin, RE::Projectile::ProjectileRot{line->pitch, line->heading});
         if (auto proj = h.get()) {
@@ -1819,7 +1962,8 @@ void MagicArrow(RE::PlayerCharacter* player, std::string_view rt, const ArrowLin
                 pd.linearVelocity = line->dir * kArrowSpeed;
                 pd.velocity = pd.linearVelocity;
                 // no model: the flying-arrow copy (ArrowsInFlight) skips it; traced: no "bow: arrow after" line for it
-                g_arrows.push_back({h, pd.linearVelocity, Clock::now() + std::chrono::seconds(3), line->origin, Clock::now(), true, ""});
+                g_arrows.push_back({h, pd.linearVelocity, Clock::now() + std::chrono::seconds(3), line->origin, Clock::now(), true, "",
+                                    line->arrow});
             }
             spdlog::info("tools: {} -> {} along the arrow", what, spell->GetName());
             return;
@@ -1854,8 +1998,18 @@ void FireArrow(RE::PlayerCharacter* player, std::string_view rt) {
     if (aimcam::Aiming() && g_guestAlive && (g_guest.status & ootbridge::guest_status::kCameraPitch)) pitch = -g_guest.cameraPitch;
     // Z-targeting: at the target (OoT's lock-on bow). It used to come second to the aim view's ray, and holding RT
     // opened that view even while locked, so locked shots flew along the shoulder camera's line instead.
-    RE::Actor* aimAt = LockedOn();
-    if (aimAt) {
+    RE::Actor* aimAt = g_mountedBow ? nullptr : LockedOn();
+    RE::NiPoint3 mcO, mcD;
+    if (g_mountedBow && MountedAimRay(mcO, mcD)) {
+        // on horseback: where Skyrim's horse camera looks (the reticle at the screen's centre)
+        float hit = 3000.0f;
+        if (const float f = RayHit(player, mcO, mcO + mcD * 3000.0f); f <= 1.0f) hit = std::max(60.0f, f * 3000.0f);
+        RE::NiPoint3 d = mcO + mcD * hit - origin;
+        if (d.Unitize() > 1.0f) {
+            heading = std::atan2(d.x, d.y);
+            pitch = -std::atan2(d.z, std::hypot(d.x, d.y));
+        }
+    } else if (aimAt) {
         const RE::NiPoint3 d = LockPoint(aimAt) - origin;
         heading = std::atan2(d.x, d.y);
         pitch = -std::atan2(d.z, std::hypot(d.x, d.y));
@@ -1910,8 +2064,40 @@ void FireArrow(RE::PlayerCharacter* player, std::string_view rt) {
                  data.enchantItem ? std::format(", {}", data.enchantItem->GetName()) : std::string(),
                  data.poison ? std::format(", poisoned ({})", data.poison->GetName()) : std::string(), pitch,
                  aimAt ? std::format(", at {}", aimAt->GetName()) : std::string());
-    const ArrowLine line{origin, dir, pitch, heading};
+    const ArrowLine line{origin, dir, pitch, heading, handle};
     MagicArrow(player, rt, &line);
+}
+
+// A at a stand on horseback with the bow out: the bow goes away (as A does on foot) instead of getting off mid-draw
+// (2026-11-29 test: an A while aiming at a stand dismounted and the arrow flew off the horse)
+bool PutMountedBowAway(RE::PlayerCharacter* player) {
+    if (!g_mountedBow || !g_bowOut) return false;
+    PutBowAway(player, "A on horseback");
+    return true;
+}
+
+int MountedBowStage(float& since) {
+    static long long drawFrom = 0;
+    since = 0.0f;
+    const bool drawn = g_bowOut && (g_rtDownAt.time_since_epoch().count() != 0 || g_fireAt.time_since_epoch().count() != 0);
+    g_mountedAiming = g_mountedBow && g_bowOut;
+    if (!g_mountedBow || !g_bowOut) {
+        drawFrom = 0;
+        return 0;
+    }
+    const long long now = NowNs();
+    if (drawn) {
+        if (!drawFrom) drawFrom = now;
+        since = (now - drawFrom) / 1e9f;
+        return 2;
+    }
+    drawFrom = 0;
+    const float s = std::chrono::duration<float>(Clock::now() - g_bowLastUse).count();
+    if (s < 1.0f) {
+        since = s;
+        return 3;
+    }
+    return 1;
 }
 
 // The arrow Link holds on the string while OoT Link aims (RT held, or let go and not yet out) - user, 2026-11-26:
@@ -1946,6 +2132,7 @@ std::vector<ArrowShow> ArrowsInFlight() {
         RE::NiPoint3 d = a.vel;
         if (d.Unitize() < 1.0f) continue;
         out.push_back({proj->GetPosition(), d, a.model});
+        if (!a.fxModel.empty()) out.push_back({proj->GetPosition(), d, a.fxModel});
     }
     return out;
 }
@@ -1971,6 +2158,23 @@ void ArrowFrame() {
             auto& pd = proj->GetProjectileRuntimeData();
             if (!pd.impacts.empty()) {
                 keep = false;  // it hit something: Skyrim's own physics from here (stuck, dropped)
+                if (auto* spell = g_arrows[i].element) {
+                    RE::NiPoint3 d = g_arrows[i].vel;
+                    if (d.Unitize() > 1.0f) {
+                        auto* player = RE::PlayerCharacter::GetSingleton();
+                        const RE::NiPoint3 from = proj->GetPosition() - d * 40.0f;
+                        const float heading = std::atan2(d.x, d.y), pitch = -std::atan2(d.z, std::hypot(d.x, d.y));
+                        RE::ProjectileHandle h;
+                        if (player) RE::Projectile::LaunchSpell(&h, player, spell, from, RE::Projectile::ProjectileRot{pitch, heading});
+                        spdlog::info("tools: {} lands where the arrow hit", spell->GetName());
+                    }
+                }
+            } else if (auto arrow = g_arrows[i].follow.get(); arrow && !arrow->IsDisabled() && !arrow->IsMarkedForDeletion() &&
+                                                              arrow->GetProjectileRuntimeData().impacts.empty()) {
+                // a magic arrow's spell: on its arrow, at its speed
+                proj->SetPosition(arrow->GetPosition());
+                pd.linearVelocity = arrow->GetProjectileRuntimeData().linearVelocity;
+                pd.velocity = pd.linearVelocity;
             } else {
                 pd.linearVelocity = g_arrows[i].vel;
                 pd.velocity = g_arrows[i].vel;
@@ -2013,8 +2217,12 @@ void BiggoronTick(RE::PlayerCharacter* player) {
         const int r = itemmenu::AddCountAck(dummy);
         if (r == 2) return;
         waiting = false;
-        if (r != 1) refused = sent;
-        spdlog::info("tools: OoT's sword -> {}: {}", sent, r == 1 ? "equipped" : r == 0 ? "refused (not owned?)" : "no answer");
+        if (r != 1 && r != 3) refused = sent;
+        // 3: OoT equipped it itself (the bridge's HSML equip mod): OoT plays that sword's moves, so the Biggoron look
+        // below stays off while OoT really holds the Biggoron Sword (2026-11-29)
+        if (r == 1 || r == 3) g_ootRealBiggoron = r == 3 && sent == "Weapon_Sword_Biggoron";
+        spdlog::info("tools: OoT's sword -> {}: {}", sent,
+                     r == 3 ? "equipped by OoT itself" : r == 1 ? "equipped" : r == 0 ? "refused (not owned?)" : "no answer");
         return;
     }
     if (!player || !g_engaged || !g_guestAlive || g_linkChild) return;
@@ -2099,7 +2307,10 @@ void ShieldStopProjectiles(RE::PlayerCharacter* player) {
         auto* proj = static_cast<RE::Projectile*>(r);
         auto& rt = proj->GetProjectileRuntimeData();
         if (auto shooter = rt.shooter.get(); shooter && shooter.get() == player) return RE::BSContainer::ForEachResult::kContinue;
-        if (rt.spell) return RE::BSContainer::ForEachResult::kContinue;  // a spell: the Mirror Shield's (later)
+        if (rt.spell) {  // a spell: only the Mirror Shield takes those (src/mirror_shield.inl: bounced or absorbed)
+            if (mirrorshield::CatchProjectile(player, proj)) stopped.emplace_back(proj->GetFormID(), now);
+            return RE::BSContainer::ForEachResult::kContinue;
+        }
         if (std::any_of(stopped.begin(), stopped.end(), [&](const auto& e) { return e.first == proj->GetFormID(); }))
             return RE::BSContainer::ForEachResult::kContinue;
         const RE::NiPoint3 p = proj->GetPosition();
@@ -2110,6 +2321,10 @@ void ShieldStopProjectiles(RE::PlayerCharacter* player) {
         const RE::NiPoint3 v = rt.linearVelocity;
         if (v.x * -d.x + v.y * -d.y + v.z * (me.z + 80.0f - p.z) <= 0.0f && v.Length() > 1.0f)
             return RE::BSContainer::ForEachResult::kContinue;  // going away
+        if (deflect::TryReflect(player, proj)) {  // a timed block: back at the shooter, no stamina (shield_deflect.inl)
+            stopped.emplace_back(proj->GetFormID(), now);
+            return RE::BSContainer::ForEachResult::kContinue;
+        }
         auto* av = player->AsActorValueOwner();
         const float cost = 10.0f + 0.5f * std::max(0.0f, rt.weaponDamage);
         const float stamina = av ? av->GetActorValue(RE::ActorValue::kStamina) : 0.0f;
@@ -2126,24 +2341,77 @@ void ShieldStopProjectiles(RE::PlayerCharacter* player) {
     });
 }
 
+// LT is the shield only (user, 2026-11-30: "make it so lt doesnt draw the sword and shield in skyrim, just the shield.
+// for 2h weapons since there is no shield it would just activate z targeting"). OoT's guard (the remake's ZL holds the
+// shield up as it Z-targets) drew Skyrim's whole weapon, and Link's model showed the sword in hand with the shield.
+// Skyrim only blocks with the weapon out, so it is still drawn underneath, but while the guard is up and the sword
+// wasn't out before it (and no swing since), Link keeps the sword on his back and only the shield comes to his arm
+// (UpdateLinkGear), the OoT sword sync leaves it alone (the shield hand's grip can read as "sword out"), and on letting
+// go the weapon Skyrim drew for the block goes back. A two-hander (no shield): no block, no draw - only the Z-target.
+bool g_guardNoSword = false;   // OoT's guard is up (any weapon) and the sword stays away: no sword draw from it
+bool g_shieldOnly = false;     // ...and a Skyrim shield is equipped: the shield on Link's arm, the sword on his back
+Clock::time_point g_guardEndAt{};
+bool GuardNoSword() {          // incl. 0.5 s after the guard, while OoT lowers the shield (its grip still reads "out")
+    if (!g_engaged || !g_guestAlive) return false;  // (GuardTick runs only while following)
+    return g_guardNoSword || (g_guardEndAt.time_since_epoch().count() != 0 && Clock::now() - g_guardEndAt < std::chrono::milliseconds(500));
+}
+bool ShieldOnly() { return g_shieldOnly && g_engaged && g_guestAlive; }
+
 void GuardTick(RE::PlayerCharacter* player, float dt) {
     static bool blocking = false;
+    static bool drewForGuard = false;   // this guard drew Skyrim's weapon (it goes back when the guard ends)
+    static bool wasUp = false;
+    static bool swordBefore = false;    // the sword was out when the guard went up
     static float held = 0.0f;
-    static Clock::time_point lastSend{};
+    static Clock::time_point lastSend{}, upAt{};
     namespace af = ootbridge::guest_action_flags;
     const bool r = player && g_engaged && g_guestAlive && !player->IsDead() &&
                    (g_guest.status & ootbridge::guest_status::kAction) && (g_guest.actionFlags & af::kGuard);
     held = r ? held + dt : 0.0f;
     auto* left = player ? player->GetEquippedObject(true) : nullptr;
     const bool shield = left && left->IsArmor();
-    const bool want = held >= 0.1f && shield && !OwnsSwing() && !ChildToolInHand();
+    const bool up = r && !OwnsSwing() && !ChildToolInHand();
     const auto now = Clock::now();
+    if (up && !wasUp) {
+        upAt = now;
+        // the sword's state before the guard: OoT's own when known, else Skyrim's (young Link's isn't always known)
+        const bool known = (g_guest.status & ootbridge::guest_status::kAction) && (g_guest.actionFlags & af::kSwordKnown);
+        swordBefore = known ? (g_guest.actionFlags & af::kSwordOut) != 0
+                            : (player->AsActorState()->IsWeaponDrawn() && !drewForGuard);
+    }
+    wasUp = up;
+    // a swing while the shield is up (B with the guard held) brings the sword out for real
+    const bool swungSince = up && g_lastSwing.time_since_epoch().count() != 0 && g_lastSwing >= upAt;
+    const bool noSword = up && !swordBefore && !swungSince && !g_attackPending;
+    if (g_guardNoSword && !noSword) g_guardEndAt = swungSince ? Clock::time_point{} : now;
+    if (!g_guardNoSword && noSword) {
+        g_guardEndAt = {};
+        spdlog::info("guard: shield up, sword stays away ({})", shield ? "shield only" : "no shield: Z-target only");
+    }
+    g_guardNoSword = noSword;
+    g_shieldOnly = noSword && shield;
+    const bool raised = up && shield;
+    deflect::NoteGuard(raised);  // the raise's moment, undebounced: a timed block (src/shield_deflect.inl)
+    const bool want = held >= 0.1f && raised;
+    if (!up && drewForGuard && !blocking) {
+        // the guard is over: the weapon drawn only to block goes back, unless Link swung or OoT has its sword out now
+        drewForGuard = false;
+        const bool known = g_guestAlive && (g_guest.status & ootbridge::guest_status::kAction) && (g_guest.actionFlags & af::kSwordKnown);
+        const bool ootOut = known && (g_guest.actionFlags & af::kSwordOut) && !GuardNoSword();
+        const bool swung = g_lastSwing.time_since_epoch().count() != 0 && g_lastSwing >= upAt;
+        if (player && !swung && !ootOut && !g_attackPending && player->AsActorState()->IsWeaponDrawn()) {
+            player->DrawWeaponMagicHands(false);
+            spdlog::info("guard: shield down -> the weapon drawn for the block goes back");
+        }
+    }
     if (want) {
         if (!player->AsActorState()->IsWeaponDrawn()) {
             if (now - lastSend > std::chrono::milliseconds(400)) {
                 player->DrawWeaponMagicHands(true);
                 lastSend = now;
-                spdlog::info("guard: OoT's shield up -> drawing Skyrim's weapon to block");
+                if (!swordBefore) drewForGuard = true;
+                spdlog::info("guard: OoT's shield up -> drawing Skyrim's weapon to block{}",
+                             g_shieldOnly ? " (Link's sword stays on his back)" : "");
             }
             return;
         }
@@ -2438,6 +2706,18 @@ void PutStickAway(const char* why) {
     spdlog::info("tools: Deku Stick put away ({})", why);
 }
 
+Clock::time_point g_childBusyAt{};  // a child tool last in hand / in flight (ChildToolBusy, below)
+// An OoT sword swing puts child Link's slingshot / stick away (the "sword out" flag that used to do it is masked
+// while a child tool is busy, 2026-11-29).
+void PutChildToolsAway(const char* why) {
+    PutSlingAway(why);
+    PutStickAway(why);
+    // the caught boomerang's hold ends too, and the sword shows at once (2026-11-30)
+    g_boomHoldUntil = {};
+    if (g_boom.phase == 0) g_boomShowUntil = {};
+    g_childBusyAt = {};
+}
+
 void StickImpact(RE::PlayerCharacter* player) {
     g_stickLastUse = Clock::now();
     const SwingScan scan = ScanSwing(player, ootbridge::guest_action::kSlash);
@@ -2484,6 +2764,17 @@ int SlingAnim(float& t) {
     return 0;
 }
 bool BoomerangInHand() { return g_boom.phase == 0 && (g_boomOut || Clock::now() < g_boomShowUntil); }
+// Child Link readying the boomerang or the slingshot (RT held, through the shot): OoT plays the remake's charge clips
+// there, which crouch him (Boomerang_Charge / Sling_Attack_Charge: hips 7 cm under Wait's, knees bent ~56 deg against
+// ~18) - 2026-11-29: "young link is doing a crouch before he throws his boomerang or shoots his slingshot". item_models.inl
+// stands his legs up (ChildAimStandOverlay) while this holds.
+bool ChildAimStand() {
+    if (!g_linkChild) return false;
+    if (g_boomOut || g_boomAiming) return true;
+    float t = 0.0f;
+    const int sling = SlingAnim(t);
+    return sling == 1 || (sling == 2 && t < 0.6f);
+}
 const Boomerang& BoomerangState() { return g_boom; }
 const std::vector<Seed>& Seeds() { return g_seeds; }
 bool StickHeld() { return g_stickHeld; }
@@ -2507,6 +2798,24 @@ void OnStickSwing(const char* how) {
 }
 void OnStickButton() { OnStickSwing("sword button"); }
 bool ChildToolInHand() { return g_stickHeld || g_slingOut; }
+// While this holds, OoT's "sword out" is ignored for child Link (plugin.cpp: the reader's grip check reads a tool in
+// his hand as the sword). 2026-11-30 ("child link not drawing weapon on skyrim side"): only a tool really in his hand or
+// in flight counts now, with a 0.4 s tail - the caught boomerang's 3.5 s hold and the 1 s tail hid the sword through
+// the slashes after each catch (02:18 log: "put away his sword" three times after each catch, the sword never in hand).
+const char* ChildToolWhy() {
+    if (g_stickHeld) return "Deku Stick out";
+    if (g_slingOut) return "slingshot out";
+    if (g_boomOut || g_boomAiming) return "boomerang readied";
+    if (g_boom.phase != 0) return "boomerang flying";
+    for (const auto& b : g_bombs)
+        if (!b.thrown) return b.chu ? "bombchu in hand" : "bomb in hand";
+    return nullptr;
+}
+bool ChildToolBusy() {
+    const auto now = Clock::now();
+    if (ChildToolWhy()) g_childBusyAt = now;
+    return g_childBusyAt.time_since_epoch().count() != 0 && now - g_childBusyAt < std::chrono::milliseconds(400);
+}
 
 // The Skyrim-side Business Scrub shop (scrub_shop.inl assigns it): opened by RT while the seed is on RT.
 std::function<void()> g_openScrubShop;
@@ -2560,6 +2869,7 @@ void Tick(RE::PlayerCharacter* player, bool loaded, bool inEvent) {
     // was drawn, so Skyrim's crosshair sat over OoT's bow UI). Activation prompts are separate HUD clips and stay.
     HideSkyrimCrosshair(g_engaged);
     const int presses = rtPresses.exchange(0);
+    if (presses > 0) g_lastRtPress = Clock::now();
     static bool settingsRead = false;
     if (!settingsRead) {
         settingsRead = true;
@@ -2575,7 +2885,13 @@ void Tick(RE::PlayerCharacter* player, bool loaded, bool inEvent) {
         if (auto* own = AsBow(player->GetEquippedObject(false))) g_preferredBow = own->GetFormID();
     }
 
-    const bool following = g_engaged && g_ootHasPad && !player->IsDead() && !IsSkyrimSeated(player);
+    // On horseback with Epona's steering (epona_ride.inl): OoT's mounted combat - the bow only (2026-11-29, user: "a
+    // mounted combat system like the one in oot"). The other RT tools stay off, A stays the spur, arrows fly where the
+    // horse camera looks (the right stick) and OoT's reticle shows (oot_hud.inl, MountedAiming).
+    const bool mountedBow = player->IsOnMount() && epona::Riding();
+    g_mountedBow = mountedBow;
+    if (!mountedBow) g_mountedAiming = false;
+    const bool following = g_engaged && g_ootHasPad && !player->IsDead() && (!IsSkyrimSeated(player) || mountedBow);
     if (!following) {
         if (g_phase != Phase::kIdle) {
             spdlog::info("bow: follow mode stopped while {}", PhaseName(g_phase));
@@ -2608,7 +2924,7 @@ void Tick(RE::PlayerCharacter* player, bool loaded, bool inEvent) {
     }
     g_stickHeldFwd = g_stickHeld;
     if (PollPadA()) OnPadA();
-    const int aPresses = g_aPresses.exchange(0);
+    const int aPresses = mountedBow ? (g_aPresses.exchange(0), 0) : g_aPresses.exchange(0);  // on horseback A spurs
     // A with a bomb or bombchu in hand (user, 2026-11-26: "the place on ground function doesnt work in skyrim for
     // them"): standing still Link sets it down at his feet, moving he throws it (OoT)
     if (aPresses > 0 && !g_bombs.empty()) {
@@ -2696,13 +3012,23 @@ void Tick(RE::PlayerCharacter* player, bool loaded, bool inEvent) {
         // the aim view comes up (aim_camera.inl, after 0.12 s); let go = thrown at the reticle (a tap: at the Z-target or
         // straight ahead, as before)
         static bool boomArmed = false;
-        const bool toolsOk = g_tools.on && haveSnap && !inEvent && !itemmenu::WantsPad() && !SkyrimMenuWantsPad();
+        const bool toolsOk = g_tools.on && haveSnap && !inEvent && !itemmenu::WantsPad() && !SkyrimMenuWantsPad() &&
+                             !mountedBow;  // on Epona only the bow (OoT)
         // OoT's RT moved to a real item meanwhile (OoT's own menu): the seed / Ocarina / Thu'um / potion is off
         // Skyrim's RT too. Only on a CHANGE to a real item (2026-11-27, user: the scrub shop "doesn't open"): right
         // after one is chosen, the reader's snapshot still shows the old RT item for up to ~0.25 s, and testing "RT
         // holds a real item" cleared the choice on the very next frame.
         static std::string lastRt;
-        const bool rtBecameItem = haveSnap && !rt.empty() && rt != lastRt && rt != "Empty";
+        // a Skyrim-side RT pick holds for 3 s whatever OoT's RT does meanwhile (2026-11-30: "cannot select business scrub
+        // in the menu it instantly deselects" - 0.26 s after the pick OoT's RT read FireArrow for a moment: OoT's own
+        // quick select, opened by the same RB press, closing on its cursor's item before the reader emptied RT)
+        static bool skyrimPickWas = false;
+        static Clock::time_point skyrimPickAt{};
+        const bool skyrimPick = itemmenu::g_rtScrubSeed || itemmenu::g_rtOcarina || thuum::OnRt();
+        if (skyrimPick && !skyrimPickWas) skyrimPickAt = Clock::now();
+        skyrimPickWas = skyrimPick;
+        const bool rtBecameItem = haveSnap && !rt.empty() && rt != lastRt && rt != "Empty" &&
+                                  !(skyrimPick && Clock::now() - skyrimPickAt < std::chrono::seconds(3));
         if (haveSnap && !rt.empty()) lastRt = std::string(rt);
         if (rtBecameItem && (itemmenu::g_rtScrubSeed || itemmenu::g_rtOcarina)) {
             spdlog::info("tools: OoT's RT changed to {}: the {} is off Skyrim's RT", rt,

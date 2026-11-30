@@ -1,5 +1,8 @@
 # Navi's hints
 
+> **Just want to add your own hints or comments?** Start with the step-by-step [player guide](NAVI_GUIDE.md).
+> This page is the full reference.
+
 Press **D-pad right** while following and Navi darts in front of Link, calls out with her remake voice ("Hey!",
 "Listen!") and gives a hint for where Link is, in the remake's talk window with her name tag. Press again while it types
 to show the page at once (or turn to the next page). Once the last page is shown, a press closes the window (it also
@@ -73,12 +76,15 @@ changes, so an edit shows on the next press without restarting Skyrim. The base 
 | `15_SkyrimQuests.json` | Stage-by-stage hints for the main quest, the Companions, the College, the Thieves Guild and the Dark Brotherhood (147 hints, 54 quests) |
 | `20_Dawnguard.json` | Dawnguard places and quests (never shown without Dawnguard.esm) |
 | `30_Dragonborn.json` | Solstheim (never shown without Dragonborn.esm) |
+| `40_RelicsOfHyrule.json` | Relics of Hyrule: its temples, grottos, Lorule and the Ruptured Towers, its Blocks of Time, the vanilla dungeons where it hides relics (from its "Relic Locations" books), comments for its places and creatures. Skipped whole without `RelicsofHyruleDragonborn.esp` (`"requires"`) |
 | `_Template.json.example` | A commented template for your own file |
 
 **Location mods:** location keywords (`LocTypeDungeon`, `LocTypeDraugrCrypt`, `LocTypeCity`, ...) come from
 Skyrim.esm and mods reuse them for their own places. So a new mod's crypt, town or inn already gets the general hints
 for its kind. To give a mod's places their own hints, add a file such as `50_MyMod.json`, either yourself or shipped
 with the mod. Nothing else needs to change.
+
+**A file for a mod:** a top-level `"requires": "TheMod.esp"` (or a list) skips the whole file when that plugin isn't loaded. Use it when the file also names vanilla places (`Skyrim.esm|0x...`) that should only get these hints with the mod.
 
 **Overriding without editing:** a hint with the same `"id"` as an earlier one replaces it, so a file that sorts later
 wins. `{"id": "general.night", "disable": true}` removes a hint.
@@ -182,7 +188,7 @@ file.
 ## Checking a file
 
 ```
-python -I tools/check_navi_hints.py --skyrim-data "<Skyrim Special Edition>\Data"
+python -I tools/check_navi_hints.py --skyrim-data "<Skyrim Special Edition>\Data" [--plugin-dir "<a mod's folder>"]
 ```
 
 This checks the JSON, flags unknown keys (typos) and missing voices, and makes sure every `Plugin|0x...` names a real
@@ -210,9 +216,9 @@ Make each hint cover from one journal stage up to just before the next one, e.g.
 
 ## Her light
 
-Navi is a light source like in OoT: a white-hot core, a glow and a wide haze in her colour, a slowly turning star
-glint, her fuzzy fur shell, and a real (shadowless) point light that lights Link and the world round her (red over an
-enemy). `[LockOn]` in OoTBridgeSkyrim.ini: `NaviLight` (0 = no light), `NaviLightRadius` (Skyrim units, 70 = 1 m),
+Navi is drawn the way the remake draws her: a glowing fuzzy body in her colour, see-through wings glowing in their own
+colours, her effect's inner and outer glow (the remake's noise textures, slowly churning) and a shadowless point light
+that lights Link and the world round her, flickering on the remake's own curve (red over an enemy), and a fairy dust trail (`NaviDust`). `[LockOn]` in OoTBridgeSkyrim.ini: `NaviLight` (0 = no light), `NaviLightRadius` (Skyrim units, 70 = 1 m),
 `NaviLightStrength`, `NaviGlow` (x the glow layers' brightness), `NaviPulse` (x her breathing flicker, 0 = steady).
 Indoors she is dimmer and smaller: `NaviIndoorGlow`, `NaviIndoorLight`, `NaviIndoorRadius`, `NaviIndoorSize` (multipliers in interior cells).
 The colours are `NaviColorIdle`, `NaviColorEnemy`, `NaviColorOther` and `NaviColorTalk`.

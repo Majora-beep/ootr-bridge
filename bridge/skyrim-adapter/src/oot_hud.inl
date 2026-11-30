@@ -24,6 +24,23 @@
 
 namespace oothud {
 
+// The Lens of Truth (another session's src/lens_truth.inl: OoT's d-pad up turns it on; it finds what the Lens shows).
+// Until that file is in, stand-ins that keep the Lens off; with it, plugin.cpp declares these and it defines them.
+#if !__has_include("lens_truth.inl")
+namespace lenstruth {
+struct Mark {
+    RE::NiPoint3 head;
+    int kind;
+};
+bool Active() { return false; }
+float Blend() { return 0.0f; }
+const std::vector<Mark>& Marks() {
+    static const std::vector<Mark> none;
+    return none;
+}
+}  // namespace lenstruth
+#endif
+
 struct Snapshot {
     bool show = false;
     float magicka = 0.0f, magickaMax = 0.0f;
@@ -48,13 +65,23 @@ struct Snapshot {
     Pad up, left, down;      // up the Lens of Truth, left the ocarina, down the boots; right is always Navi (the
                              // remake's own d-pad, 2026-11-29 redesign)
     bool bootsOn = false;
-    bool rupee = false;      // the rupee count is up (a few seconds after it changes, as the remake's HUD)
+    float rupee = 0.0f;      // the rupee count's opacity: up when rupees are collected, then fading (0 = hidden)
     // the stamina wheel (user, 2026-11-29: "replace the skyrim stamina bar with a botw/totk/skyward sword style stamina
     // wheel"): Skyrim's stamina, beside Link on screen, while it isn't full
     float stamina = 0.0f, staminaMax = 0.0f;
     float wheelX = 0.0f, wheelY = 0.0f;  // the wheel's centre, shares of the screen
     float wheelAlpha = 0.0f;             // 0 hidden
     bool exhausted = false;              // ran dry: red until full again, as in BotW
+    // the Lens of Truth's overlay (user, 2026-11-29, through the "Lens of Truth mechanics" session: "exactly how it is
+    // in oot"): its fade, how long since it came on (the ripple), Link's chest on screen, the marks over the secret
+    // vampires / werewolves it shows
+    bool lensActive = false;
+    float lensBlend = 0.0f, lensT = 99.0f, lensX = 0.5f, lensY = 0.5f;
+    struct LensMark {
+        float x, y, scale;
+        int kind;
+    };
+    std::vector<LensMark> lensMarks;
 };
 
 
@@ -90,7 +117,12 @@ void SetSkyrimMagickaHidden(bool hide) {
                      kMeter, movie->IsAvailable("_root.HUDMovieBaseInstance.Stamina") ? "found" : "NOT found");
     }
     movie->SetVariable("_root.HUDMovieBaseInstance.Magica._visible", RE::GFxValue(!hide));
-    movie->SetVariable("_root.HUDMovieBaseInstance.Stamina._visible", RE::GFxValue(!hide));  // the stamina wheel's job
+    // the stamina wheel's job; with it off the meter is left alone (another stamina mod may hide or restyle it)
+    static bool staminaTouched = false;
+    if (g_settings.staminaWheel || staminaTouched) {
+        movie->SetVariable("_root.HUDMovieBaseInstance.Stamina._visible", RE::GFxValue(!hide || !g_settings.staminaWheel));
+        staminaTouched = g_settings.staminaWheel;
+    }
 }
 
 // The stamina wheel's state (main thread, every frame): Skyrim's stamina, where Link's head is on screen, the BotW
@@ -136,6 +168,40 @@ void UpdateWheel(RE::PlayerCharacter* player, Snapshot& s) {
     s.wheelX = sx;
     s.wheelY = sy;
     s.wheelAlpha = sx < 0.0f ? 0.0f : alpha;
+}
+
+void DrawLensCallback(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H);  // below (render thread)
+
+// The Lens of Truth's state for the overlay (main thread): its fade, when it came on, Link's chest and the marks on screen.
+void UpdateLens(RE::PlayerCharacter* player, Snapshot& s) {
+    static long long startNs = 0;
+    static float lastBlend = 0.0f;
+    s.lensActive = lenstruth::Active();
+    s.lensBlend = std::clamp(lenstruth::Blend(), 0.0f, 1.0f);
+    if (s.lensBlend > 0.0f && lastBlend <= 0.0f) {
+        startNs = NowNs();
+        spdlog::info("hud: Lens of Truth overlay up");
+    }
+    lastBlend = s.lensBlend;
+    s.lensT = startNs ? static_cast<float>(NowNs() - startNs) / 1e9f : 99.0f;
+    s.lensMarks.clear();
+    if (s.lensBlend <= 0.0f) return;
+    auto* cam = RE::Main::WorldRootCamera();
+    if (!cam) return;
+    RE::NiPoint3 chest = player->GetPosition();
+    chest.z += std::clamp(player->GetHeight(), 60.0f, 200.0f) * 0.55f;
+    float x = 0, y = 0, z = 0;
+    if (cam->WorldPtToScreenPt3(chest, x, y, z, 1e-5f) && z > 0.0f) {
+        s.lensX = x;
+        s.lensY = 1.0f - y;  // the projection's y runs up
+    }
+    const RE::NiPoint3 from = player->GetPosition();
+    for (const auto& m : lenstruth::Marks()) {
+        if (s.lensMarks.size() >= 12) break;
+        if (!cam->WorldPtToScreenPt3(m.head, x, y, z, 1e-5f) || z <= 0.0f) continue;  // behind the camera
+        const float dist = std::max(1.0f, from.GetDistance(m.head));
+        s.lensMarks.push_back({x, 1.0f - y, std::clamp(900.0f / dist, 0.45f, 1.3f), m.kind});
+    }
 }
 
 // Main thread, every frame.
@@ -333,17 +399,22 @@ void Tick(RE::PlayerCharacter* player, bool loaded, const ootbridge::GuestState&
         s.actionName.clear();
         s.actionCrime = false;
     }
-    UpdateWheel(player, s);
-    {  // rupees: shown a few seconds after the count changes
+    if (g_settings.staminaWheel) UpdateWheel(player, s);  // off: wheelAlpha stays 0, DrawWheel draws nothing
+    UpdateLens(player, s);
+    if (!g_drawUnder) g_drawUnder = &DrawLensCallback;  // the Lens overlay, under the hearts (hearts_hud.inl)
+    {  // rupees (user, 2026-11-29: "rupee counter should not always be on the screen ... it should only appear when
+       // collecting a rupee than it should fade away"): up when the gold goes up, held, then faded out
         menuui::LoadData();
         static std::int32_t lastGold = -1;
-        static long long showUntil = 0;
+        static long long shownAt = 0;
         const long long nowNs = NowNs();
-        if (lastGold >= 0 && s.gold != lastGold) {
-            showUntil = nowNs + static_cast<long long>(menuui::L("hud.rupee", 4, 3.0f) * 1e9f);
+        if (lastGold >= 0 && s.gold > lastGold) {
+            shownAt = nowNs;
+            spdlog::info("hud: rupees +{} ({}), counter shown", s.gold - lastGold, s.gold);
         }
         lastGold = s.gold;
-        s.rupee = nowNs < showUntil;
+        const float hold = menuui::L("hud.rupee", 4, 2.0f), since = shownAt ? static_cast<float>(nowNs - shownAt) / 1e9f : 1e9f;
+        s.rupee = std::clamp(1.0f - (since - hold) / 0.6f, 0.0f, 1.0f);  // held, then a 0.6 s fade
     }
     if (!meterHidden || g_quarterTick) {  // re-asserted: the HUD may show its meters again on its own
         SetSkyrimMagickaHidden(true);
@@ -500,6 +571,61 @@ void DrawWheel(DirectX::SpriteBatch& b, const Snapshot& s, float W, float H) {
     fillRing("wheel seg outer", outFrac);  // already a share of a full circle
 }
 
+// The Lens of Truth's screen overlay, drawn under the hearts and the compass (hearts_hud.inl g_drawUnder). The remake's
+// Lens is a 3D effect on Link (Effect/Ref_Player_GlassOfTruth: an ink ripple out of him and a screen aura); here, from
+// its UI art: the vignette (Vignetting_00) in the Lens's violet, a faint tint, the wispy Truth ring bursting out of Link
+// as it comes on and turning slowly round the screen while it is on, and the Sheikah eye (MessageWindowTruthMark) over
+// what the Lens shows (red: a vampire, amber: a werewolf). All faded by the Lens's own fade (lenstruth::Blend).
+void DrawLens(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
+    Snapshot s;
+    {
+        std::lock_guard lock(g_mutex);
+        if (!g_snap.show || g_snap.lensBlend <= 0.0f) return;
+        s.lensBlend = g_snap.lensBlend;
+        s.lensT = g_snap.lensT;
+        s.lensX = g_snap.lensX;
+        s.lensY = g_snap.lensY;
+        s.lensMarks = g_snap.lensMarks;
+    }
+    if (!menuui::EnsureArt(device)) return;
+    auto* sheet = menuui::gpu.sheet.Get();
+    const float a = s.lensBlend;
+    const float t = static_cast<float>(NowNs() % 60000000000LL) / 1e9f;
+    menuui::Put(b, sheet, menuui::S("white"), 0, 0, W, H, menuui::Col(0.16f, 0.06f, 0.28f, 0.16f * a));
+    menuui::Put(b, sheet, menuui::S("lens vignette"), 0, 0, W, H, menuui::Col(0.24f, 0.08f, 0.42f, 0.9f * a));
+    if (const RECT* ring = menuui::S("lens ring")) {
+        const float rw = static_cast<float>(ring->right - ring->left), rh = static_cast<float>(ring->bottom - ring->top);
+        const DirectX::XMFLOAT2 org{rw * 0.5f, rh * 0.5f};
+        // the burst out of Link as the Lens comes on: two rings, the second a little behind
+        for (int k = 0; k < 2; ++k) {
+            const float u = (s.lensT - k * 0.15f) / 0.9f;
+            if (u <= 0.0f || u >= 1.0f) continue;
+            const float size = (0.12f + std::pow(u, 0.6f) * 2.2f) * std::max(W, H);
+            const float ra = std::pow(1.0f - u, 1.5f) * a;
+            b.Draw(sheet, DirectX::XMFLOAT2{s.lensX * W, s.lensY * H}, ring, menuui::Col(0.82f, 0.62f, 1.0f, ra),
+                   u * 1.2f + k, org, size / rw);
+        }
+        // while on: the ring turning slowly, large and faint, round the screen's middle
+        const float big = std::max(W, H) * 1.15f;
+        b.Draw(sheet, DirectX::XMFLOAT2{W * 0.5f, H * 0.5f}, ring, menuui::Col(0.7f, 0.5f, 1.0f, 0.13f * a), t * 0.12f, org,
+               big / rw);
+    }
+    for (const auto& m : s.lensMarks) {
+        const float size = 0.06f * H * m.scale, bob = std::sin(t * 3.0f) * 0.006f * H;
+        const DirectX::XMFLOAT3 col = m.kind == 2 ? DirectX::XMFLOAT3{1.0f, 0.74f, 0.3f} : DirectX::XMFLOAT3{1.0f, 0.36f, 0.36f};
+        menuui::Spr(b, "lens mark", m.x * W, m.y * H - size * 0.6f + bob, size * 1.085f, size, menuui::Col(col.x, col.y, col.z, a));
+    }
+}
+
+void DrawLensCallback(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
+    try {
+        DrawLens(b, device, W, H);
+    } catch (...) {
+        spdlog::error("hud: the Lens overlay threw; off for this session");
+        g_drawUnder = nullptr;
+    }
+}
+
 void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     if (r.failed) return;
     if (!r.tried && !Load(device)) {
@@ -515,7 +641,7 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     }
     auto* hud = r.hud.Get();
 
-    if (aimcam::ShowReticle()) DrawReticle(b, hud, W, H);
+    if (aimcam::ShowReticle() || itemtools::MountedAiming()) DrawReticle(b, hud, W, H);  // + the bow on horseback
     epona::DrawCarrots(b, device, W, H);  // Epona's carrots, top centre, while riding
     // 2026-11-29, user: "completely redesign the UI you made to resemble the oot remake even more" (with a screenshot of
     // the remake's HUD): the remake's own pieces and places, from src/menu_ui.inl's art (tools/make_oot_menu.py).
@@ -542,10 +668,18 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
         // magic), on up to 400 (two rows' length); never shorter than a quarter of 100
         const float unit = L("hud.magic", 3) * H;  // 100 magicka
         menuui::MagicBar(b, mx, magicY, unit * menuui::MagicLength(s.magickaMax), mh, s.magicka / s.magickaMax, unit);
+        if (s.lensActive) {  // the remake's magic meter glows while the Lens drains it (PaMpGauge_00 IsGlassTruth)
+            const float pulse = 0.55f + 0.35f * std::sin(static_cast<float>(NowNs() % 1200000000LL) / 1.2e9f * 6.2831853f);
+            const float w = unit * menuui::MagicLength(s.magickaMax);
+            menuui::Put(b, sheet, menuui::S("mp glow"), mx - mh * 0.9f, magicY - mh * 1.4f, w + mh * 1.8f, mh * 2.8f,
+                        menuui::Col(0.78f, 0.55f, 1.0f, pulse * s.lensBlend));
+        }
     }
 
-    // the d-pad, under the magic: up the Lens of Truth and down the boots in the remake's shield slots (down's flipped,
-    // lit while the boots are on), left the ocarina, right Navi, the d-pad mark between
+    // the d-pad, under the magic, as the remake's HUD has it (PaGuideCross_00; user, 2026-11-29: "why not just copy the
+    // one from oot like you did for the menus?"): up the Lens of Truth and down the boots chosen in the menu's Equipment
+    // tab in the remake's shield slots (down's flipped; a warm glow while the Lens / the boots are on), left the
+    // ocarina, right Navi, the remake's d-pad glyph (its External font's U+E049) between
     if (s.dpad) {
         const float cx = hx0 + (L("hud.dpad", 0) - L("hud.hearts", 0)) * H, cy = magicY + L("hud.dpad", 1) * H;
         const float arm = L("hud.dpad", 2) * H, side = L("hud.dpad", 3) * H;
@@ -559,11 +693,11 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
                              pad.usable ? white : menuui::Col(0.45f, 0.45f, 0.45f, 0.6f));
             }
         };
-        slot(s.up, cy - arm, false, false);
+        slot(s.up, cy - arm, false, s.lensActive);
         slot(s.down, cy + arm, true, s.bootsOn);
         if (!s.left.icon.empty()) menuui::Icon(b, s.left.icon, cx - side, cy, is);
         menuui::Spr(b, "navi", cx + side, cy, is, is, menuui::Col(1, 1, 1, 0.65f));
-        menuui::Spr(b, "dpad", cx, cy, cs, cs);
+        menuui::Spr(b, "dpad", cx, cy, cs * 1.25f, cs * 1.25f);
     }
 
     // top right, the remake's item box: RT's item with its count (green while OoT's stock is kept full), and our X box
@@ -631,14 +765,16 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
         menuui::Spr(b, "btn A", x + gw * 0.5f, ay, gw, gw);
     }
 
-    // rupees, bottom left, for a few seconds after the count changes (the item menu always shows them)
-    if (s.rupee) {
+    // rupees, bottom left, only after collecting some, fading away (the item menu always shows them)
+    if (s.rupee > 0.0f) {
+        const float a = s.rupee;
         const float rx = L("hud.rupee", 0) * H, ry = L("hud.rupee", 1) * H, rs = L("hud.rupee", 2) * H, dh = L("hud.rupee", 3) * H;
         const std::string n = menuui::Grouped(s.gold);
         const float nw = menuui::DigitsWidth(n, dh);
-        menuui::Put(b, sheet, menuui::S("num base"), rx - rs * 0.35f, ry - rs * 0.45f, rs * 1.3f + nw + rs * 0.8f, rs * 0.9f);
-        menuui::Spr(b, "rupee", rx, ry, rs, rs);
-        menuui::Digits(b, n, rx + rs * 0.62f + nw, ry + dh * 0.5f, dh);
+        menuui::Put(b, sheet, menuui::S("num base"), rx - rs * 0.35f, ry - rs * 0.45f, rs * 1.3f + nw + rs * 0.8f, rs * 0.9f,
+                    menuui::Col(1, 1, 1, a));
+        menuui::Spr(b, "rupee", rx, ry, rs, rs, menuui::Col(1, 1, 1, a));
+        menuui::Digits(b, n, rx + rs * 0.62f + nw, ry + dh * 0.5f, dh, {1, 1, 1}, a);
     }
 }
 

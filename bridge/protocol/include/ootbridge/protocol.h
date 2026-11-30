@@ -34,6 +34,8 @@ inline constexpr std::uint32_t kOcarinaOut = 1u << 11;  // (2026-11-28) OoT's oc
 inline constexpr std::uint32_t kStickTurned = 1u << 10; // v2: the reader feeds OoT the pad's left stick turned by the
                                                         // host's stickTurn (host flag kStickTurn): the host keeps its
                                                         // own camera, stick directions follow it
+inline constexpr std::uint32_t kLensActive = 1u << 12;  // (2026-11-29) OoT's Lens of Truth is on (d-pad up: GameData
+                                                        // Bool PlayerStatus.IsActiveGlassTruth)
 }  // namespace guest_status
 
 // OoT Link's current attack (GuestState::action). A new attack bumps actionSeq even when the kind repeats.

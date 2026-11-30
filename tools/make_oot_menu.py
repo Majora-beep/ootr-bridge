@@ -126,7 +126,9 @@ LAYOUT = {
     "hud.tag": (0.022, 0.092),                           # button tag under a box: height, gap below the box centre
     "hud.count": (0.036,),                               # RT count digit height
     "hud.action": (0.865, 0.052, 0.031),                 # A prompt: centre y, bar height, text px
-    "hud.rupee": (0.06, 0.93, 0.05, 0.04, 3.0),          # icon centre x y, icon size, digit height, seconds shown
+    "hud.rupee": (0.216, 0.97, 0.05, 0.04, 2.0),          # icon centre x y, icon size, digit height, seconds held (then a fade)
+                                                         # (x 0.06 until 2026-11-29: moved right of Detailed MiniMap,
+                                                         # which the user wanted in that corner: mod_compat.inl)
     "hud.rb": (0.021, 0.013, 0.012),                     # the RB tag above the RT box: height, gap over the box,
                                                          # page dot size
     # the RB quick select (the remake's ShortCut_01 / PaShortCutSlideList_00 / PaItemBtn_00), menu units
@@ -209,7 +211,7 @@ class Atlas:
             rects[k] = (x, y, w, h)
             x += w + pad
             rowh = max(rowh, h)
-        height = 1 << (y + rowh - 1).bit_length()
+        height = (y + rowh + 3) // 4 * 4  # uncompressed: any height (a power of two doubled it past 4096)
         sheet = Image.new("RGBA", (self.width, height), (0, 0, 0, 0))
         for k, (x, y, w, h) in rects.items():
             sheet.alpha_composite(self.items[k], (x, y))
@@ -311,7 +313,7 @@ GOLD_RIM = (0.93, 0.76, 0.33)
 
 def sprites() -> Atlas:
     at = Atlas(2048)
-    for n in range(14):
+    for n in [*range(14), 16]:  # the item cells' 14 shapes, and 16 (the remake's equipment shield) for the boots
         base, line, equip = load(f"MenuBtnBase_{n:02}"), load(f"MenuBtnLine_{n:02}"), load(f"MenuBtnEquip_{n:02}")
         at.add(f"cell {n}", half(over(tint(base, CELL_DARK, 0.93), tint(line, CELL_RIM, 0.8))))
         at.add(f"equip {n}", half(over(tint(base, GOLD_BASE), tint(equip, GOLD_RIM), tint(line, (0.45, 0.33, 0.1), 0.7))))
@@ -375,6 +377,50 @@ def sprites() -> Atlas:
     at.add("num base", tint(load("NumBaseSide_00"), (0.0, 0.0, 0.0), 0.6))
     # the RB quick select (src/menu_ui.inl, 2026-11-29): the remake's ShortCut cursor and its page dots
     at.add("qs cursor", over(tint(load("ShortCutCursorGlow_00"), (1, 1, 1), 0.55), tint(load("ShortCutCursorLine_00"), (1, 1, 1))))
+    # the Lens of Truth (src/oot_hud.inl, 2026-11-29): the remake's vignette made whole (its texture is one corner),
+    # the wispy Truth ring (the ripple out of Link when the Lens comes on), the Sheikah eye over what the Lens shows
+    corner = load("Vignetting_00").resize((512, 288), Image.LANCZOS)
+    vig = Image.new("RGBA", (1024, 576), (0, 0, 0, 0))
+    vig.alpha_composite(corner, (0, 0))
+    vig.alpha_composite(corner.transpose(Image.FLIP_LEFT_RIGHT), (512, 0))
+    vig.alpha_composite(corner.transpose(Image.FLIP_TOP_BOTTOM), (0, 288))
+    vig.alpha_composite(corner.transpose(Image.ROTATE_180), (512, 288))
+    at.add("lens vignette", vig)
+    at.add("lens ring", half(load("MessageWindowRimTruth_00"), 256 / 475))
+    mark = over(tint(load("MessageWindowTruthMarkEff_00"), (1, 1, 1), 0.7), load("MessageWindowTruthMark_00"))
+    at.add("lens mark", mark.resize((256, 236), Image.LANCZOS))
+    at.add("mp glow", load("MpGaugeGlow_00"))
+    # the Map tab (src/map_ui.inl, 2026-11-30): the remake's map pieces - its cloud wisps round the edges, the compass
+    # rose bottom left, the parchment scroll name banner, the marker icons and the facing arrow
+    for k, n in enumerate((30, 32, 34)):  # the cloud's shape is in its brightness: white, that as the alpha
+        cl = arr(load(f"MapTexWorldCloud_{n}"))
+        cl[..., 3] = cl[..., :3].max(axis=2) * cl[..., 3]
+        cl[..., :3] = (0.97, 0.95, 0.9)
+        at.add(f"map cloud {k}", half(img(cl)))
+    at.add("map deco", half(load("MapTexWorldDeco_00"), 0.35))
+    # the map's cloud frame (the remake's map sits in soft clouds all round the screen): white puffs whose edge is
+    # layered noise, thick at the corners, drawn full screen
+    VW, VH = 1024, 576
+    rng = np.random.default_rng(11)
+    noise = np.zeros((VH, VW), np.float32)
+    for octave, amp in ((6, 0.55), (14, 0.3), (32, 0.15)):
+        g = rng.random((octave * VH // VW + 2, octave + 2)).astype(np.float32)
+        noise += amp * np.asarray(Image.fromarray(g, "F").resize((VW, VH), Image.BICUBIC))
+    yy, xx = np.mgrid[0:VH, 0:VW].astype(np.float32)
+    dist = np.minimum(np.minimum(xx, VW - 1 - xx), np.minimum(yy, VH - 1 - yy)) / VH  # to the nearest edge, in heights
+    corner = np.hypot(np.minimum(xx, VW - 1 - xx) / VH, np.minimum(yy, VH - 1 - yy) / VH)
+    reach = 0.085 + 0.09 * noise + 0.04 * np.clip(0.35 - corner, 0, 1)
+    alpha = np.clip((reach - dist) / 0.045, 0, 1)
+    vig = np.zeros((VH, VW, 4), np.float32)
+    shade = np.clip(0.86 + 0.14 * noise + 0.6 * (reach - dist), 0.8, 1.0)
+    vig[..., 0], vig[..., 1], vig[..., 2] = shade * 0.98, shade * 0.96, shade * 0.9
+    vig[..., 3] = alpha
+    at.add("map clouds", img(vig))
+    at.add("map banner", over(tint(load("MapLocationNameBgFill_00"), (0.9, 0.8, 0.56)),
+                              tint(load("MapLocationNameBgOutline_00"), (0.24, 0.17, 0.08))))
+    at.add("map door", over(tint(load("MapIconDoorSh_01"), (0, 0, 0), 0.6), load("MapIconDoor_01")))
+    at.add("map sign", over(tint(load("MapIconSignSh_00"), (0, 0, 0), 0.6), load("MapIconSign_00")))
+    at.add("map arrow", over(tint(load("MapIconPlayerSh_00"), (0, 0, 0), 0.6), load("MapIconPlayer_00")))  # facing
     at.add("page on", load("SortPage_On"))
     at.add("page off", load("SortPage_Off"))
     # the d-pad mark between the side icons: four dots round a centre, as the remake's control glyph
@@ -385,7 +431,46 @@ def sprites() -> Atlas:
         r = 9
         dr.ellipse([(cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s], fill=(245, 245, 240, 255),
                    outline=(40, 40, 40, 200), width=2 * s)
-    at.add("dpad", half(im, 1 / s))
+    # the remake's own d-pad mark: U+E049 of its button glyph font (External, the one PaGuideCross_00 uses), white with a
+    # soft dark shadow (user, 2026-11-29: "why not just copy the one from oot like you did for the menus?")
+    g = font("External", 112 * s).getmask("")
+    gm = Image.frombytes("L", g.size, bytes(g))
+    gl = Image.new("RGBA", (128 * s, 128 * s), (0, 0, 0, 0))
+    off = ((128 * s - gm.size[0]) // 2, (128 * s - gm.size[1]) // 2)
+    shadow = Image.new("RGBA", gl.size, (0, 0, 0, 0))
+    shadow.paste((0, 0, 0, 150), off, gm)
+    gl.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(3 * s)))
+    face = Image.new("RGBA", gl.size, (0, 0, 0, 0))
+    face.paste((250, 250, 250, 255), off, gm)
+    gl.alpha_composite(face)
+    at.add("dpad", half(gl, 1 / s))
+    # the HUD's d-pad (user, 2026-11-29: "make the dpad section look more like a dpad"): a cross with rounded arm ends,
+    # dark with a light rim and a bevel, a dimple in the middle; the items sit on its arms (src/oot_hud.inl)
+    s2, n = 4, 320
+    N = n * s2
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32) / N - 0.5  # -0.5..0.5
+    arm, rad = 0.17, 0.06  # arm half-width, corner radius (shares of the sprite)
+
+    def rbox(hx, hy):  # signed distance to a rounded box of half sizes hx, hy
+        qx, qy = np.abs(xx) - (hx - rad), np.abs(yy) - (hy - rad)
+        return np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0) - rad
+
+    dist = np.minimum(rbox(arm, 0.49), rbox(0.49, arm))
+    px1 = 1.0 / N
+    inside = np.clip(-dist / (1.5 * px1) + 0.5, 0, 1)
+    rim = np.clip(1 - np.abs(dist + 0.012) / 0.008, 0, 1)
+    shade = 0.10 + 0.07 * np.clip(-(xx + yy) * 1.4, -1, 1)  # light from the top left
+    dimple = np.clip(1 - np.hypot(xx, yy) / 0.09, 0, 1)
+    cross = np.zeros((N, N, 4), np.float32)
+    cross[..., :3] = (shade - 0.05 * dimple)[..., None]
+    cross[..., :3] = cross[..., :3] * (1 - rim[..., None]) + 0.78 * rim[..., None]
+    cross[..., 3] = inside * 0.82
+    at.add("dpad cross", half(img(cross), 1 / s2))
+    yy, xx = np.mgrid[0:128, 0:128].astype(np.float32) / 127 - 0.5
+    blob = np.zeros((128, 128, 4), np.float32)
+    blob[..., :3] = 1.0
+    blob[..., 3] = np.exp(-(xx * xx + yy * yy) / (2 * 0.17 ** 2)) * np.clip(1 - np.hypot(xx, yy) / 0.5, 0, 1)
+    at.add("dpad glow", img(blob))  # a soft round glow behind a lit d-pad arm
     for k, im2 in wheel_sprites().items():
         at.add(k, im2)
     # count digits: the remake's NinDev-NumberDeco, white with a dark rim (tinted green when full)
@@ -466,6 +551,8 @@ def icon_names() -> list[str]:
     names += [v[0] for v in CATALOG["bottle_icons"].values()]
     names += CATALOG.get("hud_icons", [])
     names += ["Weapon_Sword_Kokiri", "Weapon_Sword_Master"]
+    # the Equipment tab's tunics (src/menu_ui.inl DrawEquipment; 2026-11-29)
+    names += [n for n in ("Armor_Adult_Normal", "Armor_Adult_Goron", "Armor_Adult_Zora") if (ICONS / f"{n}.png").exists()]
     names += [f"{n}_PouchIcon" for n in names if (ICONS / f"{n}_PouchIcon.png").exists()]  # the menu's own poses
     return list(dict.fromkeys(names))
 

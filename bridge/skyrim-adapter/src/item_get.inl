@@ -18,6 +18,9 @@
 // and ingredients with an effect learned (eaten, or used at an alchemy lab). Several new ones at once (a chest, a
 // satchel) play one item get (the first) and the rest are just counted as found.
 
+namespace ootdrops {
+void StripCollision(RE::NiAVObject* o, int depth);  // oot_drops.inl (included later)
+}
 namespace itemget {
 
 constexpr float kSeconds = 4.0f;  // the fanfare's length
@@ -213,25 +216,33 @@ float FrontBlend() {
 // correctly" - he had no pose at all).
 void PoseOverlay() {
     if (!g_active.load() || !LoadMantleAnims()) return;
-    static int adultClip = -2, childClip = -2;
-    if (adultClip == -2) {
-        adultClip = g_mantleAnims.Find("Evt_Get");
-        childClip = g_mantleAnims.Find("Child_Evt_Get");
-        if (adultClip < 0 || childClip < 0)
-            spdlog::warn("item get: Evt_Get / Child_Evt_Get missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
+    // the remake's item-get cutscene: Demo_Get_* raises the item over his head (2 s), Demo_Get_*_Loop holds it there
+    // (2026-11-29: Evt_Get, used before, keeps his hands at his waist - "link doesnt hold the item above his head")
+    static int raise[2] = {-2, -2}, hold[2] = {-2, -2};
+    if (raise[0] == -2) {
+        raise[0] = g_mantleAnims.Find("Demo_Get_Adult");
+        hold[0] = g_mantleAnims.Find("Demo_Get_Adult_Loop");
+        raise[1] = g_mantleAnims.Find("Child_Demo_Get_Child");
+        hold[1] = g_mantleAnims.Find("Child_Demo_Get_Child_Loop");
+        if (raise[0] < 0 || hold[0] < 0 || raise[1] < 0 || hold[1] < 0)
+            spdlog::warn("item get: Demo_Get clips missing from OoTBridgeLinkAnims.bin (re-run tools/bake_link_anims.py)");
     }
-    const int clip = g_linkChild ? childClip : adultClip;
-    if (clip < 0) return;
+    const int a = g_linkChild ? 1 : 0;
+    if (raise[a] < 0 || hold[a] < 0) return;
     const float t = Elapsed();
-    const float dur = g_mantleAnims.clips[clip].Duration();
+    const float up = g_mantleAnims.clips[raise[a]].Duration();
+    const float loop = std::max(0.05f, g_mantleAnims.clips[hold[a]].Duration());
+    const int clip = t < up ? raise[a] : hold[a];
+    const float ct = t < up ? t : std::fmod(t - up, loop);
     const float w = std::clamp(std::min(t / 0.2f, (kSeconds - t) / 0.35f), 0.0f, 1.0f);
-    swim::Overlay(clip, std::min(t, dur - 0.01f), w, false, false);
+    swim::Overlay(clip, ct, w, true, false);  // the whole body, his root height his own
 }
 
 // The item over Link's head, between his raised hands (called after posing, with the other models).
 RE::NiPointer<RE::NiNode> g_held;
 RE::FormID g_heldItem = 0;
 RE::NiPointer<RE::NiNode> g_heldHost;  // kept alive: the old root may go when the model is rebuilt (age switch)
+float g_heldScale = 1.0f;               // the held item's world scale
 
 void DropHeld() {
     if (g_held && g_heldHost) g_heldHost->DetachChild(g_held.get());
@@ -241,25 +252,40 @@ void DropHeld() {
 
 void UpdateHeld() {
     const bool show = g_active.load() && Elapsed() > 0.35f;
-    if (g_heldHost.get() != g_link.root.get() || (g_held && (!show || g_heldItem != g_item))) {
+    // 2026-11-30 ("link doesnt hold the item above his head", again - the log had it 16 u over his head, radius 16): a
+    // Skyrim model copied with its fade root swapped for a plain node (LoadSkyrimModelCopy) is never drawn on Link (the
+    // nocked arrow's four rounds, item_models.inl); Skyrim's weapons and shields, copied whole (MakeGearCopy) and hung
+    // from his joints, are. The held item is now made and hung the same way: from his Head joint.
+    auto* headJoint = LinkJoint("Head");
+    if (g_heldHost.get() != headJoint || (g_held && (!show || g_heldItem != g_item))) {
         if (g_held && g_heldHost) g_heldHost->DetachChild(g_held.get());
         g_held.reset();
-        g_heldHost = g_link.root;
+        g_heldHost.reset(headJoint);
     }
     if (!show || !g_heldHost) return;
     if (!g_held) {
         auto* obj = RE::TESForm::LookupByID<RE::TESBoundObject>(g_item);
         auto* model = obj ? obj->As<RE::TESModel>() : nullptr;
         if (!model || !model->GetModel() || !*model->GetModel()) return;
-        auto* m = itemmodels::LoadSkyrimModelCopy(model->GetModel());  // fade root -> plain (else invisible)
-        if (!m) return;
+        auto* m = MakeGearCopy(model->GetModel(), 4);  // whole, as Skyrim's gear on Link (kind 4: nothing hidden)
+        if (!m) {
+            spdlog::warn("item get: {} not loaded for Link's hands", model->GetModel());
+            g_heldItem = g_item;
+            return;
+        }
+        ootdrops::StripCollision(m, 0);  // a loose copy: no Havok of its own
+        m->SetAppCulled(false);
         g_heldHost->AttachChild(m, true);
         g_held.reset(m);
         g_heldItem = g_item;
         RE::NiUpdateData u{};
         m->Update(u);
-        const float r = m->worldBound.radius > 0.1f ? m->worldBound.radius : 10.0f;
-        m->local.scale = std::clamp(16.0f / r, 0.4f, 4.0f);  // about OoT's held-item size, whatever the item
+        const float r = m->worldBound.radius > 0.1f ? m->worldBound.radius / std::max(m->world.scale, 1e-4f) : 10.0f;
+        g_heldScale = std::clamp(16.0f / r, 0.4f, 4.0f);  // its world size (applied below in the head's frame)
+        m->local.scale = g_heldScale;
+        // (2026-11-29: "the item doesnt float above his head" - logged so the next one shows where it went)
+        spdlog::info("item get: {} in Link's hands (model radius {:.1f}, scale {:.2f}, Link's root scale {:.2f})",
+                     model->GetModel(), r, m->local.scale, g_heldHost->world.scale);
     }
     RE::NiPoint3 mid;
     auto* l = LinkJoint("Weapon_L");
@@ -272,11 +298,24 @@ void UpdateHeld() {
         return;
     }
     mid.z += 14.0f;
-    const RE::NiMatrix3 face{};  // upright, as the item stands in the world
-    g_held->local.translate = itemmodels::WorldToRoot(mid);
-    g_held->local.rotate = g_link.root->world.rotate.Transpose() * face;
+    // into the head joint's frame: upright in the world, at mid, at the size chosen above
+    const auto& hw = g_heldHost->world;
+    const float hs = hw.scale > 1e-4f ? hw.scale : 1.0f;
+    g_held->local.translate = (hw.rotate.Transpose() * (mid - hw.translate)) / hs;
+    g_held->local.rotate = hw.rotate.Transpose();  // world upright
+    g_held->local.scale = g_heldScale / hs;
     RE::NiUpdateData u{};
     g_held->Update(u);
+    static RE::FormID logged = 0;
+    if (logged != g_item && Elapsed() > 2.2f) {  // once the raise is done
+        logged = g_item;
+        auto* head = LinkJoint("Head");
+        spdlog::info("item get: held at ({:.0f}, {:.0f}, {:.0f}), {:.0f} above Link's head, drawn radius {:.1f}{}",
+                     g_held->world.translate.x, g_held->world.translate.y, g_held->world.translate.z,
+                     head ? g_held->world.translate.z - head->world.translate.z : 0.0f, g_held->worldBound.radius,
+                     g_held->GetAppCulled() ? " (culled)" : "");
+        itemmodels::LogModelState("item get: the held item", g_held.get(), mid);
+    }
 }
 
 }  // namespace itemget

@@ -8,6 +8,8 @@
 // objects have one stage, so the destruction-stage event that goes from 0 to 1 (the base's stage count) is the break.
 // What broke is read from the base object's model path (pot / urn, barrel, chair / table / shelf, firewood, candle /
 // lantern, anything else), so any mod's destructibles get a table. Within kNear of the player, once per object per 5 s.
+// A container that had something in it (counted in the event, before Destructible Skyrim's script empties it) drops its
+// own contents, not a table roll (2026-11-29). OoT Link's swings break things through smash.inl.
 //
 // The tables (designed after OoT's: pots give the most, furniture little; "flexible" is OoT's ITEM00_FLEXIBLE rule from
 // Item_DropCollectibleRandom - what Link needs most: a heart at 5 hearts or fewer, magic when the meter is low, ammo
@@ -43,7 +45,10 @@ struct DestructionEvent {
 };
 
 // kItem: a Skyrim item (a cut plant's crop, grass_cut.inl) shown with its own model - SpawnItem
-enum Kind { kGreen, kBlue, kRed, kHeart, kMagicSmall, kMagicLarge, kArrows, kSeeds, kNuts, kStick, kBombs, kItem, kKinds };
+// kScrubSeed: the Business Scrub's seed (user, 2026-11-29: "are business scrub seeds in the loot table? i cant seem to
+// find any" -> "Yes, add them"): rare, only once Link owns the seed item in OoT (its count is what summons the shop),
+// +1 to OoT's count through the reader (stock ScrubBusinessSeed, cap 99), the remake's own model
+enum Kind { kGreen, kBlue, kRed, kHeart, kMagicSmall, kMagicLarge, kArrows, kSeeds, kNuts, kStick, kBombs, kScrubSeed, kItem, kKinds };
 struct KindInfo {
     const char* nif;
     const char* name;
@@ -64,12 +69,17 @@ const KindInfo kInfo[kKinds] = {
     {"oot\\items\\drop_nut.nif", "Deku Nuts", "DekuNut", 5, true, 2.0f},
     {"oot\\items\\drop_stick.nif", "Deku Stick", "DekuStick", 1, true, 3.0f},
     {"oot\\items\\drop_bomb.nif", "bombs", "Bomb", 5, false, 1.0f},
+    {"oot\\items\\drop_scrub_seed.nif", "Business Scrub seed", "ScrubBusinessSeed", 1, true, 2.0f},
     {"", "item", "", 1, true, 3.0f},  // model, name, count and hover per drop (SpawnItem)
 };
 
 constexpr float kNear = 1500.0f;      // breaks this close to the player drop something
-constexpr float kLifetime = 15.0f;    // seconds on the ground
-constexpr float kBlink = 3.0f;        // the last seconds blink
+// No time limit (user, 2026-11-29: "pickups should not have an expiry time if not picked up, only despawn a pickup if
+// the player leaves the area"): a pickup stays until it is collected or Link leaves its area - another interior cell,
+// another worldspace, or kLeaveDistance away - or another game is loaded. Follow off, death or Link's model being
+// rebuilt (an age switch) only hide it: its node comes back with the model (EnsureNode). Was: 15 s (crops 30 s), the
+// last 3 s blinking.
+constexpr float kLeaveDistance = 6000.0f;  // units (~85 m)
 constexpr float kReach = 60.0f;       // collected within this (horizontal), units
 constexpr float kGravity = 900.0f;    // units/s^2
 constexpr float kPop = 220.0f;        // up out of the break, units/s
@@ -81,6 +91,7 @@ struct Broken {
     RE::FormID ref = 0, base = 0;
     std::uint32_t oldStage = 0, newStage = 0;
     int stages = -1;
+    int contents = 0;  // a container's items when it broke (2026-11-29: those drop instead of a table roll)
 };
 std::mutex g_mutex;
 std::deque<Broken> g_broken;
@@ -105,6 +116,13 @@ public:
             b.base = base->GetFormID();
             if (auto* m = base->As<RE::TESModel>(); m && m->GetModel()) b.model = m->GetModel();
             if (auto* d = base->As<RE::BGSDestructibleObjectForm>(); d && d->data) b.stages = d->data->numStages;
+            // a container's contents, counted now: the event comes before Destructible Skyrim's script empties it
+            // (its OnDestructionStageChanged runs later in Papyrus and spills them on the ground)
+            if (base->Is(RE::FormType::Container)) {
+                for (const auto& [obj, n] : ref->GetInventoryCounts()) {
+                    if (obj && n > 0) b.contents += n;
+                }
+            }
         }
         std::lock_guard lock(g_mutex);
         if (g_broken.size() < 32) g_broken.push_back(std::move(b));
@@ -132,14 +150,15 @@ Source Classify(std::string model) {
     return kOther;
 }
 
-enum Pick { pNothing, pFlexible, pGreen, pBlue, pRed, pHeart, pMagicSmall, pAmmo, pWood };
+enum Pick { pNothing, pFlexible, pGreen, pBlue, pRed, pHeart, pMagicSmall, pAmmo, pWood, pScrubSeed };
 struct Entry {
     Pick pick;
     int weight;
 };
 const std::vector<Entry>& Table(Source s) {
-    static const std::vector<Entry> pot{{pNothing, 30}, {pFlexible, 25}, {pGreen, 20}, {pBlue, 8}, {pHeart, 7}, {pAmmo, 8}, {pMagicSmall, 2}};
-    static const std::vector<Entry> barrel{{pNothing, 40}, {pFlexible, 20}, {pGreen, 20}, {pBlue, 8}, {pAmmo, 8}, {pHeart, 4}};
+    // pScrubSeed: the Business Scrub's seed, ~2% of pots, ~1% of barrels / crates / sacks and of cut plants
+    static const std::vector<Entry> pot{{pNothing, 30}, {pFlexible, 25}, {pGreen, 20}, {pBlue, 8}, {pHeart, 7}, {pAmmo, 8}, {pMagicSmall, 2}, {pScrubSeed, 2}};
+    static const std::vector<Entry> barrel{{pNothing, 40}, {pFlexible, 20}, {pGreen, 20}, {pBlue, 8}, {pAmmo, 8}, {pHeart, 4}, {pScrubSeed, 1}};
     static const std::vector<Entry> furniture{{pNothing, 65}, {pFlexible, 15}, {pGreen, 12}, {pAmmo, 5}, {pBlue, 3}};
     static const std::vector<Entry> firewood{{pNothing, 50}, {pWood, 25}, {pFlexible, 15}, {pGreen, 10}};
     static const std::vector<Entry> candle{{pNothing, 75}, {pGreen, 15}, {pFlexible, 10}};
@@ -147,7 +166,7 @@ const std::vector<Entry>& Table(Source s) {
     // grass (user, 2026-11-29: "cut grass ... chance to uncover pickups like hearts"): a placed plant cut is OoT's bush
     // (about one in two gives something, hearts among the most common); the ground's own grass, cut 2 m at a time
     // anywhere in Skyrim's fields, rarely
-    static const std::vector<Entry> grass{{pNothing, 50}, {pFlexible, 18}, {pGreen, 17}, {pHeart, 8}, {pAmmo, 4}, {pBlue, 3}};
+    static const std::vector<Entry> grass{{pNothing, 50}, {pFlexible, 18}, {pGreen, 17}, {pHeart, 8}, {pAmmo, 4}, {pBlue, 3}, {pScrubSeed, 1}};
     static const std::vector<Entry> landGrass{{pNothing, 84}, {pFlexible, 7}, {pGreen, 6}, {pHeart, 3}};
     switch (s) {
         case kPot: return pot;
@@ -174,6 +193,8 @@ struct Have {
     // bag capacities (ItemSlot.capacity; 0 = unknown: a reader from before 2026-11-29)
     int seedCap = 0, arrowCap = 0, bombCap = 0, nutCap = 0, stickCap = 0;
     int skyArrows = 0;  // Skyrim arrows of the pickup's type (RestoreArrow) carried: they top out at kMaxArrows
+    bool scrubSeed = false;  // the Business Scrub's seed owned (IsGet), and how many
+    int scrubSeedCount = 0;
 };
 
 // ---- the arrows a pickup gives (user, 2026-11-29: "max arrows should be 50 and when you pick up arrows it should
@@ -215,6 +236,7 @@ Have ReadHave(RE::PlayerCharacter* p) {
         else if (v == "Bomb") { h.bombs = owned; h.bombCount = s.count; h.bombCap = s.capacity; }
         else if (v == "DekuNut") { h.nuts = owned; h.nutCount = s.count; h.nutCap = s.capacity; }
         else if (v == "DekuStick") { h.sticks = owned; h.stickCount = s.count; h.stickCap = s.capacity; }
+        else if (v == "ScrubBusinessSeed") { h.scrubSeed = owned; h.scrubSeedCount = s.count; }
     }
     return h;
 }
@@ -252,6 +274,14 @@ float Need(RE::PlayerCharacter* p, const Have& h, bool child, int kind) {
         case kStick: return child && h.valid ? ammo(h.sticks, h.stickCount, h.stickCap, 10) : 0.0f;
         case kNuts: return h.valid ? ammo(h.nuts, h.nutCount, h.nutCap, 20) : 0.0f;
         case kBombs: return h.valid ? ammo(h.bombs, h.bombCount, h.bombCap, 20) : 0.0f;
+        case kScrubSeed: {  // a rare treat, not a refill: the same chance however many he has, none once at 99
+            static bool told = false;
+            if (h.valid && !h.scrubSeed && !told) {
+                told = true;
+                spdlog::info("drops: no Business Scrub seeds yet - Link doesn't have the seed item in OoT");
+            }
+            return h.valid && h.scrubSeed && h.scrubSeedCount < 99 ? 1.0f : 0.0f;
+        }
         default: return 0.0f;
     }
 }
@@ -325,6 +355,7 @@ int Choose(RE::PlayerCharacter* p, Source src) {
         switch (e.pick) {
             case pHeart: return w * Need(p, h, child, kHeart);
             case pMagicSmall: return w * Need(p, h, child, kMagicSmall);
+            case pScrubSeed: return w * Need(p, h, child, kScrubSeed);
             case pWood:
                 if (child) return h.valid && h.sticks ? w * Need(p, h, child, kStick) : w;  // no sticks: a green rupee
                 return (!h.valid || h.bow) ? w * Need(p, h, child, kArrows) : w;  // no bow: a green rupee
@@ -347,6 +378,7 @@ int Choose(RE::PlayerCharacter* p, Source src) {
         case pRed: return kRed;
         case pHeart: return kHeart;
         case pMagicSmall: return kMagicSmall;
+        case pScrubSeed: return kScrubSeed;
         case pAmmo: return AmmoFor(p, h, child);  // unlimited: the reader puts it on Link's real count (its ledger)
         case pWood:  // firewood: Deku Sticks for child Link, arrows for adult Link (if he can use them)
             if (child) return (h.valid && h.sticks) ? kStick : kGreen;
@@ -400,7 +432,7 @@ struct EnemyEntry {
 const EnemyEntry kEnemyTable[] = {
     {kGreen, 30, 24},     {kBlue, 8, 12},      {kRed, 1, 3},     {kHeart, 24, 20}, {kMagicSmall, 6, 9},
     {kMagicLarge, 2, 4},  {kArrows, 0, 18},    {kSeeds, 14, 0},  {kNuts, 10, 5},   {kStick, 8, 0},
-    {kBombs, 4, 10},
+    {kBombs, 4, 10},      {kScrubSeed, 2, 2},  // ~1% of kills
 };
 constexpr float kEnemyNothing = 90.0f;  // vs ~105 of pickups at their base weights
 
@@ -498,7 +530,8 @@ struct Drop {
     int count = 1;
     RE::TESForm* owner = nullptr;
     float worldScale = 1.0f, hover = 0.0f;
-    float life = kLifetime;
+    RE::TESWorldSpace* world = nullptr;  // the area it lies in (its worldspace outdoors, its cell indoors)
+    RE::TESObjectCELL* interior = nullptr;
     int carrier = 0;  // on the hookshot's claw (1) or the boomerang (2): item_tools.inl moves it, Deliver collects it
     Clock::time_point carriedAt{};
 };
@@ -517,24 +550,112 @@ void RemoveAll(const char* why) {
     spdlog::info("drops: {} pickup(s) gone ({})", g_drops.size(), why);
     g_drops.clear();
 }
+// Hidden, kept (follow off, Link's model rebuilt): the nodes go, the pickups stay.
+void HideAll() {
+    for (auto& d : g_drops) Remove(d);
+}
+// Another game loaded (the co-save's revert, epona_horse.inl): forgotten at the next Tick.
+std::atomic<bool> g_forget{false};
+void ForgetAll() { g_forget = true; }
 
-void Spawn(int kind, const RE::NiPoint3& at) {
-    if (!g_link.root) return;
+void StripCollision(RE::NiAVObject* o, int depth = 0);  // below
+// A copy safe to draw as an ordinary object: every shape a plain lit / effect shape - no grass shader (BSGrassShader*),
+// no instanced (BSInstanceTriShape) or skinned geometry, which the batch renderer can't draw outside their own systems.
+bool DrawSafe(RE::NiAVObject* o, std::string& why, int depth = 0) {
+    if (!o || depth > 32) return true;
+    if (auto* geo = o->AsGeometry()) {
+        const char* type = geo->GetRTTI() ? geo->GetRTTI()->GetName() : "";
+        if (std::string_view(type).find("Instance") != std::string_view::npos) {
+            why = type;
+            return false;
+        }
+        const auto& rd = geo->GetGeometryRuntimeData();
+        if (rd.skinInstance) {
+            why = "skinned";
+            return false;
+        }
+        auto* sp = rd.shaderProperty.get();
+        const char* st = sp && sp->GetRTTI() ? sp->GetRTTI()->GetName() : "";
+        if (std::string_view(st).find("Grass") != std::string_view::npos) {
+            why = st;
+            return false;
+        }
+        return true;
+    }
+    if (auto* n = o->AsNode()) {
+        for (auto& ch : n->GetChildren()) {
+            if (!DrawSafe(ch.get(), why, depth + 1)) return false;
+        }
+    }
+    return true;
+}
+
+// Link's root as the pickups' host; a new root (age switch) takes them over (their nodes are made again).
+bool EnsureHost() {
+    if (!g_link.root) return false;
     if (g_host.get() != g_link.root.get()) {
-        RemoveAll("Link's model rebuilt");
+        HideAll();
         g_host = g_link.root;
     }
-    auto* m = LoadModelCopy(kInfo[kind].nif);
-    if (!m) {
+    return true;
+}
+// The pickup's model under Link's root (made when it spawns, and again after it was hidden).
+bool EnsureNode(Drop& d) {
+    if (d.node) return true;
+    if (!g_host) return false;
+    RE::NiNode* m = nullptr;
+    if (d.kind == kItem) {
+        auto* model = d.item ? d.item->As<RE::TESModel>() : nullptr;
+        if (model && model->GetModel() && *model->GetModel()) {
+            m = itemmodels::LoadSkyrimModelCopy(model->GetModel());  // fade root -> plain node (else invisible on Link)
+            if (std::string why; m && !DrawSafe(m, why)) {  // (grass_cut.inl's renderer crash, 2026-11-29)
+                spdlog::warn("drops: {}'s model {} not drawn ({}); given straight away", d.item->GetName(), model->GetModel(), why);
+                RE::NiPointer<RE::NiNode> drop(m);  // freed here, never attached
+                return false;
+            }
+            if (m) StripCollision(m);
+        }
+    } else {
+        m = LoadModelCopy(kInfo[d.kind].nif);
+    }
+    if (!m) return false;
+    g_host->AttachChild(m, true);
+    d.node.reset(m);
+    return true;
+}
+void SetArea(Drop& d, RE::PlayerCharacter* p) {
+    auto* cell = p ? p->GetParentCell() : nullptr;
+    d.interior = cell && cell->IsInteriorCell() ? cell : nullptr;
+    d.world = p ? p->GetWorldspace() : nullptr;
+}
+bool LeftArea(const Drop& d, RE::PlayerCharacter* p) {
+    auto* cell = p->GetParentCell();
+    if (d.interior) return cell != d.interior;
+    if (!cell || cell->IsInteriorCell() || p->GetWorldspace() != d.world) return true;
+    const auto pp = p->GetPosition();
+    return std::hypot(pp.x - d.pos.x, pp.y - d.pos.y) > kLeaveDistance;
+}
+
+// Where a pickup comes to rest under at (2026-11-30: "pickups sometimes fall through the bottom of map" - the spawn
+// point's own height was taken as the ground, and an actor's or a grass patch's point can sit under the drawn surface):
+// the first solid surface down from 120 units over it (actors passed), the point's own height if there is none.
+float RestGroundZ(const RE::NiPoint3& at) {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player) return at.z;
+    return itemtools::GroundZOr(player, at.x, at.y, at.z - 30.0f, at.z);
+}
+
+void Spawn(int kind, const RE::NiPoint3& at) {
+    if (!EnsureHost()) return;
+    Drop d;
+    d.kind = kind;
+    if (!EnsureNode(d)) {
         spdlog::warn("drops: {} not loaded (re-run tools/export_drop_nifs.py and deploy meshes\\oot\\items)", kInfo[kind].nif);
         return;
     }
-    g_host->AttachChild(m, true);
-    Drop d;
-    d.kind = kind;
-    d.node.reset(m);
-    d.pos = {at.x, at.y, at.z + 30.0f};
-    d.groundZ = at.z;
+    SetArea(d, RE::PlayerCharacter::GetSingleton());
+    d.groundZ = RestGroundZ(at);
+    d.pos = {at.x, at.y, std::max(at.z, d.groundZ) + 30.0f};
     d.vz = kPop;
     d.yaw = std::uniform_real_distribution<float>(0.0f, 6.2832f)(Rng());
     d.start = Clock::now();
@@ -548,48 +669,35 @@ void Spawn(int kind, const RE::NiPoint3& at) {
 // taken off (it hangs under Link's root like the other pickups, never in Havok's world), grown so its longest side is
 // ~kItemSize (OoT's pickups are big and easy to see; Skyrim's ingredients are a few cm), popping up and spinning like
 // a rupee, standing on its own bounds' bottom. Walked into: added to the inventory (stolen when it has an owner -
-// ExtraOwnership, as Skyrim marks taken things) with Skyrim's "added" notification. Lasts kItemLifetime.
+// ExtraOwnership, as Skyrim marks taken things) with Skyrim's "added" notification. Stays until Link leaves the area.
 constexpr float kItemSize = 26.0f;      // units, the longest side when shown
-constexpr float kItemLifetime = 30.0f;  // seconds (a crop is worth more than a green rupee to lose)
-void StripCollision(RE::NiAVObject* o, int depth = 0) {
+void StripCollision(RE::NiAVObject* o, int depth) {
     if (!o || depth > 32) return;
     o->collisionObject.reset();
     if (auto* n = o->AsNode()) for (auto& ch : n->GetChildren()) StripCollision(ch.get(), depth + 1);
 }
 bool SpawnItem(RE::TESBoundObject* item, int count, RE::TESForm* owner, const RE::NiPoint3& at) {
-    if (!g_link.root || !item) return false;
-    if (g_host.get() != g_link.root.get()) {
-        RemoveAll("Link's model rebuilt");
-        g_host = g_link.root;
-    }
-    auto* model = item->As<RE::TESModel>();
-    const char* path = model ? model->GetModel() : nullptr;
-    if (!path || !*path) {
-        spdlog::info("drops: {} has no model to show; given straight away", item->GetName());
+    if (!item || !EnsureHost()) return false;
+    Drop d;
+    d.kind = kItem;
+    d.item = item;
+    if (!EnsureNode(d)) {
+        auto* model = item->As<RE::TESModel>();
+        spdlog::info("drops: {}'s model ({}) not shown; given straight away", item->GetName(),
+                     model && model->GetModel() ? model->GetModel() : "none");
         return false;
     }
-    auto* m = itemmodels::LoadSkyrimModelCopy(path);  // a Skyrim model's fade root -> plain node (else invisible on Link)
-    if (!m) {
-        spdlog::warn("drops: {}'s model {} not loaded; given straight away", item->GetName(), path);
-        return false;
-    }
-    StripCollision(m);
-    g_host->AttachChild(m, true);
+    SetArea(d, RE::PlayerCharacter::GetSingleton());
     const auto& bd = item->boundData;
     const float sx = static_cast<float>(bd.boundMax.x - bd.boundMin.x), sy = static_cast<float>(bd.boundMax.y - bd.boundMin.y),
                 sz = static_cast<float>(bd.boundMax.z - bd.boundMin.z);
     const float longest = std::max({sx, sy, sz, 1.0f});
-    Drop d;
-    d.kind = kItem;
-    d.node.reset(m);
-    d.item = item;
     d.count = std::max(1, count);
     d.owner = owner;
     d.worldScale = std::clamp(kItemSize / longest, 0.8f, 4.0f);
     d.hover = std::max(0.0f, -static_cast<float>(bd.boundMin.z)) * d.worldScale + 3.0f;
-    d.life = kItemLifetime;
-    d.pos = {at.x, at.y, at.z + 30.0f};
-    d.groundZ = at.z;
+    d.groundZ = RestGroundZ(at);
+    d.pos = {at.x, at.y, std::max(at.z, d.groundZ) + 30.0f};
     d.vz = kPop;
     d.yaw = std::uniform_real_distribution<float>(0.0f, 6.2832f)(Rng());
     d.start = Clock::now();
@@ -685,7 +793,7 @@ int GrabNear(const RE::NiPoint3& at, float radius, int carrier) {
         d.carrier = carrier;
         d.carriedAt = now;
         d.landed = true;
-        d.start = now;  // a fresh lifetime: no blinking on the way back
+        d.start = now;
         ++n;
     }
     return n;
@@ -743,8 +851,6 @@ void Place(Drop& d, float t) {
     // the NIFs are in Link's units (70 per metre): the root's scale applies, as to Link; a Skyrim item's model is in
     // world units, so the root's scale is taken back out
     n->local.scale = d.kind == kItem ? d.worldScale / (rw.scale > 1e-4f ? rw.scale : 1.0f) : 1.0f;
-    const float left = d.life - t;
-    n->SetAppCulled(left < kBlink && std::fmod(left, 0.25f) < 0.1f);
     RE::NiUpdateData u{};
     n->Update(u);
 }
@@ -803,10 +909,26 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         broken.swap(g_broken);
         killed.swap(g_killed);
     }
+    if (g_forget.exchange(false)) RemoveAll("another game loaded");
+    if (player && loaded) {  // pickups whose area Link has left (also while hidden)
+        const std::size_t before = g_drops.size();
+        for (auto it = g_drops.begin(); it != g_drops.end();) {
+            if (!it->carrier && LeftArea(*it, player)) {
+                Remove(*it);
+                it = g_drops.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (g_drops.size() != before) spdlog::info("drops: {} pickup(s) left behind (Link left their area)", before - g_drops.size());
+    }
     const bool on = player && loaded && g_engaged && g_link.root && !player->IsDead();
     if (!on) {
-        RemoveAll(!g_engaged ? "follow off" : "no Link model");
+        HideAll();  // back with Link's model
         return;
+    }
+    if (EnsureHost()) {
+        for (auto& d : g_drops) EnsureNode(d);
     }
     static std::unordered_map<RE::FormID, Clock::time_point> recent;
     static int logged = 0;
@@ -822,6 +944,12 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         recent[b.ref] = now;
         if (b.pos.GetDistance(player->GetPosition()) > kNear) continue;
         const Source src = Classify(b.model);
+        // (user, 2026-11-29: "apply our custom loot tables to them if they dont have anything inside them to drop
+        // already"): a barrel / urn with something in it drops that (Destructible Skyrim spills it), no OoT roll
+        if (b.contents > 0) {
+            spdlog::info("drops: {} broke ({}): its own {} item(s) drop, no OoT roll", SourceName(src), b.model, b.contents);
+            continue;
+        }
         const int kind = Choose(player, src);
         spdlog::info("drops: {} broke ({}): {}", SourceName(src), b.model, kind < 0 ? "nothing" : kInfo[kind].name);
         if (kind >= 0) Spawn(kind, b.pos);
@@ -862,7 +990,7 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         const float t = std::chrono::duration<float>(now - d.start).count();
         if (d.carrier) {
             if (now - d.carriedAt < std::chrono::milliseconds(500)) {
-                Place(d, std::min(t, d.life - kBlink - 0.1f));
+                if (d.node) Place(d, t);
                 ++it;
                 continue;
             }
@@ -886,12 +1014,6 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         const float dx = pp.x - d.pos.x, dy = pp.y - d.pos.y, dz = d.pos.z - pp.z;
         if (t > 0.3f && dx * dx + dy * dy <= kReach * kReach && dz > -60.0f && dz < 160.0f) {
             Collect(player, d);
-            Remove(d);
-            it = g_drops.erase(it);
-            continue;
-        }
-        if (t >= d.life) {
-            Sound("SE_Obj_DropItem_Vanish00");
             Remove(d);
             it = g_drops.erase(it);
             continue;

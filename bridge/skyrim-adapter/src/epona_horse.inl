@@ -43,9 +43,10 @@ struct Cfg {
     std::string name = "Epona";           // EponaName
     float scale = 0.0f;                   // EponaScale: x her real size (0 = fit her saddle to the Skyrim horse's)
     float height = 0.0f;                  // EponaHeight: model raised/lowered, Skyrim units
-    float callDistance = 350.0f;          // EponaCallDistance: where she appears from Link, Skyrim units
+    float callDistance = 1100.0f;         // EponaCallDistance: how far behind the camera she starts her run, units
     bool essential = true;                // EponaEssential: she falls down instead of dying
     bool cloth = true;                    // EponaCloth: OoT's cloth physics on her mane, tail and saddle flaps
+    bool timid = true;                    // EponaTimid: she runs from enemies and never turns on Link (0: Skyrim's horse)
 } g_cfg;
 
 void LoadSettings() {
@@ -65,6 +66,7 @@ void LoadSettings() {
             if (key == "EponaModel") g_cfg.model = std::stoi(value) != 0;
             if (key == "EponaEssential") g_cfg.essential = std::stoi(value) != 0;
             if (key == "EponaCloth") g_cfg.cloth = std::stoi(value) != 0;
+            if (key == "EponaTimid") g_cfg.timid = std::stoi(value) != 0;
             if (key == "EponaBaseHorse") g_cfg.baseHorse = static_cast<std::uint32_t>(std::stoul(value, nullptr, 16));
             if (key == "EponaName" && !value.empty()) g_cfg.name = value;
             if (key == "EponaScale") g_cfg.scale = std::clamp(std::stof(value), 0.0f, 3.0f);
@@ -198,6 +200,9 @@ struct State {
     RE::NiPoint3 lastPos;
     float lastYaw = 0.0f, speed = 0.0f, turn = 0.0f, climb = 0.0f;  // climb: smoothed dz/dt
     bool posValid = false;
+    // Epona's Song: she runs to Link (Approach), moved along the ground by us, her gait following her speed
+    bool approaching = false;
+    float approachFor = 0.0f, approachV = 0.0f;
 } g;
 
 RE::Actor* Get() {
@@ -211,7 +216,7 @@ bool IsEpona(const RE::Actor* a) { return a && g.formId && a->GetFormID() == g.f
 
 // ---- co-save ----------------------------------------------------------------------------------------------------
 // The plugin has one co-save (unique ID 'OOTB', these callbacks); other records ride along: item_get.inl's found
-// ingredients ('INGS', 2026-11-29).
+// ingredients ('INGS', 2026-11-29). The revert also tells oot_drops.inl to forget its pickups.
 void OnSave(SKSE::SerializationInterface* s) {
     itemget::SaveSeen(s);
     if (!g.formId) return;
@@ -236,6 +241,7 @@ void OnLoad(SKSE::SerializationInterface* s) {
 
 void OnRevert(SKSE::SerializationInterface*) {
     itemget::RevertSeen();
+    ootdrops::ForgetAll();  // pickups lying around belong to the old game (oot_drops.inl)
     g.formId = 0;
     g.host.reset();  // the 3D she hung on belongs to the old game
     g.hidden.clear();
@@ -301,12 +307,18 @@ bool Build() {
     spdlog::info("epona horse: model built, {}/{} animated bones found", found, g_data.bones.size());
     // her cloth: every joint of the NIF, parents first (depth-first), looked up by name
     std::vector<RE::NiAVObject*> joints;
+    // names compared without case: Skyrim's string pool keeps the first casing it saw, so her "Head" can read back
+    // as "head" (2026-11-29 test: the walk missed Head and the cloth added it a second time)
+    auto low = [](std::string v) {
+        for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return v;
+    };
     std::unordered_map<std::string, int> byName;
     std::function<void(RE::NiNode*)> collect = [&](RE::NiNode* n) {
         for (auto& ch : n->GetChildren()) {
             auto* cn = ch ? ch->AsNode() : nullptr;
             if (!cn) continue;
-            byName.emplace(cn->name.c_str(), static_cast<int>(joints.size()));
+            byName.emplace(low(cn->name.c_str()), static_cast<int>(joints.size()));
             joints.push_back(cn);
             collect(cn);
         }
@@ -318,14 +330,14 @@ bool Build() {
                                // the walk above, else the engine's own search by name (2026-11-29 test: the walk
                                // missed Head, so the mane and forelock were left out; GetObjectByName finds it)
                                std::function<int(RE::NiAVObject*)> add = [&](RE::NiAVObject* o) -> int {
-                                   const auto it = byName.find(o->name.c_str());
+                                   const auto it = byName.find(low(o->name.c_str()));
                                    if (it != byName.end()) return it->second;
                                    if (o->parent && o->parent != model) add(o->parent);  // parents first
-                                   byName.emplace(o->name.c_str(), static_cast<int>(joints.size()));
+                                   byName.emplace(low(o->name.c_str()), static_cast<int>(joints.size()));
                                    joints.push_back(o);
                                    return static_cast<int>(joints.size()) - 1;
                                };
-                               const auto it = byName.find(n);
+                               const auto it = byName.find(low(n));
                                if (it != byName.end()) return it->second;
                                auto* o = model->GetObjectByName(n);
                                if (!o || !o->AsNode()) return -1;
@@ -510,7 +522,10 @@ void Locomote(RE::Actor* horse, float dt) {
 
     // lean into turns (her Curve twin turns g_gears[].turn rad/s; Skyrim headings grow turning right) and tilt on hills
     float leanTo = 0.0f;
-    if (g.cur.gait) leanTo = std::clamp(g.turn / g_gears[g.cur.gear].turn, -1.0f, 1.0f);
+    if (g.cur.gait) {  // a small dead zone: heading wobble while running straight doesn't bend her
+        const float t = std::abs(g.turn) < 0.08f ? 0.0f : g.turn - std::copysign(0.08f, g.turn);
+        leanTo = std::clamp(t / g_gears[g.cur.gear].turn, -1.0f, 1.0f);
+    }
     g.lean += (leanTo - g.lean) * Ease(dt, 0.25f);
     const float slopeTo = std::abs(v) > 60.0f ? std::clamp(g.climb / std::abs(v) / 0.35f, -1.0f, 1.0f) : 0.0f;
     g.slope += (slopeTo - g.slope) * Ease(dt, 0.4f);
@@ -700,6 +715,123 @@ void Pose() {
     }
 }
 
+// ---- Epona's Song: her run to Link ---------------------------------------------------------------------------
+// (user, 2026-11-29: "epona's song made her drop from the sky and die ... make it so epona's song never spawns her above
+// link make her spawn behind link slightly out of camera view, then the song will attract her to link")
+constexpr float kArriveAt = 280.0f;  // she stops this far from Link
+
+void Arrive(RE::PlayerCharacter* player, RE::Actor* horse, const char* why) {
+    g.approaching = false;
+    const auto lp = player->GetPosition();
+    horse->SetHeading(HeadingTo(horse->GetPosition(), lp));
+    g.appearing = true;
+    g.mode = State::Mode::kAppear;
+    Play("Appear", false, 1.0f, 0.35f);
+    PlayLinkVoice("horse_neigh");
+    spdlog::info("epona horse: Epona reached Link ({}, {:.0f} away after {:.1f} s)", why, horse->GetPosition().GetDistance(lp),
+                 g.approachFor);
+}
+
+// A spot on real ground behind Link, away from where the camera looks (so she comes from out of view), near Link's own
+// height (never on a roof or a ledge above him) and with a clear run to him at her chest height.
+bool FindCallSpot(RE::PlayerCharacter* player, RE::NiPoint3& out) {
+    const auto p = player->GetPosition();
+    float bx = -std::sin(player->GetAngleZ()), by = -std::cos(player->GetAngleZ());  // first person: Link's back
+    if (auto* cam = RE::PlayerCamera::GetSingleton(); cam && cam->cameraRoot) {
+        const auto c = cam->cameraRoot->world.translate;
+        const float fx = p.x - c.x, fy = p.y - c.y, l = std::sqrt(fx * fx + fy * fy);
+        if (l > 30.0f) {  // third person: from Link back past the camera
+            bx = -fx / l;
+            by = -fy / l;
+        }
+    }
+    auto* cell = player->GetParentCell();
+    auto* world = cell ? cell->GetbhkWorld() : nullptr;
+    RE::CFilter filter;
+    player->GetCollisionFilterInfo(filter);
+    const float base = std::atan2(bx, by);
+    const float d0 = C().callDistance;
+    for (const float d : {d0, d0 * 0.75f, d0 * 0.5f}) {
+        for (const float off : {0.0f, 0.35f, -0.35f, 0.7f, -0.7f}) {
+            const float h = base + off;
+            const RE::NiPoint3 at{p.x + std::sin(h) * d, p.y + std::cos(h) * d, p.z + 300.0f};
+            float gz = 0.0f;
+            if (!GroundBelow(player, at, 700.0f, gz) || std::abs(gz - p.z) > 250.0f) continue;
+            if (world && CastIgnoringActors(world, filter, {at.x, at.y, gz + 100.0f}, {p.x, p.y, p.z + 100.0f}) <= 1.0f)
+                continue;  // a wall or rock between her and Link
+            out = {at.x, at.y, gz + 5.0f};
+            return true;
+        }
+    }
+    return false;
+}
+
+// Each frame of her run: toward Link along the ground (found under her every step), up to a canter, easing to a stop
+// kArriveAt from him; her clips follow her real speed (Locomote). Blocked (a step over 60 units, no ground): she stops.
+void Approach(RE::PlayerCharacter* player, RE::Actor* horse, float dt) {
+    dt = std::clamp(dt, 0.0f, 0.1f);
+    g.approachFor += dt;
+    const auto pos = horse->GetPosition();
+    const auto lp = player->GetPosition();
+    RE::NiPoint3 to{lp.x - pos.x, lp.y - pos.y, 0.0f};
+    const float dist = to.Length();
+    RE::NiPointer<RE::Actor> mount;
+    const bool ridden = player->GetMount(mount) && IsEpona(mount.get());
+    auto end = [&](const char* why) {
+        g.approaching = false;
+        spdlog::info("epona horse: run to Link ended ({}), {:.0f} away", why, dist);
+    };
+    if (ridden || horse->IsDead() || horse->IsInCombat()) return end("interrupted");
+    if (g.approachFor > 12.0f || dist > 5000.0f) return end("too long");
+    if (dist <= kArriveAt) return Arrive(player, horse, "in reach");
+    constexpr float vmax = 520.0f, accel = 700.0f, decel = 450.0f;
+    const float vStop = std::sqrt(std::max(0.0f, 2.0f * decel * (dist - kArriveAt)));
+    g.approachV = std::min({g.approachV + accel * dt, vmax, vStop});
+    if (g.approachV < 5.0f && dist - kArriveAt < 30.0f) return Arrive(player, horse, "eased in");
+    to = to / dist;
+    const float step = g.approachV * dt;
+    RE::NiPoint3 next{pos.x + to.x * step, pos.y + to.y * step, pos.z};
+    float gz = 0.0f;
+    if (!GroundBelow(player, {next.x, next.y, pos.z + 80.0f}, 260.0f, gz) || gz > pos.z + 60.0f) return end("blocked");
+    next.z = gz;
+    horse->SetPosition(next, true);
+    float dh = ootmap::WrapAngle(HeadingTo(pos, lp) - horse->GetAngleZ());
+    if (dh > ootmap::kPi) dh -= 2.0f * ootmap::kPi;
+    horse->SetHeading(ootmap::WrapAngle(horse->GetAngleZ() + dh * Ease(dt, 0.15f)));
+}
+
+// Epona's temper (2026-11-30, user: "Epona is too brave, she should run away from enemies and never be hostile to
+// link"). Skyrim's horses charge in and fight; OoT's Epona keeps out of it. On her reference: Aggression 0
+// (unaggressive: starts no fight), Confidence 0 (cowardly: flees any fight she is in), Assistance 0 (joins nobody's
+// fight, the player's included). In the player's faction, so Link's enemies are hers to run from and Link is never
+// one. A hit from Link (a stray sword swing) never turns her: if she ever targets him, her combat and alarm are dropped.
+void Temper(RE::PlayerCharacter* player, RE::Actor* horse) {
+    static RE::FormID loggedFor = 0;
+    static RE::TESFaction* playerFaction = RE::TESForm::LookupByID<RE::TESFaction>(0x00000DB1);  // PlayerFaction
+    auto* av = horse->AsActorValueOwner();
+    if (!av) return;
+    bool changed = false;
+    for (const auto k : {RE::ActorValue::kAggression, RE::ActorValue::kConfidence, RE::ActorValue::kAssistance}) {
+        if (av->GetBaseActorValue(k) != 0.0f) {
+            av->SetBaseActorValue(k, 0.0f);
+            changed = true;
+        }
+    }
+    if (playerFaction && !horse->IsInFaction(playerFaction)) {
+        horse->AddToFaction(playerFaction, 0);
+        changed = true;
+    }
+    if (changed || loggedFor != horse->GetFormID()) {
+        loggedFor = horse->GetFormID();
+        spdlog::info("epona horse: Epona ({:08X}) is timid - runs from fights, never turns on Link", horse->GetFormID());
+    }
+    if (horse->IsInCombat() && horse->GetActorRuntimeData().currentCombatTarget.get().get() == player) {
+        horse->StopCombat();
+        horse->StopAlarmOnActor();
+        spdlog::info("epona horse: Epona targeted Link - her combat dropped");
+    }
+}
+
 void Frame(RE::PlayerCharacter* player, float dt) {
     auto* horse = Get();
     if (!horse || !player) {
@@ -707,6 +839,8 @@ void Frame(RE::PlayerCharacter* player, float dt) {
         return;
     }
     if (C().essential) horse->GetActorRuntimeData().boolFlags.set(RE::Actor::BOOL_FLAGS::kEssential);
+    if (C().timid) Temper(player, horse);
+    if (g.approaching) Approach(player, horse, dt);  // the song's run, even before her 3D is loaded
     auto* obj = horse->Get3D(false);
     auto* host = obj ? obj->AsNode() : nullptr;
     if (!C().model || !host || g.failed || !LoadClips() || (!g.root && !Build())) {
@@ -732,7 +866,11 @@ void Frame(RE::PlayerCharacter* player, float dt) {
         float v = std::sqrt(dx * dx + dy * dy) / dt;
         if (v > 3000.0f) v = 0.0f;  // a teleport (the song, a load door)
         if (dx * std::sin(yaw) + dy * std::cos(yaw) < 0.0f) v = -v;
-        const float w = ootmap::WrapAngle(yaw - g.lastYaw) / dt;
+        // signed: ootmap::WrapAngle gives 0..2 pi, so a hair of a left turn read as a full right turn (2026-11-29 test:
+        // "shes tilted to the side" - her lean sat on the right-turn twin, neck and head bent sideways)
+        float dyaw = ootmap::WrapAngle(yaw - g.lastYaw);
+        if (dyaw > ootmap::kPi) dyaw -= 2.0f * ootmap::kPi;
+        const float w = dyaw / dt;
         float dz = (pos.z - g.lastPos.z) / dt;
         if (std::abs(dz) > 3000.0f) dz = 0.0f;
         const float before = g.speed;
@@ -782,6 +920,7 @@ RE::Actor* Spawn(RE::PlayerCharacter* player) {
         return nullptr;
     }
     a->SetDisplayName(C().name.c_str(), true);
+    if (C().essential) a->GetActorRuntimeData().boolFlags.set(RE::Actor::BOOL_FLAGS::kEssential);  // from the start
     g.formId = a->GetFormID();
     spdlog::info("epona horse: Epona placed ({:08X}, from {:08X})", g.formId, C().baseHorse);
     return a;
@@ -799,24 +938,47 @@ bool Summon(RE::PlayerCharacter* player) {
     auto* ep = Get();
     if (ep && ep->IsDead() && !C().essential) ep = nullptr;  // she died: the song brings a new Epona
     if (ep && ep->IsDead()) ep->Resurrect(false, true);
+    const bool fresh = !ep;  // a new Epona starts at Link's feet: she always takes the run from behind
     if (!ep) ep = Spawn(player);
     if (!ep) return false;
-    // beside Link, a little behind, facing him (OoT: she trots up to him)
-    const float h = player->GetAngleZ() + 2.2f;
+    if (C().essential) ep->GetActorRuntimeData().boolFlags.set(RE::Actor::BOOL_FLAGS::kEssential);
     const auto p = player->GetPosition();
-    const float d = C().callDistance;
-    if (ep->GetParentCell() != player->GetParentCell() || ep->GetPosition().GetDistance(p) > d * 1.5f) {
-        ep->MoveTo(player);
-        ep->SetPosition({p.x + std::sin(h) * d, p.y + std::cos(h) * d, p.z + 20.0f}, true);
-    }
-    ep->SetHeading(HeadingTo(ep->GetPosition(), p));
-    g.appearing = true;
-    g.mode = State::Mode::kAppear;
     g.posValid = false;
     g.speed = 0.0f;
-    Play("Appear", false);
-    PlayLinkVoice("horse_neigh");
-    spdlog::info("epona horse: Epona's Song: Epona ({:08X}) came to Link", ep->GetFormID());
+    PlayLinkVoice("horse_neigh");  // she answers the song
+    // already close with a clear run: she comes from where she is
+    auto* cell = player->GetParentCell();
+    auto* world = cell ? cell->GetbhkWorld() : nullptr;
+    RE::CFilter filter;
+    player->GetCollisionFilterInfo(filter);
+    const auto ep0 = ep->GetPosition();
+    const bool closeBy = !fresh && ep->GetParentCell() && ep->Get3D(false) && ep0.GetDistance(p) < C().callDistance * 1.3f &&
+                      std::abs(ep0.z - p.z) < 250.0f &&
+                      (!world || CastIgnoringActors(world, filter, {ep0.x, ep0.y, ep0.z + 100.0f}, {p.x, p.y, p.z + 100.0f}) > 1.0f);
+    RE::NiPoint3 spot;
+    if (closeBy) {
+        spdlog::info("epona horse: Epona's Song: Epona ({:08X}) runs to Link from {:.0f} away", ep->GetFormID(), ep0.GetDistance(p));
+    } else if (FindCallSpot(player, spot)) {
+        // behind Link, out of the camera's view, on the ground: never above him
+        if (ep->GetParentCell() != player->GetParentCell() || ep0.GetDistance(p) > 3000.0f) ep->MoveTo(player);
+        ep->SetPosition(spot, true);
+        ep->SetHeading(HeadingTo(spot, p));
+        spdlog::info("epona horse: Epona's Song: Epona ({:08X}) comes running from {:.0f} behind Link", ep->GetFormID(),
+                     spot.GetDistance(p));
+    } else {
+        // nowhere clear behind him (a corridor, a cliff edge): at his side the engine's way (MoveTo: on his ground)
+        ep->MoveTo(player);
+        ep->SetHeading(HeadingTo(ep->GetPosition(), p));
+        spdlog::info("epona horse: Epona's Song: no clear ground behind Link; Epona ({:08X}) appears at his side",
+                     ep->GetFormID());
+        Arrive(player, ep, "beside him");
+        return true;
+    }
+    g.approaching = true;
+    g.approachFor = 0.0f;
+    g.approachV = 0.0f;
+    g.appearing = false;
+    if (g.mode == State::Mode::kAppear) g.mode = State::Mode::kIdle;
     return true;
 }
 

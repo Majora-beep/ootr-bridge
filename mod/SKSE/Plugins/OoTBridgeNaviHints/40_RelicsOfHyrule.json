@@ -1,0 +1,338 @@
+// Navi's hints and comments for Relics of Hyrule (RelicsofHyruleDragonborn.esp; user, 2026-11-30: "did you add in navi
+// comments and hints for relics of hyrule?" - "Yes, add them"). The whole file is skipped when that plugin isn't loaded
+// ("requires"), so its hints on vanilla dungeons (where Relics of Hyrule hides its relics) only show with it.
+// Sources, read from the plugin: its locations (form IDs below), its "Relic Locations" 1-17 books (what lies where),
+// "Shards of Courage" / "Fragments of Emotion", "Relic Song", "The Lost Art of the Ocarina", "Great Fairy's Plea",
+// "Note on the Goron Forge", "Island Ledger", "Vigil Orders", and SongofTimeActivateScript (where its Blocks of Time
+// are). Relics of Hyrule's song spells need its Ocarina of Time (Zelda's Lullaby and Epona's Song: any ocarina).
+// See 00_General.json for the format and docs/NAVI.md for the details.
+{
+  "requires": "RelicsofHyruleDragonborn.esp",
+  "hints": [
+    // ---- the temples ------------------------------------------------------------------------------------------------
+    { "id": "roh.foresttemple", "location": "RelicsofHyruleDragonborn.esp|0x8EEEE4", "alert": true, "voice": "SurpriseS",  // Forest Temple
+      "text": [
+        "The Forest Temple! The Kokiri hid here when the forest burned... Its braziers and Block of Time answer the Song of Time.",
+        "A Tablet of Mudora is somewhere in here, Link, with the Rod of Seasons and a Legendary Pictograph!",
+        "Is that a Sheikah tower in the temple's past? The Kokiri Emerald should get you there."
+      ] },
+    { "id": "roh.dryadic", "location": "RelicsofHyruleDragonborn.esp|0x8EEEE3", "voice": "Think",  // Dryadic Passage
+      "text": ["This passage leads to the Forest Temple. Stay close, Link, the woods are restless."] },
+    { "id": "roh.morwitijaal", "location": "RelicsofHyruleDragonborn.esp|0x0F7EFE", "alert": true, "voice": "Notice",  // Morwitijaal
+      "text": [
+        "Morwitijaal... the books warned us not to come here. Something mischievous waits in the dark.",
+        "Majora's Mask, the Fire Rod and the Fierce Deity's Sword are hidden in Morwitijaal. Be careful, Link!",
+        "The catacombs lead to the Forest Temple. And there's a Block of Time down here: play the Song of Time!"
+      ] },
+    { "id": "roh.firetemple", "location": "RelicsofHyruleDragonborn.esp|0x912B9A", "alert": true, "voice": "SurpriseS",  // Fire Temple
+      "text": [
+        "The Fire Temple! It's so hot! A Goron Tunic would help, Link.",
+        "Want to light the Goron forge? Take six cores from the stone guardians in here, one for each brazier.",
+        "Watch out for the Armos Titan up that slope!"
+      ] },
+    { "id": "roh.volcanic", "location": "RelicsofHyruleDragonborn.esp|0x8F40A5", "voice": "Think",  // Volcanic Passage
+      "text": ["This hot passage goes to the Fire Temple. Can you feel the heat already?"] },
+    { "id": "roh.forgottencavern", "location": "RelicsofHyruleDragonborn.esp|0xD5368A", "voice": "Notice",  // Forgotten Cavern
+      "text": ["The Forgotten Cavern. The way to the Fire Temple is down here, and a Block of Time: the Song of Time moves it!"] },
+    { "id": "roh.watertemple", "location": "RelicsofHyruleDragonborn.esp|0x70862A", "alert": true, "voice": "SurpriseS",  // Water Temple
+      "text": [
+        "The Water Temple... the Zoras hid here when the lakes turned to acid. A Zora Tunic or the Iron Boots help down here!",
+        "If you get stuck, there's a pull chain in the Aquatic Passage that takes you back out."
+      ] },
+    { "id": "roh.shadowtemple", "location": "RelicsofHyruleDragonborn.esp|0x55193A", "alert": true, "voice": "Notice",  // Shadow Temple
+      "text": [
+        "The Shadow Temple under Kakariko... It's full of spirits. The Lens of Truth shows what's hidden here!",
+        "Din's Fire won't open this temple, Link. Look for another way in."
+      ] },
+    { "id": "roh.spirittemple", "location": "RelicsofHyruleDragonborn.esp|0x40A9D2", "alert": true, "voice": "SurpriseS",  // Spirit Temple
+      "text": [
+        "The Spirit Temple! The Gerudo dug it out of the sand. Ganondorf's minions used it as a hideout...",
+        "There's a Block of Time in here. The Gerudo needed magic to pass it, but you have the Song of Time!",
+        "Watch out for the Lightning Keese! And the forge here can make Gerudo weapons."
+      ] },
+
+    // ---- Kakariko, Lorule and the Ruptured Towers -------------------------------------------------------------------
+    { "id": "roh.kakariko", "location": ["RelicsofHyruleDragonborn.esp|0x356C4C", "RelicsofHyruleDragonborn.esp|0x5C1AC7"],
+      "alert": true, "voice": "Ease",  // Kakariko Village
+      "text": [
+        "Kakariko Village... it's so empty now. The dark army took it long ago.",
+        "The Shadow Temple is under the graveyard here. Its gravestones were toppled when it was breached..."
+      ] },
+    { "id": "roh.lorule", "location": "RelicsofHyruleDragonborn.esp|0x4060CA", "alert": true, "voice": "Notice",  // Lorule
+      "text": [
+        "Lorule... Hyrule's dark twin. Princess Hilda ruled here before it fell.",
+        "Ravio wrote to her from Lorule Castle. Read the Fall of Lorule books, Link, they tell what happened here."
+      ] },
+    { "id": "roh.rupturedtowers", "location": ["RelicsofHyruleDragonborn.esp|0x224CBA", "RelicsofHyruleDragonborn.esp|0x6570D4"],
+      "alert": true, "voice": "SurpriseS",  // Ruptured Towers
+      "text": [
+        "The Ruptured Towers! They grew out of Lorule's ruins and joined the Temple of Time... One of them leads to Apocrypha!",
+        "Bring the Great Fairy's pieces to the shrine in the Ruptured Towers to bring them back to their true glory.",
+        "Each room is a feeling: Doubt, Fear, Anguish, Grief... Some of them have a Block of Time. Play the Song of Time!"
+      ] },
+    { "id": "roh.rupturedtowers.room", "location": [
+        "RelicsofHyruleDragonborn.esp|0x5C1AAA", "RelicsofHyruleDragonborn.esp|0x5C1AA9", "RelicsofHyruleDragonborn.esp|0x5C1AAC",
+        "RelicsofHyruleDragonborn.esp|0x5C1ABA", "RelicsofHyruleDragonborn.esp|0x5C1AAD", "RelicsofHyruleDragonborn.esp|0x5C1ABB",
+        "RelicsofHyruleDragonborn.esp|0x5C1AAE", "RelicsofHyruleDragonborn.esp|0x5C1AB7", "RelicsofHyruleDragonborn.esp|0x5C1AAF",
+        "RelicsofHyruleDragonborn.esp|0x5C1AB6", "RelicsofHyruleDragonborn.esp|0x5C1AB0", "RelicsofHyruleDragonborn.esp|0x5C1AB9",
+        "RelicsofHyruleDragonborn.esp|0x5C1AB1", "RelicsofHyruleDragonborn.esp|0x5C1AB8", "RelicsofHyruleDragonborn.esp|0x5C1AB2",
+        "RelicsofHyruleDragonborn.esp|0x5C1AB3", "RelicsofHyruleDragonborn.esp|0x5C1AB4", "RelicsofHyruleDragonborn.esp|0x5C1AB5"],
+      "voice": "Think",  // the Ruptured Towers' rooms (Doubt ... Malice)
+      "text": ["This room of the towers is named for a feeling... I don't like it here, Link. Let's find the way through quickly."] },
+    { "id": "roh.fear", "location": "RelicsofHyruleDragonborn.esp|0x5C1AAC", "voice": "Notice",  // Fear
+      "text": ["There's a Block of Time in Fear. The Song of Time will move it out of the way!"] },
+    { "id": "roh.hildastomb", "location": "RelicsofHyruleDragonborn.esp|0x5C1ABC", "voice": "Ease",  // Hilda's Tomb
+      "text": ["Hilda's Tomb... the last queen of Lorule rests here. There's a Block of Time too: the Song of Time!"] },
+    { "id": "roh.midnastomb", "location": "RelicsofHyruleDragonborn.esp|0x5C1ABD", "voice": "Ease",  // Midna's Tomb
+      "text": ["Midna's Tomb... the Twilight Princess. She told her secrets to the Gossip Stones and the Phantom Hourglass."] },
+    { "id": "roh.triforceshrine", "location": "RelicsofHyruleDragonborn.esp|0x4060D0", "alert": true, "voice": "SurpriseS",  // Triforce Shrine
+      "text": ["The Triforce Shrine... where Ganon wanted to go at the end of all things. Whatever you wish for here, wish carefully, Link."] },
+    { "id": "roh.linkbetweenworlds", "location": ["RelicsofHyruleDragonborn.esp|0x224CB8", "RelicsofHyruleDragonborn.esp|0x6570D5"],
+      "voice": "Notice",  // Link Between Worlds
+      "text": ["A link between worlds... Hyrule and Lorule touch here. There's a Block of Time nearby: play the Song of Time!"] },
+    { "id": "roh.beneathwell", "location": "RelicsofHyruleDragonborn.esp|0x0A6FED", "voice": "Notice",  // Beneath the Well
+      "text": ["Beneath the Well... the last Great Fairy said what's left of her sisters is down here. Look for her fountain, Link."] },
+    { "id": "roh.freezingcaves", "location": "RelicsofHyruleDragonborn.esp|0x0A6FEE", "voice": "Think",  // Freezing Caves
+      "text": ["Brr, the Freezing Caves! The Zora Tunic keeps the cold away."] },
+
+    // ---- the goddess shrines, the Archive and others ----------------------------------------------------------------
+    { "id": "roh.shrinedin", "location": "RelicsofHyruleDragonborn.esp|0x4060D4", "voice": "Discover",  // Shrine of Din
+      "text": ["The Shrine of Din, the goddess of Power. Say a prayer here, Link!"] },
+    { "id": "roh.shrinenayru", "location": "RelicsofHyruleDragonborn.esp|0x4060D5", "voice": "Discover",  // Shrine of Nayru
+      "text": ["The Shrine of Nayru, the goddess of Wisdom. It's so calm in here."] },
+    { "id": "roh.shrinefarore", "location": "RelicsofHyruleDragonborn.esp|0x4060D6", "voice": "Discover",  // Shrine of Farore
+      "text": ["The Shrine of Farore, the goddess of Courage. Heroes came here for her blessing!"] },
+    { "id": "roh.shrineresurrection", "location": "RelicsofHyruleDragonborn.esp|0x4060D1", "voice": "SurpriseS",  // Shrine of Resurrection
+      "text": ["The Shrine of Resurrection! Someone slept a hundred years in a place like this..."] },
+    { "id": "roh.archive", "location": "RelicsofHyruleDragonborn.esp|0x5ADA48", "alert": true, "voice": "Happy",  // Archive
+      "text": [
+        "The Archive! Every relic you find has a place in its halls.",
+        "Use the Resonator: it can send your relics, books and notes to the right hall by itself!"
+      ] },
+    { "id": "roh.spiderhouse", "location": "RelicsofHyruleDragonborn.esp|0x4060E8", "alert": true, "voice": "Notice",  // Dawnstar Spider House
+      "text": ["A Spider House! Bring Gold Skulltula Tokens to the table here. Kill Gold Skulltulas to get them!"] },
+    { "id": "roh.ganonstomb", "location": ["RelicsofHyruleDragonborn.esp|0x3FBD85", "RelicsofHyruleDragonborn.esp|0x3FBD86"],
+      "alert": true, "voice": "Notice",  // Ganon's Tomb, Ganon's Deadlands
+      "text": ["Ganon's Tomb... Even dead, his evil lingers here. Keep the Master Sword ready, Link!"] },
+    { "id": "roh.hyliasdenial", "location": "RelicsofHyruleDragonborn.esp|0x5FA765", "voice": "Think",  // Hylia's Denial
+      "text": ["Hylia's Denial... The goddess has something to say to you here, Link."] },
+    { "id": "roh.snowpeak", "location": "RelicsofHyruleDragonborn.esp|0x6BED70", "voice": "SurpriseS",  // Snowpeak Ruins
+      "text": ["Snowpeak Ruins! The Yeti gave Hyrule its frost-proof armor long ago... It's freezing!"] },
+    { "id": "roh.lostsky", "location": "RelicsofHyruleDragonborn.esp|0x5C1AAB", "voice": "Discover",  // Lost Sky Ruins
+      "text": ["Ruins that fell from the sky? Let's look around, Link!"] },
+
+    // ---- Relics of Hyrule's own dungeons ----------------------------------------------------------------------------
+    { "id": "roh.kinolangdanzel", "location": ["RelicsofHyruleDragonborn.esp|0x003EA6", "RelicsofHyruleDragonborn.esp|0x07B31D",
+        "RelicsofHyruleDragonborn.esp|0x069A60"], "alert": true, "voice": "SurpriseS",  // Kinolangdanzel
+      "text": [
+        "Kinolangdanzel! The flooded Dwemer ruin from the ocarina book... the Ocarina of Time is hidden in here!",
+        "Zelda's Lullaby, the Skull Hammer and an Ancient Core are here too. One of the Tarnished Shards is outside the ruin.",
+        "The Dwemer said the old song makes a key appear at the ancient gate. Play the Song of Time at the Block of Time!"
+      ] },
+    { "id": "roh.itnamzand", "location": "RelicsofHyruleDragonborn.esp|0x4C0113", "alert": true, "voice": "Notice",  // Itnamzand
+      "text": [
+        "Itnamzand, the Dwemer city that rose out of the sea. They dug too greedily and too deep...",
+        "The Noble Sword and the Magic Sword are in Itnamzand, and a forgotten map that finds the shards in sets of eight!",
+        "The Earth Element is down the Hidden Pipes, and there's a Block of Time: play the Song of Time."
+      ] },
+    { "id": "roh.kamdelimar", "location": ["RelicsofHyruleDragonborn.esp|0x1E8FFF", "RelicsofHyruleDragonborn.esp|0x694FB5"],
+      "voice": "Notice",  // Kamdelimar, Roxanne's House
+      "text": ["Kamdelimar, deep under Roxanne's House! The Wind Waker is hidden down here. Play the Song of Time at the Block of Time."] },
+    { "id": "roh.vetrianaav", "location": "RelicsofHyruleDragonborn.esp|0xA90C56", "voice": "Notice",  // Vetrianaav
+      "text": ["Vetrianaav! The Phantom Blade is here, a Black Fairy trapped in a jar, and an Ancient Core."] },
+    { "id": "roh.madgod", "location": "RelicsofHyruleDragonborn.esp|0x3D1240", "alert": true, "voice": "QuestionS",  // Mad God Passage
+      "text": ["Mad God Passage... a maze! The walls change. The Vigil thinks an ancient relic is in here. There's a Block of Time too!"] },
+    { "id": "roh.sandgod", "location": "RelicsofHyruleDragonborn.esp|0x3D123E", "voice": "Notice",  // Sand God Passage
+      "text": ["Sand God Passage... the Gerudo had Forsworn and Hagravens dig here. A Block of Time is down here: the Song of Time!"] },
+    { "id": "roh.falsegod", "location": "RelicsofHyruleDragonborn.esp|0x3D123F", "voice": "Think",  // False God Passage
+      "text": ["False God Passage... Lorule's people were fooled by a false god. Be careful who you trust in here."] },
+    { "id": "roh.isledeep", "location": "RelicsofHyruleDragonborn.esp|0x4060C5", "voice": "Notice",  // Isle of the Deep
+      "text": ["The Isle of the Deep: a Dwemer complex in the Sea of Ghosts. Many doors are blocked by snow... or by the Dwemer."] },
+    { "id": "roh.isledamned", "location": "RelicsofHyruleDragonborn.esp|0x233006", "voice": "Notice",  // Isle of the Damned
+      "text": ["The Isle of the Damned... named for the lost souls who washed up here."] },
+    { "id": "roh.seaofghosts", "location": "RelicsofHyruleDragonborn.esp|0x4060CD", "priority": -200, "voice": "Think",  // Sea of Ghosts
+      "text": ["The Sea of Ghosts has forgotten islands. The scholar Roharu found six. Spirit Island has phantoms and a big troll!"] },
+
+    // ---- the Secret Grottos (one per hold) --------------------------------------------------------------------------
+    { "id": "roh.grotto", "location": [
+        "RelicsofHyruleDragonborn.esp|0xA90C52", "RelicsofHyruleDragonborn.esp|0xA90C53", "RelicsofHyruleDragonborn.esp|0xA90C54",
+        "RelicsofHyruleDragonborn.esp|0xA90C55", "RelicsofHyruleDragonborn.esp|0xA90C57", "RelicsofHyruleDragonborn.esp|0xA90C58",
+        "RelicsofHyruleDragonborn.esp|0xA90C59", "RelicsofHyruleDragonborn.esp|0xA90C5A", "RelicsofHyruleDragonborn.esp|0x4D5244",
+        "RelicsofHyruleDragonborn.esp|0x148130", "RelicsofHyruleDragonborn.esp|0x224CB9"],
+      "alert": true, "voice": "Discover",  // every Secret Grotto
+      "text": ["A secret grotto! Look around, Link: shards, fragments and relics like to hide in places like this."] },
+    { "id": "roh.grotto.blocks", "location": [
+        "RelicsofHyruleDragonborn.esp|0xA90C52", "RelicsofHyruleDragonborn.esp|0xA90C53", "RelicsofHyruleDragonborn.esp|0xA90C54",
+        "RelicsofHyruleDragonborn.esp|0xA90C57", "RelicsofHyruleDragonborn.esp|0xA90C5A", "RelicsofHyruleDragonborn.esp|0x4D5244"],
+      "voice": "Notice",  // the grottos with a Block of Time (Rift, Hjaalmarch, Rorikstead, Eastmarch, Winterhold, Haafingar)
+      "text": ["There's a Block of Time in this grotto. Play the Song of Time on the Ocarina of Time to move it!"] },
+    { "id": "roh.grotto.rift", "location": "RelicsofHyruleDragonborn.esp|0xA90C52", "voice": "Notice",  // Rift Secret Grotto
+      "text": ["The Song of Passing is hidden in this grotto! And there's a little Nordic ruin underwater."] },
+    { "id": "roh.grotto.rorikstead", "location": "RelicsofHyruleDragonborn.esp|0xA90C54", "voice": "Notice",  // Rorikstead Secret Grotto
+      "text": ["The way to the Water Temple is in this grotto!"] },
+    { "id": "roh.grotto.haafingar", "location": "RelicsofHyruleDragonborn.esp|0x4D5244", "voice": "Notice",  // Haafingar Secret Grotto
+      "text": ["The Hibernal Crystal is in Malicious Hollow, inside this grotto. A Chronicle of War and Great Fairy's Tears are here too."] },
+    { "id": "roh.grotto.falkreath", "location": "RelicsofHyruleDragonborn.esp|0xA90C59", "voice": "Notice",  // Falkreath Secret Grotto
+      "text": ["This grotto has a Shard of Courage and a Fragment of Emotion. Look everywhere!"] },
+    { "id": "roh.grotto.eastmarch", "location": "RelicsofHyruleDragonborn.esp|0xA90C57", "voice": "Notice",  // Eastmarch Secret Grotto
+      "text": ["A Shard of Courage is hidden in this grotto!"] },
+    { "id": "roh.grotto.inlet", "location": "RelicsofHyruleDragonborn.esp|0x224CB9", "voice": "Notice",  // Inlet Grotto
+      "text": ["The Fifth Tablet of Mudora is in the Inlet Grotto, and a Shard of Courage. Careful... opening a chest here wakes the Yiga!"] },
+    { "id": "roh.grotto.solstheim", "location": "RelicsofHyruleDragonborn.esp|0x148130", "voice": "Notice",  // Solstheim Secret Grotto
+      "text": ["The Fire Element is in Confined Bones, inside this grotto. Something small could get in there..."] },
+    { "id": "roh.minish", "location": [
+        "RelicsofHyruleDragonborn.esp|0x3FBD7F", "RelicsofHyruleDragonborn.esp|0x3FBD7E", "RelicsofHyruleDragonborn.esp|0x3FBD80",
+        "RelicsofHyruleDragonborn.esp|0x4060E0", "RelicsofHyruleDragonborn.esp|0x4060DF", "RelicsofHyruleDragonborn.esp|0x4060DE",
+        "RelicsofHyruleDragonborn.esp|0x4060DD", "RelicsofHyruleDragonborn.esp|0x4060DC"],
+      "alert": true, "voice": "SurpriseS",  // the Minish-sized places
+      "text": [
+        "Wow, everything is huge! We're Minish-sized, Link!",
+        "The four Elements are hidden in tiny places like this: Confined Bones, a slaughterfish's belly, the Vacant Home and the Hidden Pipes."
+      ] },
+
+    // ---- vanilla dungeons where Relics of Hyrule hides its relics ("Relic Locations" 1-17) -------------------------
+    { "id": "roh.relic.clearspring", "location": "Skyrim.esm|0x019157", "voice": "Notice",  // Clearspring Tarn
+      "text": ["The First Tablet of Mudora is somewhere around Clearspring Tarn!"] },
+    { "id": "roh.relic.volunruud", "location": "Skyrim.esm|0x0192C3", "voice": "Notice",  // Volunruud
+      "text": ["The Hover Boots are hidden in Volunruud, Link!"] },
+    { "id": "roh.relic.greywater", "location": "Skyrim.esm|0x01918C", "voice": "Notice",  // Greywater Grotto
+      "text": ["The Outset Sword is hidden in Greywater Grotto!"] },
+    { "id": "roh.relic.highgate", "location": "Skyrim.esm|0x019195", "voice": "Notice",  // High Gate Ruins
+      "text": ["The Hero's Bow and Tarnished Shard 21 are in High Gate Ruins!"] },
+    { "id": "roh.relic.valthume", "location": "Skyrim.esm|0x033DA0", "voice": "Notice",  // Valthume
+      "text": ["The Terminan Bow is hidden in Valthume!"] },
+    { "id": "roh.relic.kagrenzel", "location": "Skyrim.esm|0x0233EE", "voice": "Notice",  // Kagrenzel
+      "text": ["A Mirror Shield of the Desert is in Kagrenzel! It can catch magic, Link!"] },
+    { "id": "roh.relic.ansilvund", "location": "Skyrim.esm|0x01BDFD", "voice": "Notice",  // Ansilvund
+      "text": ["A Mirror Shield of the Desert is hidden in Ansilvund! Raise it against spells and see what happens."] },
+    { "id": "roh.relic.liars", "location": "Skyrim.esm|0x019264", "voice": "Notice",  // Liar's Retreat
+      "text": ["The Magical Shield is in Liar's Retreat!"] },
+    { "id": "roh.relic.nchuandzel", "location": "Skyrim.esm|0x019283", "voice": "Notice",  // Nchuand-Zel
+      "text": ["The Dominion Rod and Zora Soldier Armor are down here in Nchuand-Zel, under Markarth!"] },
+    { "id": "roh.relic.sightless", "location": "Skyrim.esm|0x0192A8", "voice": "Notice",  // Sightless Pit
+      "text": ["Lanayru Armor and the Magic Hammer are in the Sightless Pit!"] },
+    { "id": "roh.relic.hagrock", "location": "Skyrim.esm|0x019190", "voice": "Notice",  // Hag Rock Redoubt
+      "text": ["The Vernal Crystal is at Hag Rock Redoubt! One of four seasons... the Estival Crystal waits at Lost Tongue Overlook."] },
+    { "id": "roh.relic.cronvangr", "location": "Skyrim.esm|0x01915B", "voice": "Notice",  // Cronvangr
+      "text": ["The Autumnal Crystal is somewhere in Cronvangr!"] },
+    { "id": "roh.relic.geirmund", "location": "Skyrim.esm|0x019188", "voice": "Notice",  // Geirmund's Hall
+      "text": ["The Command Melody is hidden in Geirmund's Hall!"] },
+    { "id": "roh.relic.robbersgorge", "location": "Skyrim.esm|0x01929B", "voice": "Notice",  // Robber's Gorge
+      "text": ["The Earth God's Lyric can be found in Robber's Gorge!"] },
+    { "id": "roh.relic.anthor", "location": "Skyrim.esm|0x01927F", "voice": "Notice",  // Mount Anthor
+      "text": ["The Wind God's Aria is up on Mount Anthor!"] },
+    { "id": "roh.relic.benkongerike", "location": "Dragonborn.esm|0x014298", "voice": "Notice",  // Benkongerike
+      "text": ["The Second Tablet of Mudora and Charred Fragment 16 are in Untold Legends, inside Benkongerike!"] },
+    { "id": "roh.relic.lostecho", "location": "Skyrim.esm|0x019266", "voice": "Notice",  // Lost Echo Cave
+      "text": ["A Sacred Shield and a wand of power are hidden in Lost Echo Cave!"] },
+    { "id": "roh.relic.glacial", "location": "Dragonborn.esm|0x0142C4", "voice": "Notice",  // Glacial Cave
+      "text": ["The Third Tablet of Mudora is in the Glacial Cave!"] },
+    { "id": "roh.relic.yngvild", "location": "Skyrim.esm|0x0192CA", "voice": "Notice",  // Yngvild
+      "text": ["A Pink Fairy in a jar, a Hylian Shield and a Lolian Shield are hidden in Yngvild!"] },
+    { "id": "roh.relic.snapleg", "location": "Skyrim.esm|0x0192AE", "voice": "Notice",  // Snapleg Cave
+      "text": ["The Fourth Tablet of Mudora is in Snapleg Cave!"] },
+    { "id": "roh.relic.volskygge", "location": "Skyrim.esm|0x0192C2", "voice": "Notice",  // Volskygge
+      "text": ["The Hylian Iron Boots are in Volskygge! They let you walk on the bottom of the water."] },
+    { "id": "roh.relic.crackedtusk", "location": "Skyrim.esm|0x01918D", "voice": "Notice",  // Cracked Tusk Keep
+      "text": ["The Sixth Tablet of Mudora is in Cracked Tusk Keep!"] },
+    { "id": "roh.relic.labyrinthian", "location": "Skyrim.esm|0x019262", "voice": "Notice",  // Labyrinthian
+      "text": ["The Seventh Tablet of Mudora is in Labyrinthian... in Shalidor's Maze!"] },
+    { "id": "roh.relic.ragnvald", "location": "Skyrim.esm|0x01928F", "voice": "Notice",  // Ragnvald
+      "text": ["The Silver Gauntlets are hidden in Ragnvald! You'll be able to lift heavy things."] },
+    { "id": "roh.relic.mzinchaleft", "location": "Skyrim.esm|0x019280", "voice": "Notice",  // Mzinchaleft
+      "text": ["The Eighth Tablet of Mudora is in Mzinchaleft, with the Sonata of Awakening, a Goron War-Mace and an orange Fairy in a jar!"] },
+    { "id": "roh.relic.yngol", "location": "Skyrim.esm|0x0192C9", "voice": "Notice",  // Yngol Barrow
+      "text": ["The Mirror Shield of the Well is in Yngol Barrow!"] },
+
+    // ---- anywhere ----------------------------------------------------------------------------------------------------
+    { "id": "roh.tip.shards", "priority": -500, "voice": "Think",
+      "text": [
+        "The last Great Fairy asked us to find Tarnished Shards and Charred Fragments. Bring sets of eight to the statues above her fountain!",
+        "The Relic Locations books tell where Relics of Hyrule's treasures are hidden. Read them, Link!",
+        "Relics of Hyrule's songs need its Ocarina of Time. With only the Fairy Ocarina, just Zelda's Lullaby and Epona's Song work."
+      ] }
+  ],
+
+  "comments": [
+    // ---- places ------------------------------------------------------------------------------------------------------
+    { "id": "rohc.temple", "event": "enterLocation", "voice": "SurpriseS",
+      "location": ["RelicsofHyruleDragonborn.esp|0x8EEEE4", "RelicsofHyruleDragonborn.esp|0x912B9A", "RelicsofHyruleDragonborn.esp|0x70862A",
+                   "RelicsofHyruleDragonborn.esp|0x55193A", "RelicsofHyruleDragonborn.esp|0x40A9D2"],
+      "text": ["It's one of the temples!", "This place feels ancient, Link...", "A temple! Let's be careful."] },
+    { "id": "rohc.kakariko", "event": "enterLocation", "location": "RelicsofHyruleDragonborn.esp|0x356C4C",
+      "text": ["Kakariko... it's so quiet now.", "It used to be such a lively village..."] },
+    { "id": "rohc.lorule", "event": "enterLocation", "location": "RelicsofHyruleDragonborn.esp|0x4060CA", "voice": "Notice",
+      "text": ["Everything's so dark here...", "It's like Hyrule, but... wrong."] },
+    { "id": "rohc.towers", "event": "enterLocation", "location": "RelicsofHyruleDragonborn.esp|0x224CBA", "voice": "SurpriseS",
+      "text": ["Look at those towers!", "They're growing out of the ruins!"] },
+    { "id": "rohc.grotto", "event": "enterLocation", "voice": "Discover",
+      "location": ["RelicsofHyruleDragonborn.esp|0xA90C52", "RelicsofHyruleDragonborn.esp|0xA90C53", "RelicsofHyruleDragonborn.esp|0xA90C54",
+                   "RelicsofHyruleDragonborn.esp|0xA90C55", "RelicsofHyruleDragonborn.esp|0xA90C57", "RelicsofHyruleDragonborn.esp|0xA90C58",
+                   "RelicsofHyruleDragonborn.esp|0xA90C59", "RelicsofHyruleDragonborn.esp|0xA90C5A", "RelicsofHyruleDragonborn.esp|0x4D5244",
+                   "RelicsofHyruleDragonborn.esp|0x148130", "RelicsofHyruleDragonborn.esp|0x224CB9"],
+      "text": ["A secret grotto!", "Ooh, a hidden cave!", "I bet there's treasure in here!"] },
+    { "id": "rohc.minish", "event": "enterLocation", "voice": "SurpriseS",
+      "location": ["RelicsofHyruleDragonborn.esp|0x3FBD7F", "RelicsofHyruleDragonborn.esp|0x3FBD7E", "RelicsofHyruleDragonborn.esp|0x3FBD80",
+                   "RelicsofHyruleDragonborn.esp|0x4060E0", "RelicsofHyruleDragonborn.esp|0x4060DF", "RelicsofHyruleDragonborn.esp|0x4060DE",
+                   "RelicsofHyruleDragonborn.esp|0x4060DD", "RelicsofHyruleDragonborn.esp|0x4060DC"],
+      "text": ["We're tiny!", "Everything is so big!"] },
+    { "id": "rohc.shrines", "event": "enterLocation", "voice": "Discover",
+      "location": ["RelicsofHyruleDragonborn.esp|0x4060D4", "RelicsofHyruleDragonborn.esp|0x4060D5", "RelicsofHyruleDragonborn.esp|0x4060D6"],
+      "text": ["A goddess shrine...", "It's so peaceful here."] },
+    { "id": "rohc.archive", "event": "enterLocation", "location": "RelicsofHyruleDragonborn.esp|0x5ADA48", "voice": "Happy",
+      "text": ["The Archive! Look at all the relics!"] },
+    { "id": "rohc.ganon", "event": "enterLocation", "voice": "Notice",
+      "location": ["RelicsofHyruleDragonborn.esp|0x3FBD85", "RelicsofHyruleDragonborn.esp|0x3FBD86"],
+      "text": ["I can feel his evil...", "Ganon..."] },
+
+    // ---- its creatures (race editor IDs: several of its races carry vanilla names, e.g. its Moblin is "Troll") -----
+    { "id": "rohc.skulltula", "event": "lockOn", "targetRace": ["SkulltulaRaceRoH", "Skulltula"], "cooldown": 240,
+      "text": ["A Skulltula! Hit it when it turns around!", "Skulltula! Its belly is the soft part!"] },
+    { "id": "rohc.bigskulltula", "event": "lockOn", "targetRace": ["SkulltulaBigRaceRoH", "SkulltulaGohmaRaceRoH", "Big Skulltula"],
+      "voice": "SurpriseS", "text": ["That's a big Skulltula!", "Whoa, a huge one!"] },
+    { "id": "rohc.goldskulltula", "event": "lockOn", "targetRace": ["SkulltulaGoldRaceRoH", "GoldSkulltula"], "voice": "Discover",
+      "text": ["A Gold Skulltula! Get its token!", "Gold Skulltula! The Spider House wants those tokens!"] },
+    { "id": "rohc.goldskulltula.kill", "event": "kill", "targetRace": ["SkulltulaGoldRaceRoH", "GoldSkulltula"], "voice": "Happy",
+      "text": ["Grab the token!", "Got it! Don't forget the token!"] },
+    { "id": "rohc.redead", "event": "lockOn", "targetRace": ["RedeadRaceRoH", "RedeadRaceSummonRoH", "Redead"], "voice": "SurpriseS",
+      "text": ["A ReDead! Don't let it look at you, its scream freezes you!", "ReDead! The Sun's Song makes them stop!"] },
+    { "id": "rohc.stalfos", "event": "lockOn", "targetRace": ["StalfosRaceRoH", "StalfosRaceSummonRoH", "Stalfos"],
+      "text": ["A Stalfos! Block, then strike when it opens up!", "Stalfos! It guards with its shield, watch for an opening!"] },
+    { "id": "rohc.darknut", "event": "lockOn", "targetRace": ["DarknutRaceRoH", "Darknut"], "voice": "Notice",
+      "text": ["A Darknut! Its armor is so heavy... get behind it!", "Darknut! Its big sword hits hard, keep your shield up!"] },
+    { "id": "rohc.lizalfos", "event": "lockOn", "targetRace": ["LizalfosRace", "Lizalfos"],
+      "text": ["Lizalfos! They're fast, watch out!", "A Lizalfos! It jumps around a lot!"] },
+    { "id": "rohc.dodongo", "event": "lockOn", "targetRace": ["DodongoRaceRoH", "DodongoNewRace", "Dodongo"],
+      "text": ["A Dodongo! Stay away from its fire!", "Dodongo! Its tail is weak!"] },
+    { "id": "rohc.keese", "event": "lockOn", "targetRace": ["KeeseRaceRoH", "Keese"], "chance": 0.6,
+      "text": ["Keese! Watch out above you!", "Bats! Er, Keese!"] },
+    { "id": "rohc.wolfos", "event": "lockOn", "targetRace": ["WolfosRaceRoH", "Black Wolfos"],
+      "text": ["A Wolfos! Hit it when it jumps!", "Wolfos! Watch its claws!"] },
+    { "id": "rohc.likelike", "event": "lockOn", "targetRace": "LikeLikeRace", "voice": "SurpriseS",
+      "text": ["A Like Like! It'll eat your shield!", "Don't let the Like Like swallow you!"] },
+    { "id": "rohc.armos", "event": "lockOn", "targetRace": ["InvisibleRaceArmosRoH", "ArmosTitanRace", "Armos"], "voice": "SurpriseS",
+      "text": ["That statue moved! It's an Armos!", "An Armos! It woke up!"] },
+    { "id": "rohc.bokoblin", "event": "lockOn", "targetRace": "BokoblinRaceRoH",
+      "text": ["A Bokoblin!", "Bokoblins! They travel in groups!"] },
+    { "id": "rohc.moblin", "event": "lockOn", "targetRace": "TrollRaceMoblinRoH", "voice": "SurpriseS",
+      "text": ["A Moblin! It's so big!", "Moblin! Watch its spear!"] },
+    { "id": "rohc.hinox", "event": "lockOn", "targetRace": "StoneHinoxRaceRoH", "voice": "SurpriseS",
+      "text": ["A Hinox! Aim for its eye!", "That's a Hinox! Its eye is its weak spot!"] },
+    { "id": "rohc.bubble", "event": "lockOn", "targetRace": "BubbleRace", "voice": "Notice",
+      "text": ["A Bubble! Don't touch it!", "A flying skull! It's a Bubble!"] },
+    { "id": "rohc.puffstool", "event": "lockOn", "targetRace": ["PuffstoolRaceRoH", "Puffstool"],
+      "text": ["A Puffstool! Don't breathe in its spores!"] },
+    { "id": "rohc.gorongolem", "event": "lockOn", "targetRace": ["GoronGolemRace", "Goron Golem"], "voice": "SurpriseS",
+      "text": ["A Goron golem! It's made of stone!"] },
+    { "id": "rohc.scissorbeetle", "event": "lockOn", "targetRace": "ScissorBeetleRaceRoH",
+      "text": ["A Scissor Beetle! Watch its pincers!"] },
+    { "id": "rohc.bombchu", "event": "lockOn", "targetRace": ["BombchuRace", "Bombchu"], "voice": "SurpriseS",
+      "text": ["A Bombchu! It's going to explode!"] },
+    { "id": "rohc.heroshade", "event": "lockOn", "targetRace": "HeroShadeRaceRoH", "voice": "Think",
+      "text": ["That shade... it looks like a hero from long ago."] },
+    { "id": "rohc.doppel", "event": "lockOn", "targetRace": "DoppelRace", "voice": "SurpriseS",
+      "text": ["It looks just like you, Link!", "Your shadow! It's fighting you!"] },
+    { "id": "rohc.redead.kill", "event": "kill", "targetRace": ["RedeadRaceRoH", "RedeadRaceSummonRoH", "Redead"], "voice": "Ease",
+      "text": ["Phew... that one gave me the shivers."] }
+  ]
+}

@@ -20,6 +20,9 @@
 namespace eponahorse {
 bool RiderSync(const RE::Actor* horse, const char*& clip, float& phase, bool& loop, float& size);  // plugin.cpp
 }
+namespace itemtools {
+int MountedBowStage(float& since);  // item_tools.inl: 0 no bow, 1 held, 2 drawn, 3 just shot
+}
 
 namespace rider {
 
@@ -38,7 +41,44 @@ struct State {
     float restRoot[3]{0.0f, 1.8f, 0.12f};  // Horse_Wait frame 0 Root, OoT metres
     bool restKnown = false;
     Clock::time_point nextLog{};
+    // a jump: Link's Root kept at most at its running height (Epona's bake cuts her own body's rise the same way: the
+    // Skyrim horse does the real jump - 2026-11-29: "when jumping with epona link floats above saddle")
+    std::unordered_map<int, float> jumpCap;  // clip -> highest Root y (model units) in its first 0.4 s
+    // mounted combat overlay (the bow; the flinch when hit)
+    int over = -1, prevOver = -1;
+    float overT = 0.0f, prevOverT = 0.0f, overBlend = 1.0f, overW = 0.0f;
+    bool overLoop = true, prevOverLoop = true;
+    float lastHealth = -1.0f;
+    Clock::time_point hurtAt{};
+    int spineJoint = -2;
+    // the overlay's bones: Spine_1 and everything under it (2026-11-29, user: "link is standing when shooting his bow on
+    // horseback" - the remake's horseback bow clips straighten his legs and lift the Waist, up in the stirrups); legs,
+    // Waist and Root stay the gait's, seated in step with Epona
+    std::vector<char> upper;
+    std::size_t upperFor = 0;
+    float twist = 0.0f;
+    int lastStage = 0;
 } s;
+
+float JumpCap(int ci) {
+    if (auto it = s.jumpCap.find(ci); it != s.jumpCap.end()) return it->second;
+    const auto& a = g_mantleAnims;
+    const auto& c = a.clips[ci];
+    float cap = 1e9f;
+    const std::string_view n(c.name);
+    if (a.rootBone >= 0 && (n.starts_with("Horse_Jump") || n.starts_with("Horse_Free_Fall"))) {
+        cap = -1e9f;
+        const auto nb = a.bones.size();
+        const auto upTo = std::min<std::size_t>(c.frames, static_cast<std::size_t>(0.4f * c.fps) + 1);
+        for (std::size_t f = 0; f < upTo; ++f) cap = std::max(cap, c.data[(f * nb + a.rootBone) * 8 + 1] * kModelUnits);
+        if (n.starts_with("Horse_Free_Fall")) {  // no run-up in it: Horse_Wait's height
+            const int w = a.Find("Horse_Wait");
+            if (w >= 0) cap = a.clips[w].data[static_cast<std::size_t>(a.rootBone) * 8 + 1] * kModelUnits;
+        }
+    }
+    s.jumpCap[ci] = cap;
+    return cap;
+}
 
 int Find(const char* name) { return g_mantleAnims.Find(name); }
 
@@ -116,6 +156,7 @@ void Sample(int ci, float t, bool loop, std::size_t b, MQuat& q, RE::NiPoint3& p
     q = Nlerp({p0[3], p0[4], p0[5], p0[6]}, {p1[3], p1[4], p1[5], p1[6]}, u);
     p = {(p0[0] + (p1[0] - p0[0]) * u) * kModelUnits, (p0[1] + (p1[1] - p0[1]) * u) * kModelUnits,
          (p0[2] + (p1[2] - p0[2]) * u) * kModelUnits};
+    if (static_cast<int>(b) == g_mantleAnims.rootBone) p.y = std::min(p.y, JumpCap(ci));
 }
 
 void Stop(const char* why) {
@@ -241,6 +282,114 @@ bool Pose(RE::PlayerCharacter* player, RE::NiNode* player3D, float dt) {
         node->local.translate = p;
     }
 
+    // ---- mounted combat: the remake's horseback bow clips over the gait (all but Root, which keeps the gait's bob in
+    // step with Epona), and the flinch when hit; the spine turned toward where the camera aims while drawing / shooting
+    float since = 0.0f;
+    const int stage = itemtools::MountedBowStage(since);
+    if (stage != s.lastStage) {
+        spdlog::info("rider: bow {}", stage == 0 ? "away" : stage == 1 ? "held" : stage == 2 ? "drawn" : "shot");
+        s.lastStage = stage;
+    }
+    if (auto* av = player->AsActorValueOwner()) {
+        const float h = av->GetActorValue(RE::ActorValue::kHealth);
+        if (s.lastHealth >= 0.0f && h < s.lastHealth - 0.5f) s.hurtAt = Clock::now();
+        s.lastHealth = h;
+    }
+    int want = -1;
+    float wantT = 0.0f;
+    bool wantLoop = true;
+    const std::string_view gait = a.clips[s.clip].name;
+    if (stage == 1) {
+        want = Find(gait.find("Gear_Top") != std::string_view::npos ? "Pose_Horse_Bow_Gear_Top"
+                    : gait.find("Gear_3") != std::string_view::npos ? "Pose_Horse_Bow_Gear_3" : "Pose_Horse_Bow");
+        wantT = s.t;
+    } else if (stage == 2) {
+        const int st = Find("Horse_Bow_Attack_Charge_St");
+        const float d = st >= 0 ? a.clips[st].Duration() : 0.0f;
+        if (st >= 0 && since < d) {
+            want = st;
+            wantT = since;
+            wantLoop = false;
+        } else {
+            want = Find("Horse_Bow_Attack_Charge");
+            wantT = since - d;
+        }
+    } else if (stage == 3) {
+        want = Find("Horse_Bow_Attack_Shoot");
+        wantT = since;
+        wantLoop = false;
+    } else if (const int hurt = Find("Horse_Damage");
+               hurt >= 0 && std::chrono::duration<float>(Clock::now() - s.hurtAt).count() < a.clips[hurt].Duration()) {
+        want = hurt;
+        wantT = std::chrono::duration<float>(Clock::now() - s.hurtAt).count();
+        wantLoop = false;
+    }
+    if (want != s.over) {
+        s.prevOver = s.over;
+        s.prevOverT = s.overT;
+        s.prevOverLoop = s.overLoop;
+        s.overBlend = s.over >= 0 && want >= 0 ? 0.0f : 1.0f;
+        s.over = want;
+    }
+    if (want >= 0) {
+        s.overT = wantT;
+        s.overLoop = wantLoop;
+    }
+    s.prevOverT += dt;
+    s.overBlend = std::min(1.0f, s.overBlend + dt / 0.15f);
+    s.overW += ((want >= 0 ? 1.0f : 0.0f) - s.overW) * Ease(dt, 0.1f);
+    if (s.spineJoint == -2) {
+        s.spineJoint = -1;
+        for (std::size_t i = 0; i < g_link.joints.size(); ++i) {
+            const char* jn = JointName(static_cast<std::uint32_t>(i));
+            if (std::string_view(jn, strnlen(jn, ootbridge::kJointNameLen)) == "Spine_1") s.spineJoint = static_cast<int>(i);
+        }
+    }
+    if (s.upper.size() != nb || s.upperFor != s.mapFor) {
+        s.upperFor = s.mapFor;
+        s.upper.assign(nb, 0);
+        const RE::NiAVObject* spine = s.spineJoint >= 0 ? g_link.joints[s.spineJoint] : nullptr;
+        int count = 0;
+        for (std::size_t b = 0; b < nb && spine; ++b) {
+            const int ji = s.jointOf[b];
+            for (const RE::NiAVObject* n = ji >= 0 ? g_link.joints[ji] : nullptr; n; n = n->parent) {
+                if (n == spine) {
+                    s.upper[b] = 1;
+                    ++count;
+                    break;
+                }
+            }
+        }
+        spdlog::info("rider: the bow clips move {} bones (Spine_1 and above){}", count,
+                     spine ? "" : " - no Spine_1 joint, so none");
+    }
+    const int shown = s.over >= 0 ? s.over : s.prevOver;
+    if (shown >= 0 && s.overW > 0.01f) {
+        const float ow = Smooth01(s.overW), ob = Smooth01(s.overBlend);
+        for (std::size_t b = 0; b < nb; ++b) {
+            const int ji = s.jointOf[b];
+            auto* node = ji >= 0 ? g_link.joints[ji] : nullptr;
+            if (!node || !s.upper[b]) continue;
+            MQuat q;
+            RE::NiPoint3 pp;
+            bool tracked = false;
+            Sample(shown, s.over >= 0 ? s.overT : s.prevOverT, s.over >= 0 ? s.overLoop : s.prevOverLoop, b, q, pp, tracked);
+            if (!tracked) continue;
+            if (ob < 1.0f && s.over >= 0 && s.prevOver >= 0) {
+                MQuat q0;
+                RE::NiPoint3 p0;
+                bool t0 = false;
+                Sample(s.prevOver, s.prevOverT, s.prevOverLoop, b, q0, p0, t0);
+                if (t0) {
+                    q = Nlerp(q0, q, ob);
+                    pp = p0 + (pp - p0) * ob;
+                }
+            }
+            node->local.rotate = QuatToMat(Nlerp(MatToQuat(node->local.rotate), q, ow));
+            node->local.translate = node->local.translate + (pp - node->local.translate) * ow;
+        }
+    }
+
     // placement, all in the horse's own 3D frame (2026-11-29 test: "link still moves side to side" - he was placed
     // from the horse's position and the player's heading while the model hangs under the player's 3D, which Skyrim
     // sways with its rider; now the model's local transform is worked out from the horse node's and the player node's
@@ -293,6 +442,39 @@ bool Pose(RE::PlayerCharacter* player, RE::NiNode* player3D, float dt) {
     }
     root->local.translate = (P.rotate.Transpose() * (target - restAt)) * (1.0f / ps);
     root->Update(update);
+
+    // drawing / shooting: Spine_1 turned (about the world's up) toward the camera's aim, at most ~80 degrees
+    if (s.spineJoint == -2) {
+        s.spineJoint = -1;
+        for (std::size_t i = 0; i < g_link.joints.size(); ++i) {
+            const char* jn = JointName(static_cast<std::uint32_t>(i));
+            if (std::string_view(jn, strnlen(jn, ootbridge::kJointNameLen)) == "Spine_1") s.spineJoint = static_cast<int>(i);
+        }
+    }
+    float wantTwist = 0.0f;
+    if (stage >= 2) {
+        if (auto* cam = RE::PlayerCamera::GetSingleton(); cam && cam->cameraRoot) {
+            const auto& m = cam->cameraRoot->world.rotate;
+            const float camYaw = std::atan2(m.entry[0][1], m.entry[1][1]);
+            float rel = ootmap::WrapAngle(camYaw - std::atan2(H.rotate.entry[0][1], H.rotate.entry[1][1]));
+            if (rel > ootmap::kPi) rel -= 2.0f * ootmap::kPi;
+            wantTwist = std::clamp(rel, -1.4f, 1.4f);
+        }
+    }
+    s.twist += (wantTwist - s.twist) * Ease(dt, 0.12f);
+    if (s.spineJoint >= 0 && std::abs(s.twist) > 0.01f) {
+        auto* sp = g_link.joints[s.spineJoint];
+        if (sp && sp->parent) {
+            // heading grows clockwise seen from above: a turn by +rel is -rel about +Z
+            const float c = std::cos(-s.twist), sn = std::sin(-s.twist);
+            RE::NiMatrix3 rz;
+            rz.entry[0][0] = c;  rz.entry[0][1] = -sn; rz.entry[0][2] = 0.0f;
+            rz.entry[1][0] = sn; rz.entry[1][1] = c;   rz.entry[1][2] = 0.0f;
+            rz.entry[2][0] = 0.0f; rz.entry[2][1] = 0.0f; rz.entry[2][2] = 1.0f;
+            sp->local.rotate = sp->parent->world.rotate.Transpose() * (rz * sp->world.rotate);
+            sp->Update(update);
+        }
+    }
 
     const auto now = Clock::now();
     if (now >= s.nextLog) {

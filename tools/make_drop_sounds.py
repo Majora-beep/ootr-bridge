@@ -49,6 +49,16 @@ TOOLS = {
                          "SE_Weapon_IceArrow_Shoot00", "SE_Weapon_LightArrow_Shoot00"],
     "Weapon_Hammer": ["SE_Weapon_Hammer_AttackSwing00", "SE_Weapon_Hammer_AttackSideSwing00"],
     "Player_Adult": ["SE_Player_Adult_Hammer_GroundHit_Stone00", "SE_Player_Adult_Hammer_GroundHit_Soil00"],
+    # the shield deflect's clang (src/shield_deflect.inl): blades, claws / fists, arrows sent back; adult and child
+    "Player": [f"SE_ReactionHit_Guard_Shield{s}_{k}" for s in ("Hylian", "Deku")
+               for k in ("EnemySword00", "EnemySword01", "BodySoft00", "BulletWood00")] +
+              # magic caught on the Mirror Shield (src/mirror_shield.inl): the remake's guard sounds per element
+              [f"SE_ReactionHit_Guard_ShieldHylian_{k}00" for k in ("Fire", "Ice", "Thunder", "Beam")],
+    # the Mirror Shield (src/mirror_shield.inl, 2026-11-29): a spell bounced back, the charge levels per element
+    # (fire / ice; shock and plain magic use the ice set's lighter tone), a lost charge, the released beam
+    "Weapon_Shield_Mirror": ["SE_Weapon_Shield_Mirror_BeamReflected00", "SE_Weapon_Shield_Mirror_ChargeFailure_00"] +
+                            [f"SE_Weapon_Shield_Mirror_Charge{e}_Level{n}_Start00" for e in ("Fire", "Ice") for n in (1, 2, 3)],
+    "Twinrova_Bullet_FireBeam": ["SE_MirrorShield_Bullet_FireChargeBeam_BeamTop00"],
     "Weapon_Range_SlingShot": ["SE_Weapon_Range_SlingShot_Charge_00", "SE_Weapon_Range_SlingShot_Release_00"],
     "Weapon_DekuStick": ["SE_DekuStick_AttackWoosh_00", "SE_DekuStick_AttackWoosh_01"],
 }

@@ -16,7 +16,7 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 
 ---
 
-## Features (as of 2026-11-29)
+## Features (as of 2026-11-30)
 
 ### The bridge
 - **Full-brain passthrough.** OoT's game logic owns Link's movement, animation, attacks and items. Skyrim owns the
@@ -45,14 +45,18 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
 - *New:* **Link's look from your Longshot mods.** Young Link from "1998 - Young Link", and clothing mods' meshes and
   textures (the author uses "Link Overhaul" and "Simple Tunic") carried onto the bridge's Link, with the cloth
   physics following the new tunic.
-- **Age switching.** Press F10, or *pray at a Shrine of Akatosh*. Time turns back or forward and OoT loads the other age.
+- **Age switching.** Press F10, or *pray at a Shrine of Akatosh*. Time turns back or forward and OoT loads the other age,
+  behind a black fade that hides the swap.
 - *New:* **Link-sized hitbox.** While following, the player's capsule, reach and hit shapes match Link's height
   (1.68 m adult, 1.08 m child).
 - **Cloth physics.** A solver in the plugin for hat, hood, skirt, hair and sleeves, driven by the remake's own Havok
   Cloth setup, decoded from the game files.
 - **Skyrim animations when Link isn't driving.** Chairs, beds, furniture and Skyrim's idles play on Link's model.
+  *New:* the right stick turns the camera while Link sits.
 - **Ledge mantle** with OoT's climb clips, **jump lift**, death handling, and **swimming** in Skyrim water. *New:*
-  Skyrim's water currents carry Link, and falls end only on real ground (no floating off bridges or cliff edges).
+  Skyrim's water currents and rivers carry Link, and falls end only on real ground (no floating off bridges or cliff
+  edges). Swimming got OoT's moves: a **swim dash** (Y, for stamina), **diving** under the surface with the stroke
+  clips, and stamina that drains while Link is under water.
 - *New:* **Sprint and sneak.** OoT's sprint is as fast as Skyrim's and costs stamina. Sneak toggles without dropping
   into first person, with a walk under the crouch.
 - **Link's voice.** OoT's combat and movement voice lines play on attacks, jumps, damage and items. Skyrim's grunts are muted.
@@ -61,9 +65,45 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
   stick. Young Link can't ride horses or hold two-handed weapons, as in OoT.
 - *New:* **Epona herself.** The remake's Epona, built from your game files: her own skeleton, her five gaits,
   turns, backing up, jumps and swims, and cloth physics for her mane, tail and saddle flaps. Epona's Song calls her to Link,
-  and she rides at Epona's speeds.
+  and she rides at Epona's speeds. She keeps out of fights: she runs from enemies and is never hostile to Link.
+- *New:* **Mounted combat as in OoT:** the bow from the saddle, with the remake's horseback bow clips, Link seated
+  while he shoots.
 - **OoT's item get.** Picking up a key or quest item plays the remake's hold-it-overhead animation and fanfare, with
   the item's own model above Link's hands, for adult and young Link (and for a new alchemy ingredient).
+
+<img src="docs/img/link_cloth.gif" width="360" alt="Cloth and hair physics: Link runs, turns and swings while his cap, hair and tunic follow">
+
+*Cloth and hair physics: the plugin's solver on a run, a turn and two Biggoron swings.*
+
+**Link in motion** (the bridge's clips on its Link, rendered; left to right: ledge mantle, wall climb with FreeClimb, the Biggoron Sword with the melee hit area (red while live), the item get, young Link's boomerang and Deku Stick, and Navi in flight):
+
+<p><img src="docs/img/link_mantle.gif" width="32%" alt="Ledge mantle with OoT's climb clip"> <img src="docs/img/link_wallclimb.gif" width="32%" alt="Wall climbing (with FreeClimb), the remake's own clips"> <img src="docs/img/link_attack_hitbox.gif" width="32%" alt="The Biggoron Sword with its melee hit area, red while the hitbox is live"> <img src="docs/img/link_itemget.gif" width="32%" alt="OoT's item get, held overhead"> <img src="docs/img/link_boomerang.gif" width="32%" alt="Young Link's boomerang throw"> <img src="docs/img/link_dekustick.gif" width="32%" alt="Young Link's Deku Stick slam"> <img src="docs/img/navi_flying.gif" width="32%" alt="Navi flying with her glow and fairy dust trail"></p>
+
+### OoT's creatures in Skyrim *(new)*
+- Relics of Hyrule's Keese, Like Likes, Lizalfos, Dinolfos, Dodongos,
+  ReDeads, Gibdos, Skulltulas, Stalfos, Stalchildren, Wolfos, Bubbles, Moblins, Armos, Tektites, Iron Knuckles and Poes
+  wear the remake's models (built from your game files) and move with their own OoT animations: idle, walk and run
+  timed to their real speed, attacks, hits, blocks and deaths. Their Skyrim AI, stats and loot stay Relics of Hyrule's.
+  They also roam the rest of Skyrim where they fit (Keese in caves, Lizalfos in the marshes, ReDeads in Nordic tombs,
+  Armos and Iron Knuckles with the Dwemer constructs...), a Wolfos may come where a troll would, and at night
+  Stalchildren tunnel up out of the ground round Link and burrow back at dawn, as in Hyrule Field. Glowing eyes (real
+  lights in their own colour), glowing crystals and elemental auras (Fire, Ice, Thunder and Toxic Keese, flaming
+  Bubbles) come from the remake's own materials and Skyrim's magic effects; Poes float in a purple haze, carrying their
+  lantern.
+
+![The remake's enemies in their idle poses](docs/img/oot_enemies.jpg)
+
+![Their colour variants: Fire, Ice, Thunder and Toxic Keese, White and Black Wolfos, the Tektites](docs/img/oot_enemy_variants.jpg)
+
+Their own OoT animations, as the plugin plays them (idle, walk, attack):
+
+<p><img src="docs/img/anim_lizalfos.gif" width="32%" alt="Lizalfos: idle, walk and attack"> <img src="docs/img/anim_wolfos.gif" width="32%" alt="Wolfos: idle, walk and attack"> <img src="docs/img/anim_stalfos.gif" width="32%" alt="Stalfos: idle, walk and attack"> <img src="docs/img/anim_ironknuckle.gif" width="32%" alt="Iron Knuckle: idle, walk and attack"> <img src="docs/img/anim_keese.gif" width="32%" alt="Keese: idle, walk and attack"> <img src="docs/img/anim_poe.gif" width="32%" alt="Poe: idle, walk and attack"></p>
+
+![A Stalchild tunnels up out of the ground and burrows back (animated)](docs/img/stalchild_tunnel.gif)
+
+![A Poe by day and by night](docs/img/oot_poe.jpg)
+
+*Software renders of the models the asset build exports from your own game files (not in-game captures).*
 
 ### Combat
 - **OoT swings, Skyrim damage.** Hits land when OoT's sword hitbox goes live and go through Skyrim's own melee hit.
@@ -75,12 +115,17 @@ Project page: **https://Majora-beep.github.io/ootr-bridge/**
   (`bridge/hsml-equip/`, needs the HSML loader) swaps OoT's own sword with the game's equip routine, so the
   Biggoron Sword is really in OoT Link's hands; without it the bridge falls back to a save-data write.
 - *New:* **OoT's shield blocks in Skyrim.** It stops arrows, bolts and thrown missiles for stamina. Spells and dragon
-  breath get through (that's for the Mirror Shield later).
+  breath get through: for those, Relics of Hyrule's Mirror Shield (below).
+- *New:* **OoT's deflect.** A block timed right as the hit lands staggers the attacker, and arrows bounce back.
+- *New:* **LT raises only the shield**, as in OoT: the sword stays put. With a two-hander (no shield) it is just
+  Z-targeting.
+- *New:* **OoT Link's swings break things.** With Destructible Skyrim, pots, barrels, urns and the like break under
+  Link's swings; full containers spill their own loot, empty ones roll the OoT drop table.
 - **Z-targeting.** Hold ZL to lock onto the Skyrim actor nearest the screen centre. **Navi** flies to the target and
   glows red, with OoT-style red lock-on arrows (white trim) on screen. *New:* every aimed tool (bow, magic arrows,
   slingshot, hookshot, boomerang) goes at the lock-on target, as in OoT.
 - **OoT bow → Skyrim bow**, with fire, ice and light arrows. The plugin fires the arrows itself, straight at OoT's
-  **aim camera and reticle**, which come over to Skyrim while you aim.
+  **aim camera and reticle**, which come over to Skyrim while you aim. *New:* the right stick turns the aim view too.
 - *New:* **OoT's magic.** Din's Fire (scales with Destruction), Nayru's Love (the remake's crystal, spinning round
   Link) and Farore's Wind cost what they cost in OoT, taken from the magic meter, which doesn't refill by itself.
   Health doesn't regenerate while following either.
@@ -109,7 +154,19 @@ show up in the skill tree like any other perk.
   (bow draw and release, hammer swing and ground hit, slingshot, stick).
 - **Iron Boots** (no stagger, sink and walk on lake beds) and **Hover Boots** (walk on air for a moment). The boots
   follow what OoT has on.
+- *New:* **Goron and Zora tunics** for adult Link, chosen in the item menu's Equipment tab under the boots (OoT Link
+  changes too, and a tunic put on in OoT's own menu shows in Skyrim). They are the remake's own models, built from your
+  game files (or a tunic mod, e.g. the Simple Tunic ones, with `--tunic-goron` / `--tunic-zora`), with the same cloth
+  physics as the Kokiri tunic. Zora Tunic: water breathing, frost resistance, and freezing water no longer chills you
+  (Survival Mode; other mods' cold-water spells can be listed in the INI), and faster swimming with a cheaper swim
+  dash. Goron Tunic: high fire resistance, lingering burns cut short, and no stagger from fire hits (dragon fireballs).
+  Child Link never wears them, in Skyrim or in OoT. Needs `OoTBridgeTunics.esp` in the load order.
 - The remake's own item models, built from your game files, appear in Link's hands.
+- *New:* **Lens of Truth** (d-pad up, both ages). Link wears the remake's Lens goggles and the screen takes the
+  remake's Lens look. Enemies using an invisibility potion or spell show up as they are while the Lens is on, and their
+  invisibility comes back when it goes off. It also shows who is secretly a **vampire** or a **werewolf** (Alva, the
+  Companions' Circle and others) with a mark over them and a message the first time. It drains magic at the remake's
+  rate.
 
 ### Child Link's tools
 - **Slingshot** (the remake's clips, its band stretching to Link's hand, seeds at the reticle), **Boomerang** (curves
@@ -128,12 +185,16 @@ show up in the skill tree like any other perk.
 - *New:* **Navi's hints.** Press D-pad right while following and Navi flies up, says "Hey! Listen!" in her remake voice
   and gives a hint for where Link is, or for the quest you're tracking, stage by stage, in the remake's talk window.
   The hints are editable JSON files and any mod can add its own, matched by location, location keyword (so other
-  mods' dungeons and towns get hints too), cell, quest and more ([docs/NAVI.md](docs/NAVI.md)). About 145 come with it
-  for Skyrim, Dawnguard and Dragonborn.
+  mods' dungeons and towns get hints too), cell, quest and more ([docs/NAVI.md](docs/NAVI.md)). About 270 come with it
+  for Skyrim, Dawnguard and Dragonborn. **Add your own:** [docs/NAVI_GUIDE.md](docs/NAVI_GUIDE.md), a step-by-step
+  guide for players (also in the hint folder as `_How to add hints and comments.txt`).
 - *New:* **Navi's comments.** Little remarks in the remake's speech balloon when something happens: a new place, a
   fight, a lock-on, a kill, low health, nightfall and dawn, the weather, a level up, swimming, standing idle. They
-  never stop play, and the hint files can add more.
-- *New:* **Navi is a light source**, glowing and lighting the world around her as in OoT.
+  never stop play, and the hint files can add more (48 come with it; same guide).
+- *New:* **Navi is a light source**, glowing and lighting the world around her as in OoT, drawn the way the remake
+  draws its fairies, with a **fairy dust trail**.
+- *New:* **Navi behaves like OoT's:** she hovers over the NPC Link talks to (and over anyone in talking range),
+  glowing green, bobs in place when Link stands still, and comes back when the talk is over.
 - **Business Scrub shop.** Use a Deku Seed from the item menu and a Business Scrub rises out of the ground to sell
   refills (nuts, sticks, seeds, bombs, arrows, bombchus, potions) for Skyrim gold, with the remake's own lines.
 
@@ -151,7 +212,8 @@ show up in the skill tree like any other perk.
 ### OoT pickups *(new)*
 - **Drops like OoT's**: hearts, magic jars, rupees, arrows, seeds, bombs, nuts and sticks from defeated enemies, cut
   grass (slash it with the sword) and broken things (with the Destructible Skyrim mod). The drops are weighted by what
-  Link needs (no hearts at full health) and differ for adult and child Link.
+  Link needs (no hearts at full health) and differ for adult and child Link. *New:* Business Scrub seeds are a rare
+  drop once Link owns one.
 
 ### UI
 - **OoT hearts** replace Skyrim's health bar while following. Magicka shows as OoT's **magic meter** and gold as **rupees**.
@@ -161,19 +223,94 @@ show up in the skill tree like any other perk.
   its count (plus an X box with your Skyrim weapon's icon, drawn from your own Skyrim data), the A action on a bar
   at the bottom (no "Talk" for enemies), rupees when they change, and the remake's Navi icon on the d-pad.
 - *New:* **Epona's carrot gauge** on the HUD while riding, and the **gold-rimmed hearts** of Double Defense.
+- *New:* **Map tab** in the hold-Back menu: Skyrim's map redrawn in the remake's ink-on-parchment style from your own
+  Skyrim.esm (mountains, forests, roads, towns), in the remake's cloud frame, Navi where Link is; zoomed in, towns and
+  the places you've found get the remake's scroll banners. Solstheim, the Forgotten Vale, the Soul Cairn and Blackreach
+  have their own maps, picked by where you are.
 - *New:* **stamina wheel** in place of Skyrim's stamina bar, BotW / TotK / Skyward Sword style: beside Link while
-  stamina is below full, an outer ring for stamina past the first wheel, red until full after running dry.
+  stamina is below full, an outer ring for stamina past the first wheel, red until full after running dry. Off by
+  default (for a stamina-wheel mod of your own); turn it on in the Settings tab.
 - **OoT item menu.** Hold Back while following, read live from OoT's save data ([docs/ITEMS.md](docs/ITEMS.md)). A tap
   still opens Skyrim's menu. *New:* redesigned as the remake's Items screen: every item in the remake's own cell
   shape and position on its carved wood, gold for the item on RT, the remake's cursor, and an info panel with the big
   item picture, its name and the remake's description. Skyrim **health and magicka potions** have their own cells, and
   the **Shouts** and **Powers** tabs (LB/RB, paged when there are many) put a Skyrim shout or power on RT.
+  *New:* a **Settings** tab: about fifty of the bridge's options (HUD, Navi, Z-targeting, tools, drops, Epona,
+  parkour...) switched in game with the d-pad, applied at once and saved to the INI.
 - *New:* **quick select** (hold RB): the remake's item carousel. Slide to an item and let go to put it on RT; OoT
   takes the pick at once.
 - **OoT dialogue window** over Skyrim's dialogue: the remake's message box and fonts, with typed-out lines and gold topic
   choices. *New:* the item get shows the remake's text window with the item's name and description.
 - *New:* **Navi's speech balloon** (the remake's own shape) for her comments, floating by Navi, and her hint window.
 - **Compass bar** restyled like the remake. Skyrim's quest markers stay on it.
+
+### Zelda music and sounds *(new)*
+- **Zelda music in Skyrim** (`OoTBridgeAudio.esp`, built from your own files by `tools/make_oot_audio.py`). Skyrim's
+  music types play the remake's own tracks, put together the way the remake plays them (Hyrule Field's chained
+  segments, Kakariko's and the Market's day and night pieces, the layered dungeon themes), and, if you point the build
+  at them, your copies of the **Breath of the Wild** and **Tears of the Kingdom** soundtracks (`--music-botw`,
+  `--music-totk`, any .m4a / .opus / .mp3 via ffmpeg). Each track plays where it fits: Hyrule Field by day across the
+  wilds with each region's own Zelda place (Lost Woods and Korok Forest in forests, Gerudo in the Reach, Zora's Domain
+  and Lurelin on the coast, the freezing fields in the snow, Death Mountain and Mount Hylia in the mountains), quiet
+  field nights, village themes in towns (day / night), stables, shops and the Song of Storms windmill in inns, the
+  Temple of Time in castles, shrines, caves and temples in dungeons by kind, field battles in fights and boss battles
+  (the Gleeok for dragons) on Skyrim's boss condition, the secret chime for places found, Heart Container and medal
+  fanfares for rewards and level ups, the Spiritual Stone for Words of Power, Game Over, and the Fairy Fountain on the
+  main menu. Every track is levelled to one loudness and encoded to xWMA with the Creation Kit's encoder. Untick the
+  plugin for Skyrim's music.
+- **The remake's UI sounds** on Skyrim's menus (cursor, confirm, cancel, tabs, the pause and map screens), a Piece of
+  Heart for a skill up, a Heart Container for a level up, the song-played-right chime for a finished quest or a Word
+  of Power learned, and rupees for gold. The bridge's own windows (item menu, quick select, dialogue lines) got the
+  remake's sounds too, and **OoT's low-health beep** plays while the hearts are critical (`[Sounds]` in the INI).
+
+### Relics of Hyrule *(new)*
+With Relics of Hyrule installed:
+- **The remake's models in its items**, built from your game files (`build_assets.py --relics <its mod folder>`, into an
+  "OoTBridge Relics Models" mod that goes above it): the Master Sword in every state, the Kokiri Sword, the Biggoron's
+  Sword and Giant's Knife, the hammer, the Hookshot and Longshot, the shields, the masks and more, each with the
+  remake's sheath. Their stats, scripts and quests stay Relics of Hyrule's. The Kokiri Sword and Deku Shield are child
+  Link's size.
+- **The Mirror Shield** works as in OoT: raised, it stops spells and dragon breath from the front, and a timed block
+  sends them back. It gets a polished mirror plate too.
+- **The Fairy Bow** is the remake's, rigged as a Skyrim bow; the
+  **corrupt Master Swords** take Dark Link's colours; and a new **Phantom Sword**, modelled from scratch.
+- **The Master Sword** glows like BotW's while its power is up, leaves cyan swing trails, deals ×1.5 damage to undead,
+  daedra, dragons and vampires, and banishes daedra weaker than Link (scaling with his level).
+- **OoT's enemies** take over Relics of Hyrule's creatures (see *OoT's creatures in Skyrim* above).
+- **Songs:** each ocarina song casts Relics of Hyrule's own song where it has one; per song you choose its effect, the
+  bridge's or both (`[Relics]` in the INI).
+
+### Works with other mods *(new)*
+- **FreeClimb**: BotW-style climbing while following, with the remake's own wall-climb clips on Link.
+- **SkyParkour, Skyrim's Paraglider, Better Jumping NG**: all work with follow mode. Hold jump to glide (Link takes a
+  glide pose), and the mantle learned their ledge rules and a vault.
+- **Fluid Motion**: compatible, and Skyrim's navmesh is a second ground source for follow mode.
+- **EVG Animated Traversal**: its ladders, ledges and gaps are usable from follow mode.
+- **Outfit Recognition Framework**: Skyrim's NPCs comment on Link's outfit, and the bridge adds **NPC remarks of its
+  own** about Link, many for **child Link** (editable JSON in `OoTBridgeRemarks\`). Optional voices with xVASynth's
+  Skyrim voice models (`tools/make_remark_voices.py`), spoken through Skyrim's own dialogue.
+- **Detailed MiniMap** restyled as the remake's minimap, and **SKSE Menu Framework** (see Requirements).
+
+### Models made for the bridge *(new)*
+![The Phantom Sword beside the Master Sword](docs/img/phantom_sword.jpg)
+*The Phantom Sword for Relics of Hyrule, modelled from scratch (procedural, no game data), beside the Master Sword.*
+
+![The Master Sword plain, glowing and with its swing trail](docs/img/master_sword.jpg)
+*The Master Sword: BotW's glow while its power is up, and its cyan swing trail.*
+
+<img src="docs/img/master_sword_trail.gif" width="300" alt="The glowing Master Sword swinging with its cyan trail (animated)">
+
+![The corrupt Master Sword in Dark Link's colours](docs/img/dark_master_sword.jpg)
+*The corrupt Master Swords in Dark Link's colours.*
+
+![The Fairy Bow at rest and drawn](docs/img/fairy_bow.jpg)
+*The remake's Fairy Bow, rigged as a Skyrim bow.*
+
+![Epona](docs/img/epona.jpg)
+*Epona, on her own skeleton with cloth physics for her mane, tail and saddle flaps.*
+
+*Software renders (not in-game captures). The game-derived models themselves are never in this repo: the asset build
+makes them from your own files.*
 
 ### OoT side: the "Safe Field"
 - A Longshot mod, generated from **your own** game files by `tools/build_assets.py --safe-field`: Hyrule Field (adult
@@ -221,12 +358,17 @@ games is redistributed here.
 - **Longshot v3.2.0**, the static recompilation of the Switch 2 *Ocarina of Time* remake, built from your own dump.
   Control bridge on in `longshot_env.txt`: `HOS_CONTROL=ootbridge`, `HOS_CONTROL_MEM=rw`.
 - **Python 3.11+** with `pip install numpy pillow zstandard oead`, for the reader and the asset build. The build
-  downloads Switch Toolbox and PyNifly itself and compiles three small helpers with the .NET compiler that ships with
+  downloads Switch Toolbox and PyNifly itself and compiles four small helpers with the .NET compiler that ships with
   Windows. No Blender or xEdit is needed.
 - **Visual Studio** (Community 18 in `build.ps1`; edit `$vs` for another version) with its bundled CMake and vcpkg,
   to build the plugin.
 - Optional: Open Animation Replacer, Precision (combat works with and without it), Destructible Skyrim (OoT drops
   from broken things).
+- Adjusted for automatically (`[OtherMods]` in the INI): SKSE Menu Framework (its windows take the controller from
+  OoT while open) and Detailed MiniMap (its D-pad-down pad combos clash with OoT's controls and are switched off; it
+  is made to look like the remake's minimap once: lower left at the remake's own size, square, flat, north
+  up, the remake's map colours, frame and icons from `tools/make_oot_minimap.py`). Variadic Collision Dynamics, Dynamic Combat
+  Collision, Accurate Projectile Collision, Accuracy / Core Impact Framework and Stealth Fixes need nothing.
 
 ## Building
 
@@ -253,6 +395,9 @@ Song Lock beside it), and copies the finished mod into Mod Organizer 2 (`--insta
 |---|---|
 | `--child 1998 --child-1998-bfres <file>` | Child Link from the "1998 - Young Link" Longshot mod (3.0, or the older "1998 - Link") instead of the remake's own; the mod's own textures come along |
 | `--hearts-mod "<mod folder>"` | HUD hearts from a Longshot mod under `<game>\mods` (e.g. "Classic HUD Hearts") |
+| `--tunic-goron` / `--tunic-zora <mod folder>` | Adult Link's Goron / Zora tunic from a Longshot tunic mod instead of the remake's own |
+| `--relics "<MO2>\mods\Relics of Hyrule SE"` | The remake's models for Relics of Hyrule's items, into an "OoTBridge Relics Models" mod beside `--install` (put it above Relics of Hyrule) |
+| `--music-botw` / `--music-totk <folder>` `--ffmpeg <ffmpeg.exe>` | Your copies of the BotW / TotK soundtracks join the Zelda music |
 | `--only items,sounds` / `--skip safe_field` | Run some steps only (`--list` shows them) |
 | `--force` | Redo the exports even when they are up to date |
 
@@ -263,7 +408,8 @@ Enable the mod in MO2, then start the brain side:
 python -I tools\ootbridge_reader.py
 ```
 
-Start Longshot and Skyrim, load a save, and press **F7** in Skyrim to follow Link.
+Start Longshot and Skyrim and load a save: follow mode starts by itself once OoT's Link is there (the item menu's
+Settings tab, or `FollowOnLaunch=0` in the INI, turns that off). **F7** switches it off and on.
 
 | Key | Action |
 |---|---|
@@ -274,6 +420,7 @@ Start Longshot and Skyrim, load a save, and press **F7** in Skyrim to follow Lin
 | Back (hold) | OoT item menu (tap: Skyrim's menu) |
 | RB (hold) | Quick select: slide to an item, let go to put it on OoT's item button (RT uses it) |
 | LS (ocarina out) | Song list: every song Link knows, with its notes as Xbox buttons |
+| Back (hold) → Map tab | LS move, RS zoom, X current location (cities, towns and places found named when zoomed in) |
 | D-pad left | OoT's ocarina |
 | D-pad right | Navi's hint |
 

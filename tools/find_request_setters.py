@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import bisect
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 
-SA = Path(r"X:\Longshot\LongshotLauncher-data\work\sa\image")
+SA = Path(os.environ.get("OOTR_LONGSHOT_SA") or SystemExit(
+    "set OOTR_LONGSHOT_SA to Longshot's analysis image folder (<LongshotLauncher-data>\\work\\sa\\image)"))
 FUNCS = json.loads((SA / "functions.json").read_text())
 STARTS = sorted(int(k, 16) for k in FUNCS)
 IMAGE = np.frombuffer((SA / "image.bin").read_bytes()[: (SA / "image.bin").stat().st_size // 4 * 4], "<u4")

@@ -175,6 +175,7 @@ def main() -> None:
     lx.SKEL = skel
     lx.TEX = json.loads((TEX_DIR / "materials.json").read_text())
     lx.TEX_PREFIX = "textures\\oot\\link\\child\\"
+    lx.TUNICS = {}  # young Link never wears the Goron / Zora tunics (adult Link's NIF carries them)
     if CLOTHING:
         import os
         os.environ["OOTR_CLOTHING_DAE"] = str(CLOTHING)

@@ -218,7 +218,13 @@ void Tick() {
             std::lock_guard lock(g_mutex);
             g_snap = {};
         }
-        g_dialogueWanted = false;
+        // a line of ours (the item get's "You found X!") keeps the window drawn (2026-11-30: "when finding a new item the
+        // text prompt in oot style still doesnt show up" - ShowSystemLine set the line, and this tick turned the
+        // window's draw flag off on every frame without a Skyrim conversation)
+        {
+            std::lock_guard lock(g_mutex);
+            g_dialogueWanted = g_systemLine && g_snap.open;
+        }
         return;
     }
     auto menu = ui->GetMenu(RE::DialogueMenu::MENU_NAME);
@@ -365,6 +371,7 @@ struct Gpu {
     bool tried = false, failed = false;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> atlas;
     std::unique_ptr<DirectX::SpriteFont> text, name;
+    std::unique_ptr<DirectX::SpriteFont> body;  // Clarimo Regular: the talk window's lines and name tag (null: text)
 } r;
 
 struct Rect {
@@ -437,6 +444,12 @@ bool Load(ID3D11Device* device) {
         r.name = std::make_unique<DirectX::SpriteFont>(device, L"Data\\textures\\oot\\ui\\dialogue_name.spritefont");
         r.text->SetDefaultCharacter(L'?');
         r.name->SetDefaultCharacter(L'?');
+        try {  // newer art (2026-11-29); without it the lines stay in the DemiBold
+            r.body = std::make_unique<DirectX::SpriteFont>(device, L"Data\\textures\\oot\\ui\\dialogue_body.spritefont");
+            r.body->SetDefaultCharacter(L'?');
+        } catch (const std::exception&) {
+            r.body.reset();
+        }
     } catch (const std::exception& e) {
         spdlog::warn("dialogue: fonts not loaded ({}); OoT dialogue window off", e.what());
         return false;
@@ -464,7 +477,9 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     const float fade = std::clamp(sinceOpen / 0.15f, 0.0f, 1.0f);
     const float t = std::chrono::duration<float>(Clock::now() - g_start).count();
     const auto& tf = *r.text;
-    const auto& nf = *r.name;
+    // the talk window's lines and name tag in the remake's regular weight (2026-11-29, against the user's screenshot
+    // of the remake: "i need them to be exactly like that in skyrim"); the choices keep the DemiBold
+    const auto& bf = r.body ? *r.body : *r.text;
 
     // the talk window, bottom centre
     const float winH = 0.25f * H, winW = winH * 1467.0f / 400.0f;
@@ -473,22 +488,23 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     if (hasLine || !s.speaker.empty()) {
         const float rise = (1.0f - fade) * 0.02f * H;
         Sprite(b, kWindow, {win.x, win.y + rise, win.w, win.h}, fade);
-        // name tag
+        // name tag: the remake's soft tan tag on the window's top edge, the name near-white in the text face
         if (!s.speaker.empty()) {
-            const float nh = 0.072f * H, ns = 0.030f * H / kNamePx;
-            const float textW = Measure(nf, s.speaker) * ns;
-            const float nw = std::max(nh * 220.0f / 80.0f, textW + nh * 1.2f);
-            const Rect tag{win.x + win.w * 0.08f, win.y + rise - nh * 0.55f, nw, nh};
+            const float nh = 0.06f * H, ns = 0.03f * H / kTextPx;
+            const float textW = Measure(bf, s.speaker) * ns;
+            const float nw = std::max(nh * 220.0f / 80.0f, textW + nh * 1.4f);
+            const Rect tag{win.x + win.w * 0.1f, win.y + rise - nh * 0.42f, nw, nh};
             Sprite(b, kNameTag, tag, fade);
-            Text(b, nf, s.speaker, tag.x + (nw - textW) * 0.5f, tag.y + (nh - nf.GetLineSpacing() * ns) * 0.5f, ns,
-                 {1.0f, 0.925f, 0.667f, 1.0f}, fade);
+            Text(b, bf, s.speaker, tag.x + (nw - textW) * 0.5f, tag.y + (nh - bf.GetLineSpacing() * ns) * 0.5f, ns,
+                 {0.96f, 0.94f, 0.9f, 1.0f}, fade);
         }
         // the line, typed out a page at a time
         if (hasLine) {
-            const float scale = 0.029f * H / kTextPx;
-            const float tw = win.w * 0.76f;
-            const auto lines = Wrap(tf, s.line, tw / scale);
-            const float lineH = tf.GetLineSpacing() * scale * 1.22f;
+            // the remake's size and spacing: big, white, left aligned under the name tag
+            const float scale = 0.037f * H / kTextPx;
+            const float tw = win.w * 0.79f;
+            const auto lines = Wrap(bf, s.line, tw / scale);
+            const float lineH = bf.GetLineSpacing() * scale * 1.42f;
             constexpr int kPerPage = 3;
             const int pages = std::max(1, static_cast<int>((lines.size() + kPerPage - 1) / kPerPage));
             const float cps = std::max(5.0f, g_settings.dialogueTextSpeed);
@@ -505,7 +521,7 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
             size_t shown = static_cast<size_t>(std::max(0.0f, local) * cps);
             const int first = page * kPerPage, last = std::min<int>(static_cast<int>(lines.size()), first + kPerPage);
             const int count = last - first;
-            const float ty = win.y + win.h * 0.5f - lineH * count * 0.5f + (lineH - tf.GetLineSpacing() * scale) * 0.5f;
+            const float ty = win.y + win.h * 0.48f - lineH * count * 0.5f + (lineH - bf.GetLineSpacing() * scale) * 0.5f;
             bool done = true;
             for (int k = first; k < last; ++k) {
                 std::wstring part = lines[k];
@@ -514,13 +530,14 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
                     done = false;
                 }
                 shown -= std::min(shown, lines[k].size());
-                Text(b, tf, part, win.x + (win.w - tw) * 0.5f, ty + (k - first) * lineH, scale, {1, 1, 1, 1}, fade);
+                Text(b, bf, part, win.x + win.w * 0.105f, ty + (k - first) * lineH, scale, {1, 1, 1, 1}, fade);
             }
             // "more" arrow: a page waits, or the line is done and the choices are up
             if (done && (page < pages - 1 || (s.takeover && s.topicsVisible && !s.topics.empty()))) {
-                const float ah = 0.05f * H;
-                const float bob = std::abs(std::sin(t * 4.0f)) * 0.008f * H;
-                Sprite(b, kArrow, {win.x + win.w * 0.5f - ah * 0.5f, win.y + win.h * 0.80f + bob, ah, ah}, fade);
+                // the remake's white "next" arrow, on the window's bottom edge
+                const float ah = 0.055f * H;
+                const float bob = std::abs(std::sin(t * 4.0f)) * 0.006f * H;
+                Sprite(b, kArrow, {win.x + win.w * 0.5f - ah * 0.5f, win.y + win.h - ah * 0.62f + bob, ah, ah}, fade);
             }
         }
     }

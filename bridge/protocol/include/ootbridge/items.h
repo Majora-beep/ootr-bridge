@@ -69,9 +69,17 @@ struct ItemsBlock {
     std::uint8_t ocarina;               // OoT's ocarina (d-pad left): 0 none, 1 Fairy Ocarina, 2 Ocarina of Time
     char shortcut1[24];                 // OoT's two item shortcut slots (RT item enum values, "Empty" = none; GameData
     char shortcut2[24];                 // Enum #65 / #125). Not d-pad buttons; which button uses them isn't known
+    // appended 2026-11-29, reader -> host: Link's tunic (PlayerStatus.EquipArmor, IsGet.Armor_Adult_Goron / _Zora).
+    // Host -> reader request "tunic <Normal|Goron|Zora>" puts it on in OoT too (refused for child Link / not owned).
+    std::uint8_t tunicsValid;           // 1 = tunic / tunicsOwned are known
+    std::uint8_t tunic;                 // 0 Kokiri, 1 Goron, 2 Zora; always 0 for child Link (the reader keeps OoT's
+                                        // child in the Kokiri tunic and gives the adult his tunic back)
+    std::uint8_t tunicsOwned;           // bit 0 Goron Tunic found, bit 1 Zora Tunic (the Kokiri tunic always)
+    std::uint8_t tunicPad[5];
 };
-static_assert(sizeof(ItemsBlock) == 56 + 32 * 112 + 96);  // slots at +56, requestSeq at +3640, songLock at +3680
+static_assert(sizeof(ItemsBlock) == 56 + 32 * 112 + 104);  // slots at +56, requestSeq at +3640, songLock at +3680
 static_assert(offsetof(ItemsBlock, songLock) == 3680);
 static_assert(offsetof(ItemsBlock, shortcut1) == 3688);
+static_assert(offsetof(ItemsBlock, tunicsValid) == 3736);
 
 }  // namespace ootbridge

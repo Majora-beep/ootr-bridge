@@ -11,8 +11,7 @@ From the user's own romfs, through tools/export_item_nifs.py (extract, Switch To
   Obj_DekuNut                   -> drop_nut.nif
   Item_DekuStick_Small          -> drop_stick.nif          (child Link)
   Obj_Bomb                      -> drop_bomb.nif
-  Obj_Plant_Grass_A_02_fracture -> drop_grass_bits.nif     the cut bush's 20 leaf clumps, one shape each (bitNN,
-                                   centred on itself), flung by src/grass_cut.inl when grass is cut
+  Item_ScrubBusinessSeed        -> drop_scrub_seed.nif     the Business Scrub's seed (a rare drop, +1 to OoT's count)
 Frame: the remake's models are Y up; here turned Z up (a quarter turn about X: x, -z, y), origin at the bottom centre,
 so the plugin stands them on the ground and spins them about Z. Lengths in Skyrim units (metres x 70).
 Adds "drops" (name -> NIF) to the model table. Game-derived output stays local.
@@ -55,9 +54,8 @@ MODELS = {
     "stick": "Item_DekuStick.Item_DekuStick_Small",
     "bomb": "Obj_Bomb.Obj_Bomb",
     "arrow": "Item_Arrow_Normal.Item_Arrow_Normal",
-    # the remake's grass bush (Obj_Plant_A): its cut pieces, for src/grass_cut.inl
-    # (user, 2026-11-29: "cut grass with melee attacks ... uncover pickups like hearts")
-    "grass_fracture": "Obj_Plant_A.Obj_Plant_Grass_A_02_fracture",
+    # the Business Scrub's seed (summons his shop; user, 2026-11-29: "are business scrub seeds in the loot table?")
+    "scrub_seed": "Item_ScrubBusinessSeed.Item_ScrubBusinessSeed",
 }
 # OoT's rupee colours (green 1, blue 5, red 20), multiplied into the grey albedo; and their glint
 RUPEES = {"green": (0.25, 0.95, 0.30), "blue": (0.25, 0.50, 1.00), "red": (1.00, 0.18, 0.16)}
@@ -94,42 +92,6 @@ def tinted_rupee(m: dict, colour: str, rgb) -> dict:
     return dict(m, key=f"rupee_{colour}", dir=d)
 
 
-def grass_bits(m: dict) -> list:
-    """The fracture model is one mesh of 20 loose leaf clumps: each clump (connected triangles, welded positions) its
-    own shape bitNN, centred on its own middle, so grass_cut.inl can fling and tumble each one about itself."""
-    parts = upright(E.hand_parts(m, None, (0.0, 0.0, 0.0)))
-    out = []
-    for p in parts:
-        pos, tris = p["pos"], np.asarray(p["tris"])
-        keys = {}
-        weld = np.array([keys.setdefault(tuple(np.round(v, 4)), i) for i, v in enumerate(pos)])
-        parent = list(range(len(pos)))
-
-        def find(a: int) -> int:
-            while parent[a] != a:
-                parent[a] = parent[parent[a]]
-                a = parent[a]
-            return a
-
-        for a, b, c in tris:
-            for x, y in ((a, b), (b, c)):
-                ra, rb = find(weld[x]), find(weld[y])
-                if ra != rb:
-                    parent[ra] = rb
-        groups: dict[int, list] = {}
-        for t in tris:
-            groups.setdefault(find(weld[t[0]]), []).append(t)
-        for g in groups.values():
-            g = np.asarray(g)
-            used = np.unique(g.ravel())
-            remap = np.full(len(pos), -1)
-            remap[used] = np.arange(len(used))
-            c = pos[used].mean(0)
-            out.append(dict(part=f"bit{len(out):02d}", material=p["material"], pos=pos[used] - c, nrm=p["nrm"][used],
-                            uv=np.asarray(p["uv"])[used], tris=remap[g]))
-    return out
-
-
 def main() -> None:
     E.MODELS.clear()
     E.MODELS.update({k: v for k, v in MODELS.items() if not ONLY or k in ONLY})
@@ -157,12 +119,6 @@ def main() -> None:
             chk = E.verify_nif(path, E.write_nif(path, "OoT_nocked_arrow", parts, m))
             out["nocked_arrow"] = E.MESH_PREFIX + path.name
             print(f"{path.name}: {chk['verts']} verts, size {chk['size_m']} m")
-        elif k == "grass_fracture":
-            path = E.MESH_DIR / "drop_grass_bits.nif"
-            parts = grass_bits(m)
-            chk = E.verify_nif(path, E.write_nif(path, "OoT_grass_bits", parts, m, two_sided=True))
-            out["grass_bits"] = E.MESH_PREFIX + path.name
-            print(f"{path.name}: {len(parts)} clumps, {chk['verts']} verts, size {chk['size_m']} m")
         elif k == "rupee":
             for colour, rgb in RUPEES.items():
                 write(f"rupee_{colour}", tinted_rupee(m, colour, rgb), emit=(*rgb, RUPEE_GLOW))

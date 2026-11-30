@@ -30,6 +30,10 @@ namespace ootocarina { bool WantsPad(); }
 namespace ootmagic { bool WantsPad(); }
 void PlayLinkVoice(const char* event);  // src/link_voices.inl
 
+namespace itemtools {
+bool PutMountedBowAway(RE::PlayerCharacter* player);  // item_tools.inl
+}
+
 namespace epona {
 
 struct Cfg {
@@ -52,6 +56,7 @@ struct Cfg {
     float camRecenter = 1.5f;    // EponaCameraRecenter: seconds after the right stick lets go before it swings behind
     bool voices = true;          // EponaVoices
     bool riderClips = true;      // EponaRiderClips: Link's model plays the remake's rider clips on the saddle
+    bool swordOnHorse = false;   // EponaSwordOnHorse: Skyrim's mounted sword swings (OoT has none on Epona)
     float riderHeight = 0.0f;    // EponaRiderHeight: Link raised / lowered on the saddle, Skyrim units
     float riderForward = 0.0f;   // EponaRiderForward: ... moved forward / back
     float carrotSize = 0.05f;    // EponaCarrotSize: share of the screen height
@@ -95,6 +100,7 @@ void LoadSettings() {
             num("EponaCameraRecenter", g_cfg.camRecenter, 0.0f, 60.0f);
             flag("EponaVoices", g_cfg.voices);
             flag("EponaRiderClips", g_cfg.riderClips);
+            flag("EponaSwordOnHorse", g_cfg.swordOnHorse);
             num("EponaRiderHeight", g_cfg.riderHeight, -100.0f, 100.0f);
             num("EponaRiderForward", g_cfg.riderForward, -100.0f, 100.0f);
             num("EponaCarrotSize", g_cfg.carrotSize, 0.005f, 0.3f);
@@ -314,6 +320,7 @@ void Stop(RE::PlayerCharacter* player, const char* why) {
 bool OnA(RE::PlayerCharacter* player) {
     if (!g_st.riding) return false;
     if (!Moving()) {
+        if (itemtools::PutMountedBowAway(player)) return true;  // the bow first; the next A gets off
         bool ok = false;
         if (auto fn = EngineDismount()) ok = fn(player);
         if (C().voices) PlayLinkVoice("horse_getoff");

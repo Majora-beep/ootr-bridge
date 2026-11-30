@@ -1,6 +1,6 @@
 """Map OoT guest code addresses (ARM64, image at 0x80000000) to functions and disassemble them (read-only).
 
-Uses Longshot own analysis: X:/Longshot\LongshotLauncher-data\work\sa\image\functions.json ({start hex: [size,
+Uses Longshot own analysis: <LongshotLauncher-data>/work/sa/image/functions.json (env OOTR_LONGSHOT_SA) ({start hex: [size,
 name]}) and image.bin (the guest image).
 
     python -I tools/guest_funcs.py 0x804f8798 0x804f5d2c ...     (return addresses: which function, and the call)
@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import bisect
 import json
+import os
 import struct
 import sys
 from pathlib import Path
 
 import capstone
 
-SA = Path(r"X:\Longshot\LongshotLauncher-data\work\sa\image")
+SA = Path(os.environ.get("OOTR_LONGSHOT_SA") or SystemExit(
+    "set OOTR_LONGSHOT_SA to Longshot's analysis image folder (<LongshotLauncher-data>\\work\\sa\\image)"))
 FUNCS = json.loads((SA / "functions.json").read_text())
 STARTS = sorted(int(k, 16) for k in FUNCS)
 IMAGE = (SA / "image.bin").read_bytes()

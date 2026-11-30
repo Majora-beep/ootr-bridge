@@ -12,8 +12,7 @@
 //     grass, shrub, bush, fern, weed, reed, thicket, flora, berry, flower, crops..., or any model under a "plants"
 //     folder (GrassWords adds
 //     more, GrassSkipWords takes some out; rocks, mushrooms, stumps and logs never), no bigger than GrassMaxSize. Cut
-//     for real: the reference's 3D is hidden (SetAppCulled - never saved), the remake's cut bush leaves fly
-//     (drop_grass_bits.nif, small), and the drop table "grass" is rolled. A plant that can be harvested drops its crop
+//     for real: the reference's 3D is hidden (SetAppCulled - never saved), tiny copies of Skyrim's grass fly up, and the drop table "grass" is rolled. A plant that can be harvested drops its crop
 //     as a pickup with the crop's own model (ootdrops::SpawnItem), and is marked harvested while cut. Owned crops
 //     (farms, gardens): cutting one is a minor crime against its owner (Actor::StealAlarm for the crop's worth:
 //     witnessed -> a small theft bounty) and its crop is picked up as stolen.
@@ -36,6 +35,7 @@ struct Config {
     bool on = true;
     bool landGrass = true;
     bool harvest = true;
+    bool clippings = true;  // GrassClippings=0: no flying pieces (a way out if their models ever crash the renderer)
     float regrowSeconds = 300.0f;
     float regrowDistance = 1500.0f;
     float maxSize = 450.0f;  // a plant's widest bound (scaled), units: bigger is a tree or a hedge wall, not grass
@@ -84,6 +84,7 @@ void LoadSettings() {
             if (key == "GrassCutting") g_cfg.on = std::stoi(value) != 0;
             if (key == "LandGrass") g_cfg.landGrass = std::stoi(value) != 0;
             if (key == "GrassHarvest") g_cfg.harvest = std::stoi(value) != 0;
+            if (key == "GrassClippings") g_cfg.clippings = std::stoi(value) != 0;
             num("GrassRegrowSeconds", g_cfg.regrowSeconds, 0.0f, 86400.0f);
             num("GrassRegrowDistance", g_cfg.regrowDistance, 0.0f, 20000.0f);
             num("GrassMaxSize", g_cfg.maxSize, 50.0f, 3000.0f);
@@ -133,21 +134,28 @@ bool IsPlant(RE::TESBoundObject* base) {
     return plant;
 }
 
-// ---- the cut bush's leaves (drop_grass_bits.nif: 20 clumps, each centred on itself) ----
-constexpr const char* kBitsNif = "oot\\items\\drop_grass_bits.nif";
+// ---- the clippings: Skyrim's own plants (user, 2026-11-29: "the blades of grass that fly up should not be from oot, it
+// should be from skyrim"). Each piece is a tiny copy of the cut plant's own model; for the ground's grass, of Skyrim's
+// spiky grass flora (kLandClipping, Skyrim.esm). Was: the remake's bush fracture (drop_grass_bits.nif, removed).
+// NOT the landscape grass models (TESGrass, the land texture's grass list): those are made for Skyrim's grass system,
+// and the first build that drew loose copies of them crashed the renderer (2026-11-29 16:40, access violation in
+// BSBatchRenderer one frame after a spin attack cut a Red Mountain Flower on grassy ground; reported by the
+// passthrough session). Every copy is also checked before it is drawn (DrawSafe): no grass shader, no instanced or
+// skinned geometry. ----
+constexpr const char* kLandClipping = "Plants\\FloraSpikyGrass01.nif";
 constexpr float kBitsLife = 1.6f;      // seconds
 constexpr float kBitsGravity = 650.0f;
 constexpr float kBitsFall = 110.0f;    // leaves flutter: no faster down than this, units/s
 
 struct Bit {
-    RE::NiAVObject* obj = nullptr;  // a shape of the burst's model (kept alive by it)
+    RE::NiAVObject* obj = nullptr;  // a copy of a Skyrim grass / plant model under the burst's node (kept alive by it)
     RE::NiPoint3 pos{}, vel{}, axis{0, 0, 1};
     float spin = 0.0f, angle = 0.0f, sway = 0.0f;
+    float scale = 1.0f;  // world size vs the model (Skyrim models are in world units)
 };
 struct Burst {
     RE::NiPointer<RE::NiNode> node;
     RE::NiPoint3 at{};
-    float scale = 1.0f;
     std::vector<Bit> bits;
     Clock::time_point start{};
 };
@@ -200,38 +208,41 @@ RE::NiMatrix3 AxisAngle(const RE::NiPoint3& a, float t) {
 
 void PlaceBurst(Burst& b, float t);  // below
 
-void SpawnBurst(const RE::NiPoint3& at, float scale, int maxBits) {
-    if (!g_host || g_bursts.size() >= 12) return;
-    auto* m = LoadModelCopy(kBitsNif);
-    if (!m) {
-        static bool warned = false;
-        if (!warned) spdlog::warn("grass: {} not loaded (run tools/export_drop_nifs.py and deploy meshes\\oot\\items)", kBitsNif);
-        warned = true;
-        return;
-    }
-    g_host->AttachChild(m, true);
+
+// size: the pieces' radius in world units (tiny: user 2026-11-29, the first clippings were "too big and thick").
+void SpawnBurst(const RE::NiPoint3& at, float size, int maxBits, const std::vector<std::string>& models) {
+    if (!g_cfg.clippings || !g_host || g_bursts.size() >= 12 || models.empty()) return;
+    auto* root = RE::NiNode::Create(static_cast<std::uint16_t>(maxBits));
+    if (!root) return;
+    g_host->AttachChild(root, true);
     Burst b;
-    b.node.reset(m);
+    b.node.reset(root);
     b.at = at;
-    b.scale = scale;
     b.start = Clock::now();
-    std::vector<RE::NiAVObject*> shapes;
-    std::function<void(RE::NiAVObject*)> walk = [&](RE::NiAVObject* o) {
-        if (!o) return;
-        if (o->AsGeometry()) shapes.push_back(o);
-        else if (auto* nn = o->AsNode()) for (auto& ch : nn->GetChildren()) walk(ch.get());
-    };
-    walk(m);
-    std::shuffle(shapes.begin(), shapes.end(), ootdrops::Rng());
-    for (auto* s : shapes) {
-        if (static_cast<int>(b.bits.size()) >= maxBits) {
-            s->SetAppCulled(true);
+    for (int i = 0; i < maxBits; ++i) {
+        const std::string& path = models[std::uniform_int_distribution<std::size_t>(0, models.size() - 1)(ootdrops::Rng())];
+        auto* m = itemmodels::LoadSkyrimModelCopy(path.c_str());  // fade root -> plain node (else invisible on Link)
+        if (!m) {
+            static int warned = 0;
+            if (warned++ < 5) spdlog::warn("grass: clipping model {} not loaded", path);
             continue;
         }
+        if (std::string why; !ootdrops::DrawSafe(m, why)) {
+            static int refused = 0;
+            if (refused++ < 10) spdlog::warn("grass: clipping model {} not drawn ({})", path, why);
+            RE::NiPointer<RE::NiNode> drop(m);  // freed here, never attached
+            continue;
+        }
+        ootdrops::StripCollision(m);
+        RE::NiUpdateData u{};
+        m->Update(u);
+        const float r = m->worldBound.radius > 0.1f ? m->worldBound.radius : 30.0f;
+        root->AttachChild(m, true);
         Bit bit;
-        bit.obj = s;
-        const float a = Rand(0.0f, 6.2832f), r = Rand(0.0f, 28.0f) * scale;
-        bit.pos = {at.x + std::cos(a) * r, at.y + std::sin(a) * r, at.z + Rand(10.0f, 40.0f) * scale};
+        bit.obj = m;
+        bit.scale = std::clamp(size / r * Rand(0.8f, 1.25f), 0.01f, 1.0f);
+        const float a = Rand(0.0f, 6.2832f), rr = Rand(0.0f, 20.0f);
+        bit.pos = {at.x + std::cos(a) * rr, at.y + std::sin(a) * rr, at.z + Rand(5.0f, 25.0f)};
         const float out = Rand(50.0f, 150.0f);
         bit.vel = {std::cos(a) * out, std::sin(a) * out, Rand(180.0f, 360.0f)};
         RE::NiPoint3 ax{Rand(-1.0f, 1.0f), Rand(-1.0f, 1.0f), Rand(-1.0f, 1.0f)};
@@ -281,7 +292,7 @@ void PlaceBurst(Burst& b, float t) {
         // the clump's parent may be the model's root node (identity) or a node under it; offsets are in its frame
         bit.obj->local.translate = (bit.pos - b.at) / s;
         bit.obj->local.rotate = AxisAngle(bit.axis, bit.angle);
-        bit.obj->local.scale = b.scale * shrink;
+        bit.obj->local.scale = bit.scale * shrink / s;  // a Skyrim model: world units, the root's scale taken out
     }
     RE::NiUpdateData u{};
     n->Update(u);
@@ -431,10 +442,14 @@ void Swing(RE::PlayerCharacter* player, int kind) {
         c.obj.reset(obj);
         c.pos = ref->GetPosition();
         c.when = Clock::now();
-        // small leaves (user: "too big and thick"): ~1/3 of the remake's bush clumps, fewer for small plants
-        const float burstScale = std::clamp(h.radius / 120.0f, 0.25f, 0.45f);
-        SpawnBurst({c.pos.x, c.pos.y, c.pos.z + std::clamp(h.height * 0.3f, 5.0f, 60.0f)}, burstScale,
-                   h.radius > 60.0f ? 10 : 7);
+        // Skyrim clippings: the plant's own model (never landscape grass, see above); small, fewer for small plants
+        {
+            std::vector<std::string> models;
+            if (auto* pm = base ? base->As<RE::TESModel>() : nullptr; pm && pm->GetModel() && *pm->GetModel())
+                models.emplace_back(pm->GetModel());
+            SpawnBurst({c.pos.x, c.pos.y, c.pos.z + std::clamp(h.height * 0.3f, 5.0f, 60.0f)}, 6.0f,
+                       h.radius > 60.0f ? 8 : 6, models);
+        }
         const int k = ootdrops::Choose(player, ootdrops::kGrass);
         if (k >= 0) {
             ootdrops::Spawn(k, c.pos);
@@ -465,7 +480,7 @@ void Swing(RE::PlayerCharacter* player, int kind) {
             if (tes->GetLandHeight(at, ground) && std::abs(ground - pp.z) < 120.0f) at.z = ground;
             g_landCut[key] = {now, at};
             ++patches;
-            if (bursts++ < 2) SpawnBurst({at.x, at.y, at.z + 8.0f}, 0.3f, 5);
+            if (bursts++ < 2) SpawnBurst({at.x, at.y, at.z + 8.0f}, 5.0f, 4, {kLandClipping});
         }
         if (patches > 0) {
             const int k = ootdrops::Choose(player, ootdrops::kLandGrass);

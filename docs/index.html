@@ -71,6 +71,12 @@
 
   footer { padding: 40px 0 60px; color: var(--muted); font-size: 14px; }
   footer p { margin: 0 0 8px; }
+  .gallery { display: grid; gap: 18px; grid-template-columns: 1fr; margin-top: 18px; }
+  .gallery.two { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+  .gallery.three { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .gallery figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .gallery img { display: block; width: 100%; height: auto; }
+  .gallery figcaption { padding: 10px 14px; color: var(--muted); font-size: 14px; }
 </style>
 </head>
 <body>
@@ -152,7 +158,7 @@
 <section id="features">
   <div class="wrap">
     <h2>Features</h2>
-    <p class="sub">Everything the Skyrim branch does, as of 29 November 2026. Items tagged <span class="new">NEW</span> landed
+    <p class="sub">Everything the Skyrim branch does, as of 30 November 2026. Items tagged <span class="new">NEW</span> landed
       in the latest builds and are still being tested in game.</p>
     <div class="grid">
       <div class="card">
@@ -174,12 +180,13 @@
           <li><b>The remake's Link</b>, posed live from OoT's own skeleton, adult and <b>child</b>, eyes and blinking included.</li>
           <li><b>Young Link's hair</b> from the adult model's real strands, blond lashes and brows <span class="new">NEW</span></li>
           <li><b>Your Longshot mods' look</b>: "1998 - Young Link", and clothing mods' meshes and textures on the bridge's Link <span class="new">NEW</span></li>
-          <li><b>Age switch</b> with F10, or by <b>praying at a Shrine of Akatosh</b>.</li>
+          <li><b>Age switch</b> with F10, or by <b>praying at a Shrine of Akatosh</b>, behind a black fade.</li>
           <li><b>Link-sized hitbox</b>: capsule, reach and hit shapes match adult or child Link <span class="new">NEW</span></li>
           <li><b>Cloth physics</b> for hat, hood, skirt and hair, driven by the remake's own Havok Cloth setup.</li>
-          <li><b>Ledge mantle</b> with OoT's climb clips, jump lift, and <b>swimming</b>, now carried by Skyrim's water currents.</li>
+          <li><b>Ledge mantle</b> with OoT's climb clips, jump lift, and <b>swimming</b>, carried by Skyrim's rivers and currents.</li>
+          <li>OoT's swimming moves: <b>swim dash</b> (Y), <b>diving</b> under the surface, stamina that drains under water <span class="new">NEW</span></li>
           <li><b>Sprint</b> as fast as Skyrim's, for stamina; <b>sneak</b> without first person <span class="new">NEW</span></li>
-          <li>Skyrim's furniture and idle animations play on Link when follow mode is off.</li>
+          <li>Skyrim's furniture and idle animations play on Link when follow mode is off; the right stick turns the camera while he sits.</li>
           <li><b>Link's own voice</b> for attacks, jumps, damage and items, and the remake's tool sounds.</li>
           <li><b>OoT's item get</b>: the hold-it-overhead pose, fanfare and text window, for adult and young Link <span class="new">NEW</span></li>
         </ul>
@@ -192,7 +199,21 @@
           <li><b>Epona's Song</b> calls her to Link.</li>
           <li><b>Any Skyrim horse ridden like Epona</b>: the left stick steers and sets the pace, the carrot gauge pays for dashes.</li>
           <li>Link rides with the remake's <b>rider clips</b>, with Skyrim's horse camera on the right stick.</li>
+          <li><b>Mounted combat</b> as in OoT: the bow from the saddle with the remake's horseback clips <span class="new">NEW</span></li>
+          <li>Epona keeps out of fights: she runs from enemies and is never hostile to Link.</li>
           <li>No horses for young Link, as in OoT.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>OoT's enemies for Relics of Hyrule <span class="new">NEW</span></h3>
+        <ul>
+          <li>Relics of Hyrule's enemies wear <b>the remake's models</b>: Keese, Like Like, Lizalfos, Dinolfos, Dodongo, ReDead, Gibdo, Skulltulas, Stalfos, Stalchild, Wolfos, Bubble, Moblin, Armos, Tektites, Iron Knuckle, Poes.</li>
+          <li>They move with <b>their own OoT animations</b>: walk and run timed to their real speed, attacks, hits, blocks, deaths.</li>
+          <li>Fire, Ice, Thunder and Toxic Keese, White and Black Wolfos and the coloured Tektites keep their colours.</li>
+          <li>Their AI, stats and loot stay Relics of Hyrule's.</li>
+          <li>They roam <b>all of Skyrim</b> where they fit: Keese in caves, Lizalfos in marshes, ReDeads in Nordic tombs, Armos with the Dwemer constructs, and a Wolfos may come where a troll would.</li>
+          <li>At night <b>Stalchildren tunnel out of the ground</b> round Link and burrow back at dawn, as in Hyrule Field.</li>
+          <li><b>Glowing eyes</b> that light their surroundings, glowing crystals from the remake's own materials, <b>elemental auras</b> on Fire, Ice, Thunder and Toxic Keese and flaming Bubbles, and <b>Poes</b> floating in a purple haze with their lantern.</li>
         </ul>
       </div>
       <div class="card">
@@ -203,8 +224,11 @@
           <li><b>Skyrim weapons and shields</b> in Link's hands, sheathed on his back as OoT does.</li>
           <li>A two-handed Skyrim weapon gives adult Link the <b>Biggoron Sword</b>'s moves <span class="new">NEW</span></li>
           <li><b>OoT's shield</b> stops arrows and thrown missiles for stamina <span class="new">NEW</span></li>
+          <li><b>OoT's deflect</b>: a block timed right staggers the attacker, and arrows bounce back <span class="new">NEW</span></li>
+          <li><b>LT raises only the shield</b>, as in OoT; with a two-hander it's just Z-targeting <span class="new">NEW</span></li>
+          <li>Link's swings <b>break pots and barrels</b> (Destructible Skyrim); empty ones roll the OoT drop table <span class="new">NEW</span></li>
           <li><b>Z-targeting</b> with <b>Navi</b>, who glows red on the target, plus red lock-on arrows with OoT's white trim. Every aimed tool (bow, slingshot, hookshot, boomerang, magic arrows) goes at the target <span class="new">NEW</span></li>
-          <li><b>OoT bow → Skyrim bow</b>, fired at OoT's aim camera and reticle, with fire, ice and light arrows.</li>
+          <li><b>OoT bow → Skyrim bow</b>, fired at OoT's aim camera and reticle (the right stick turns it), with fire, ice and light arrows.</li>
           <li><b>OoT's magic:</b> Din's Fire, Nayru's Love (the remake's crystal) and Farore's Wind, paid from a magic meter that doesn't refill by itself <span class="new">NEW</span></li>
         </ul>
       </div>
@@ -224,7 +248,9 @@
           <li><b>Megaton Hammer</b>: dust ring, shake, area hit.</li>
           <li><b>Bombs</b> thrown in an arc with a red flash or set down with A, plus <b>bombchus</b> and <b>Deku Nuts</b>.</li>
           <li><b>Iron Boots</b> (walk on lake beds) and <b>Hover Boots</b>.</li>
+          <li><b>Goron and Zora tunics</b> from the menu's Equipment tab, with the Kokiri tunic's cloth physics. Zora: water breathing, frost resistance, no freezing-water chill (Survival Mode), faster swimming. Goron: high fire resistance, burns cut short, no stagger from fire. Adult only, as in OoT <span class="new">NEW</span></li>
           <li>The remake's item models in Link's hands.</li>
+          <li><b>Lens of Truth</b> on d-pad up: the remake's goggles and Lens look. It shows invisible enemies as they are and points out secret <b>vampires</b> and <b>werewolves</b> <span class="new">NEW</span></li>
         </ul>
       </div>
       <div class="card">
@@ -244,8 +270,18 @@
           <li>Zelda's Lullaby calms enemies, Epona's Song calls <b>Epona</b>, Saria's Song casts Clairvoyance, the <b>Sun Song</b> races Skyrim's clock while the camera pans to the sky, the Song of Time switches age, the Song of Storms brings thunder rain, and the <b>six warp songs</b> each take Link to a Skyrim location.</li>
           <li><b>Navi's hints</b> (d-pad right): "Hey! Listen!" and a hint for where you are or the quest you're tracking, stage by stage, from editable hint files any mod can extend <span class="new">NEW</span></li>
           <li><b>Navi's comments</b> in the remake's speech balloon when things happen (a new place, a fight, low health, nightfall, weather), without stopping play <span class="new">NEW</span></li>
-          <li><b>Navi is a light source</b>, glowing and lighting the world around her <span class="new">NEW</span></li>
+          <li><b>Navi is a light source</b>, drawn the way the remake draws its fairies, with a fairy dust trail <span class="new">NEW</span></li>
+          <li>Navi <b>hovers over the NPC Link talks to</b> (and anyone in talking range), glowing green, and bobs in place when he stands still <span class="new">NEW</span></li>
           <li><b>Business Scrub shop</b>: use a Deku Seed and a scrub rises out of the ground to sell refills for Skyrim gold, with the remake's own lines.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>Zelda music and sounds <span class="new">NEW</span></h3>
+        <ul>
+          <li><b>Skyrim's music becomes Zelda's</b>: the remake's own tracks, plus Breath of the Wild and Tears of the Kingdom if you have the soundtracks.</li>
+          <li>Each track where it fits: <b>Hyrule Field</b> in the wilds, the <b>Lost Woods</b> in forests, <b>Gerudo</b> in the Reach, <b>village themes</b> in towns by day and night, <b>shrines and temples</b> in dungeons.</li>
+          <li><b>Field and boss battles</b> in fights (the Gleeok for dragons), the <b>secret chime</b> for places found, <b>Heart Container</b> fanfares for level ups.</li>
+          <li>The remake's <b>UI sounds</b> on Skyrim's menus and the bridge's own, rupees for gold, and OoT's <b>low-health beep</b>.</li>
         </ul>
       </div>
       <div class="card">
@@ -262,6 +298,7 @@
         <ul>
           <li>Hearts, magic jars, rupees and ammo from <b>defeated enemies</b>, <b>cut grass</b> and <b>broken things</b> (with Destructible Skyrim).</li>
           <li>Weighted by what Link needs: no hearts at full health, no magic with a full meter.</li>
+          <li>Business Scrub seeds as a rare drop <span class="new">NEW</span></li>
           <li>Different drop tables for adult and child Link.</li>
         </ul>
       </div>
@@ -270,7 +307,8 @@
         <ul>
           <li><b>The remake's HUD</b>, from its own art: hearts and the segmented magic bar, the d-pad (Lens, ocarina, Navi icon, boots), the RT item box with its count, an X box with your Skyrim weapon's icon, the A action bar, rupees.</li>
           <li><b>OoT hearts</b> replace Skyrim's health bar, optionally from a Longshot heart mod, with Double Defense's gold rim.</li>
-          <li><b>Stamina wheel</b> (BotW / TotK / Skyward Sword style) beside Link instead of Skyrim's stamina bar.</li>
+          <li><b>Map tab</b>: Skyrim, Solstheim and the DLC worlds redrawn in the remake's tapestry style, towns and found places named when zoomed in <span class="new">NEW</span></li>
+          <li><b>Stamina wheel</b> (BotW / TotK / Skyward Sword style) beside Link, off by default (Settings tab).</li>
           <li><b>Epona's carrot gauge</b> while riding.</li>
           <li><b>The remake's Items screen</b> (hold Back), read live from OoT's save data: its cell shapes on carved wood, gold for the RT item, the big picture with the remake's description, and Skyrim <b>potions</b>.</li>
           <li><b>Shouts</b> and <b>Powers</b> tabs (LB/RB) put a Skyrim shout or power on RT.</li>
@@ -278,6 +316,27 @@
           <li><b>OoT dialogue window</b> over Skyrim's conversations, in the remake's fonts, and its text window for item gets.</li>
           <li><b>Navi's speech balloon</b> and hint window.</li>
           <li><b>Compass bar</b> restyled like the remake.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>Relics of Hyrule <span class="new">NEW</span></h3>
+        <ul>
+          <li><b>The remake's models in its items</b>, from your game files: the Master Sword in every state, the Kokiri Sword, Biggoron's Sword, hammer, Hookshot, Longshot, shields, masks and more, each with its sheath.</li>
+          <li><b>The Master Sword</b> glows like BotW's, leaves cyan swing trails, deals ×1.5 to undead, daedra, dragons and vampires, and banishes weaker daedra.</li>
+          <li><b>The Mirror Shield</b> stops spells and dragon breath from the front; a timed block sends them back.</li>
+          <li>The remake's <b>Fairy Bow</b>, <b>Dark Link</b> colours on the corrupt Master Swords, and a new <b>Phantom Sword</b>.</li>
+          <li>Ocarina songs cast Relics of Hyrule's own song effects, per song.</li>
+          <li>OoT's enemies take over its creatures (gallery below).</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="dot"></span>Works with other mods <span class="new">NEW</span></h3>
+        <ul>
+          <li><b>FreeClimb</b>: BotW-style climbing while following, with the remake's own wall-climb clips.</li>
+          <li><b>SkyParkour</b>, <b>Skyrim's Paraglider</b>, <b>Better Jumping NG</b>: hold jump to glide; the mantle learned their ledge rules and a vault.</li>
+          <li><b>Fluid Motion</b> (navmesh as a second ground source) and <b>EVG Animated Traversal</b>.</li>
+          <li><b>Outfit Recognition Framework</b>: NPCs comment on Link's look, plus the bridge's own remarks, many for <b>child Link</b>; optional xVASynth voices.</li>
+          <li><b>Detailed MiniMap</b> restyled as the remake's minimap; <b>SKSE Menu Framework</b> takes the pad while open.</li>
         </ul>
       </div>
       <div class="card">
@@ -290,6 +349,93 @@
           <li><b>OoTBridge Equip</b> (experimental, HSML): OoT's own equip routine, so a Skyrim two-hander puts the Biggoron Sword in OoT Link's hands <span class="new">NEW</span></li>
         </ul>
       </div>
+    </div>
+  </div>
+</section>
+
+<section id="motion">
+  <div class="wrap">
+    <h2>Link in motion</h2>
+    <p class="sub">A few of the clips the bridge plays on Link's model in Skyrim, rendered from the bridge's own clip file
+      (software renders, not in-game captures).</p>
+    <div class="gallery">
+      <figure><img src="img/link_cloth.webp" alt="Animation: Link runs, turns and swings the Biggoron Sword while his cap, hair and tunic swing with the cloth physics" loading="lazy" style="max-width:420px;margin:0 auto">
+        <figcaption><b>Cloth and hair physics</b>: the plugin's solver, driven by the remake's own Havok Cloth setup, on a run, a turn and two Biggoron swings.</figcaption></figure>
+    </div>
+    <div class="gallery three">
+      <figure><img src="img/link_mantle.webp" alt="Animation: Ledge mantle with OoT's climb clip" loading="lazy">
+        <figcaption>Ledge mantle with OoT's climb clip</figcaption></figure>
+      <figure><img src="img/link_wallclimb.webp" alt="Animation: Wall climbing (with FreeClimb), the remake's own clips" loading="lazy">
+        <figcaption>Wall climbing (with FreeClimb), the remake's own clips</figcaption></figure>
+      <figure><img src="img/link_attack_hitbox.webp" alt="Animation: Link swings the Biggoron Sword; the red hit area in front of him lights up while the hitbox is live" loading="lazy">
+        <figcaption>The Biggoron Sword with a Skyrim two-hander, and the bridge's melee hit area (red while the hitbox is live)</figcaption></figure>
+      <figure><img src="img/link_itemget.webp" alt="Animation: OoT's item get, held overhead" loading="lazy">
+        <figcaption>OoT's item get, held overhead</figcaption></figure>
+      <figure><img src="img/link_boomerang.webp" alt="Animation: Young Link's boomerang throw" loading="lazy">
+        <figcaption>Young Link's boomerang throw</figcaption></figure>
+      <figure><img src="img/link_dekustick.webp" alt="Animation: Young Link's Deku Stick slam" loading="lazy">
+        <figcaption>Young Link's Deku Stick slam</figcaption></figure>
+      <figure><img src="img/navi_flying.webp" alt="Animation: Navi flies around, glowing, leaving a trail of fairy dust" loading="lazy">
+        <figcaption>Navi in flight: her own clip, her glow and her fairy dust trail</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="creatures">
+  <div class="wrap">
+    <h2>OoT's creatures in Skyrim</h2>
+    <p class="sub">The remake's enemies, built by the asset build from your own game files and dressed onto Relics of
+      Hyrule's creatures. Software renders of the exported models (not in-game captures).</p>
+    <div class="gallery">
+      <figure><img src="img/oot_enemies.jpg" alt="The remake's enemies in their idle poses: Keese, Like Like, Lizalfos, Dinolfos, Dodongo, ReDead, Gibdo, Skulltula, Gold Skulltula, Gohma Larva, Stalfos, Stalchild, Wolfos, Bubble, Moblin, Armos, Tektites, Iron Knuckle, Poe and Big Poe" loading="lazy">
+        <figcaption>Keese, Like Like, Lizalfos, Dinolfos, Dodongo, ReDead, Gibdo, Skulltulas, Gohma Larva, Stalfos, Stalchild, Wolfos, Bubble, Moblin, Armos, Tektites, Iron Knuckle and the Poes, each in its own idle clip.</figcaption></figure>
+      <figure><img src="img/oot_enemy_variants.jpg" alt="Colour variants: Fire, Ice, Thunder and Toxic Keese, white Skulltulas, White and Black Wolfos, and the coloured Tektites" loading="lazy">
+        <figcaption>Their variants keep their colours: Fire, Ice, Thunder and Toxic Keese, White and Black Wolfos, and every Tektite.</figcaption></figure>
+    </div>
+    <h3 style="margin:34px 0 0">Their own OoT animations</h3>
+    <p class="sub" style="margin:6px 0 0">Idle, walk and attack, as the plugin plays them on Skyrim's creatures.</p>
+    <div class="gallery three">
+      <figure><img src="img/anim_lizalfos.webp" alt="Animation: the Lizalfos idling, walking and attacking" loading="lazy">
+        <figcaption>Lizalfos</figcaption></figure>
+      <figure><img src="img/anim_wolfos.webp" alt="Animation: the Wolfos idling, walking and attacking" loading="lazy">
+        <figcaption>Wolfos</figcaption></figure>
+      <figure><img src="img/anim_stalfos.webp" alt="Animation: the Stalfos idling, walking and attacking" loading="lazy">
+        <figcaption>Stalfos</figcaption></figure>
+      <figure><img src="img/anim_ironknuckle.webp" alt="Animation: the Iron Knuckle idling, walking and attacking" loading="lazy">
+        <figcaption>Iron Knuckle</figcaption></figure>
+      <figure><img src="img/anim_keese.webp" alt="Animation: the Keese idling, walking and attacking" loading="lazy">
+        <figcaption>Keese</figcaption></figure>
+      <figure><img src="img/anim_poe.webp" alt="Animation: the Poe idling, walking and attacking" loading="lazy">
+        <figcaption>Poe</figcaption></figure>
+    </div>
+    <div class="gallery two">
+      <figure><img src="img/stalchild_tunnel.webp" alt="Animation: a Stalchild tunnels up out of the ground, stands, and burrows back down" loading="lazy">
+        <figcaption>At night Stalchildren tunnel up round Link and burrow back at dawn, as in Hyrule Field.</figcaption></figure>
+      <figure><img src="img/oot_poe.jpg" alt="A Poe by day and by night: a ghostly cloak in a purple haze with glowing cyan eyes" loading="lazy">
+        <figcaption>Poes float in a purple haze with glowing eyes that light their surroundings.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="models">
+  <div class="wrap">
+    <h2>Models made for the bridge</h2>
+    <p class="sub">Swords, a bow and a horse the bridge builds or makes for Skyrim. Software renders (not in-game captures).</p>
+    <div class="gallery">
+      <figure><img src="img/phantom_sword.jpg" alt="The Phantom Sword and its scabbard, beside the Master Sword for scale" loading="lazy">
+        <figcaption><b>Phantom Sword</b> for Relics of Hyrule, modelled from scratch (procedural geometry and painted textures, no game data), shown beside the Master Sword for scale.</figcaption></figure>
+    </div>
+    <div class="gallery two">
+      <figure><img src="img/master_sword.jpg" alt="The Master Sword plain, glowing, and mid-swing with its cyan trail" loading="lazy">
+        <figcaption><b>Master Sword</b>: the remake's model, BotW's glow while its power is up, and cyan swing trails.</figcaption></figure>
+      <figure><img src="img/master_sword_trail.webp" alt="Animation: the glowing Master Sword swings back and forth, leaving a cyan trail" loading="lazy">
+        <figcaption><b>Master Sword swing trail</b>, animated.</figcaption></figure>
+      <figure><img src="img/dark_master_sword.jpg" alt="The corrupt Master Sword in Dark Link's black, red and silver" loading="lazy">
+        <figcaption><b>Corrupt Master Swords</b> recoloured in Dark Link's palette, sword and scabbard.</figcaption></figure>
+      <figure><img src="img/fairy_bow.jpg" alt="The Fairy Bow at rest and drawn" loading="lazy">
+        <figcaption><b>Fairy Bow</b>: the remake's bow rigged as a Skyrim bow, its string pulled by Skyrim's rig.</figcaption></figure>
+      <figure><img src="img/epona.jpg" alt="Epona from the front and back, with her saddle and white mane" loading="lazy">
+        <figcaption><b>Epona</b>: the remake's model on her own skeleton, with cloth physics for her mane, tail and saddle flaps.</figcaption></figure>
     </div>
   </div>
 </section>

@@ -10,6 +10,11 @@
 // Sprites: textures\oot\items\icons.dds + text.dds, SKSE\Plugins\OoTBridgeItemMenu.txt (tools/make_item_menu.py).
 // ootbridge/items.h is included at the top of plugin.cpp (outside the anonymous namespace).
 
+namespace settingstab {  // src/settings_tab.inl: the Settings tab (bridge settings, saved to the INI; 2026-11-29)
+void Tick(int dx, int dy, bool select);
+void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H);
+}  // namespace settingstab
+
 namespace thuum {  // src/thuum_menu.inl: the Thu'um page (Skyrim shouts and powers on RT)
 void Refresh(RE::PlayerCharacter* p, bool shouts);
 void Tick(RE::PlayerCharacter* p, int dx, int dy, bool select);
@@ -33,6 +38,15 @@ int QuickIndexOf(const ootbridge::ItemsBlock& snap, int cell);
 namespace itemmenu {
 void DrawItemsPage(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H);
 void DrawQuick(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H);  // src/menu_ui.inl
+void DrawEquipment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H);  // src/menu_ui.inl
+}
+namespace menumap {  // src/map_ui.inl: the Map tab
+void Track(RE::PlayerCharacter* p);
+void Open(RE::PlayerCharacter* p);
+void Tick(int dx, int dy, float lx, float ly, float ry, bool locate, long long nowNs);
+void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H);
+}
+namespace itemmenu {
 }
 
 namespace itemmenu {
@@ -139,6 +153,7 @@ void DrinkPotion(RE::PlayerCharacter* p) {
 ootbridge::ItemsBlock* g_items = nullptr;
 bool g_itemsHasSongLock = false;  // the mapping reaches the song lock fields (a reader from 2026-11-28 on)
 bool g_itemsHasDpad = false;      // ...and the unlimited / boots / shortcut fields
+bool g_itemsHasTunics = false;    // ...and Link's tunic (a reader from 2026-11-29 on)
 
 ootbridge::ItemsBlock* MapItems() {
     if (g_items) return g_items;
@@ -150,7 +165,11 @@ ootbridge::ItemsBlock* MapItems() {
     if (!h) return nullptr;
     // an older reader's block is shorter (the fields appended on 2026-11-28 missing): the longest view that maps
     void* view = ::MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ootbridge::ItemsBlock));
-    g_itemsHasDpad = g_itemsHasSongLock = view != nullptr;
+    g_itemsHasTunics = g_itemsHasDpad = g_itemsHasSongLock = view != nullptr;
+    if (!view) {
+        view = ::MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, offsetof(ootbridge::ItemsBlock, tunicsValid));
+        g_itemsHasDpad = g_itemsHasSongLock = view != nullptr;
+    }
     if (!view) {
         view = ::MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, offsetof(ootbridge::ItemsBlock, shortcut1));
         g_itemsHasSongLock = view != nullptr;
@@ -177,17 +196,41 @@ ootbridge::ItemsBlock* MapItems() {
 }
 
 // Consistent copy of the reader's part (seqlock); false if it is being written all the time or not valid.
+// A read that meets the reader mid-write gets the last good copy if it is under 1.5 s old (2026-11-30: the quick select
+// flickered - menu_ui skips drawing on a failed read - and the RT item read "none" now and then, dropping the slingshot's
+// aim view). Main and render threads both read: the copy is behind a lock.
+std::mutex g_snapMutex;
+ootbridge::ItemsBlock g_snapGood{};
+std::chrono::steady_clock::time_point g_snapGoodAt{};
+std::atomic<int> g_snapFallbacks{0};
 bool Snapshot(ootbridge::ItemsBlock& out) {
     auto* b = g_items;
     if (!b) return false;
-    for (int attempt = 0; attempt < 8; ++attempt) {
+    constexpr std::size_t kLen = offsetof(ootbridge::ItemsBlock, requestSeq);
+    for (int attempt = 0; attempt < 64; ++attempt) {
         const auto before = b->seq.load(std::memory_order_acquire);
-        if (before & 1u) continue;
-        std::memcpy(static_cast<void*>(&out), static_cast<const void*>(b), offsetof(ootbridge::ItemsBlock, requestSeq));
+        if (before & 1u) {
+            YieldProcessor();
+            continue;
+        }
+        std::memcpy(static_cast<void*>(&out), static_cast<const void*>(b), kLen);
         std::atomic_thread_fence(std::memory_order_acquire);
-        if (b->seq.load(std::memory_order_relaxed) == before) return out.valid != 0;
+        if (b->seq.load(std::memory_order_relaxed) == before) {
+            if (out.valid != 0) {
+                std::lock_guard lock(g_snapMutex);
+                std::memcpy(static_cast<void*>(&g_snapGood), static_cast<const void*>(&out), kLen);
+                g_snapGoodAt = std::chrono::steady_clock::now();
+            }
+            return out.valid != 0;
+        }
     }
-    return false;
+    std::lock_guard lock(g_snapMutex);
+    if (g_snapGoodAt.time_since_epoch().count() == 0 ||
+        std::chrono::steady_clock::now() - g_snapGoodAt > std::chrono::milliseconds(1500))
+        return false;
+    std::memcpy(static_cast<void*>(&out), static_cast<const void*>(&g_snapGood), kLen);
+    ++g_snapFallbacks;
+    return true;
 }
 
 // ---- state shared between the input sink, the main thread and the render thread ----
@@ -201,10 +244,40 @@ std::atomic<int> navX{0}, navY{0};       // d-pad steps not handled yet
 std::atomic<int> selects{0}, closes{0};
 // 0 OoT's items, 1 Skyrim's shouts, 2 its powers (user, 2026-11-29: "add more pages to our custom ui menu for
 // powers"); LB goes back a tab, RB on, round and round
-constexpr int kTabs = 3;
+// 2026-11-29 (later): an Equipment tab first, as the remake's menu (Equipment | Items | Shouts | Powers): the boots,
+// "only equipabble from the back menu", choosing the pair OoT's d-pad down puts on. page is the tab's place.
+// 2026-11-29 (later still): a Settings tab last (user: "add a new menu tab to the custom menu we added with the back
+// button" for the bridge's settings; src/settings_tab.inl).
+// 2026-11-30: a Map tab first (user: "redesign skyrims map in OOT style and add it to a menu tab"; src/map_ui.inl).
+constexpr int kTabs = 6;
+constexpr int kTabMap = 0, kTabEquipment = 1, kTabItems = 2, kTabShouts = 3, kTabPowers = 4, kTabSettings = 5;
+bool ThuumTab(int p) { return p == kTabShouts || p == kTabPowers; }
+constexpr const char* kBootValues[2] = {"HeavyBoot", "HoverBoot"};
+std::atomic<int> equipCursor{0};
+std::atomic<int> g_bootWanted{0};  // the pair just chosen here (1 Iron, 2 Hover) until the reader's EquipBoot says so
+// The tunics (2026-11-29: "add them to the boots tab"): a second row under the boots. equipCursor 0-1 boots, 2-4 the
+// Kokiri / Goron / Zora tunic. Choosing one asks the reader to put it on in OoT (PlayerStatus.EquipArmor); Link's model
+// and the tunic's ability follow the reader's answer (src/tunics.inl). Adult only.
+constexpr int kEquipCells = 5, kTunicCell0 = 2;
+constexpr const char* kTunicValues[3] = {"Normal", "Goron", "Zora"};
+constexpr const char* kTunicIcons[3] = {"Armor_Adult_Normal", "Armor_Adult_Goron", "Armor_Adult_Zora"};
+constexpr const char* kTunicNames[3] = {"Kokiri Tunic", "Goron Tunic", "Zora Tunic"};
+std::atomic<int> g_tunicWanted{-1};  // chosen here, until the reader's tunic says so (or 4 s pass)
+std::atomic<long long> g_tunicWantedNs{0};
+// A reader that doesn't publish tunics (started before 2026-11-29 ~18:40; its block is shorter, but a longer view still
+// maps - views are whole pages - and reads zeros: tunicsValid 0): every tunic offered, the one chosen here worn on the
+// Skyrim side only (model, abilities) until a newer reader says what OoT Link wears (user, 2026-11-29: "the tunics do
+// not have icons in the menu and when i select them nothing happens" - an older reader was still running)
+std::atomic<int> g_localTunic{0};
+bool TunicsKnown();        // below
+bool RequestTunic(int k);  // below
+int WornTunic();           // below
+bool TunicOwned(int k);    // below
 std::atomic<int> page{0};
 std::atomic<int> pageFlips{0};  // tab steps not handled yet (signed)
 std::atomic<float> stickX{0.0f}, stickY{0.0f};
+std::atomic<float> rstickY{0.0f};  // the right stick: the Map tab's zoom
+std::atomic<int> locates{0};       // X: the Map tab's "Current Location"
 // The RB quick select (user, 2026-11-29, through the "Passthrough method attempt" session: "can you make an RB menu for
 // skyrim like in OOT so it works better", "whatever gear item is selected in the skyrim side should be auto equipped
 // on the oot side"): the remake's ShortCut carousel. RB pressed while following opens it, the left stick / d-pad
@@ -227,6 +300,8 @@ bool OnInput(RE::InputEvent* e) {
         if (t->IsLeft()) {
             stickX = t->xValue;
             stickY = t->yValue;
+        } else if (t->IsRight()) {
+            rstickY = t->yValue;
         }
         return true;
     }
@@ -286,6 +361,7 @@ bool OnInput(RE::InputEvent* e) {
             case 0x8: ++navX; break;     // right
             case 0x1000: ++selects; break;  // A
             case 0x2000: ++closes; break;   // B
+            case 0x4000: ++locates; break;  // X (the Map tab: back to where Link is)
             case 0x100: --pageFlips; break; // LB: the tab before
             case 0x200: ++pageFlips; break; // RB: the next tab
             default: break;
@@ -330,6 +406,8 @@ void RequestEmptyRt(const char* why) {
     b->requestSeq.store(seq, std::memory_order_release);
     g_pending = {seq, Clock::now(), std::string("Empty (") + why + " on Skyrim's RT)"};
 }
+
+bool RequestBoot(const char* value);  // below: the boots d-pad down puts on
 
 // Put the item in a cell on RT (OoT's item button, the reader's request; potions and the scrub seed Skyrim-side).
 // Shared by the grid and the quick select. Returns 0 nothing there, 1 refused (notice set), 2 chosen, 3 already on
@@ -486,6 +564,9 @@ struct MenuTime {
     bool froze = false;      // we set freezeTime (it wasn't set already)
     float savedMult = 1.0f;  // the time multiplier before the slowdown
 } g_menuTime;
+// The Settings tab's MenuPause choice (src/settings_tab.inl): taken over only once no menu holds Skyrim's time, since
+// UpdateMenuTime undoes the pause / slowdown by the mode it started with. -1 = nothing waiting.
+std::atomic<int> g_menuPauseUi{-1};
 
 void ReadMenuTimeIni() {
     g_menuTime.read = true;
@@ -512,14 +593,24 @@ void ReadMenuTimeIni() {
 // Main thread, every tick.
 void UpdateMenuTime() {
     if (!g_menuTime.read) ReadMenuTimeIni();
+    if (const int ui = g_menuPauseUi.load(); ui >= 0 && !g_menuTime.active) {
+        g_menuTime.mode = ui;
+        g_menuPauseUi = -1;
+        spdlog::info("item menu: Skyrim's time in bridge menus now {}", ui == 1 ? "paused" : ui == 2 ? "slowed" : "running");
+    }
     const bool want = (open.load() || quickOpen.load()) && g_menuTime.mode != 0;
     auto* main = RE::Main::GetSingleton();
     auto* timer = RE::BSTimer::GetSingleton();
     if (want && !g_menuTime.active) {
         g_menuTime.active = true;
         if (g_menuTime.mode == 1 && main) {
-            g_menuTime.froze = !main->GetRuntimeData().freezeTime;
-            main->GetRuntimeData().freezeTime = true;
+            // Skyrim's own menu pause (2026-11-30: "screen is flickering when selecting item in quick menu and ive
+            // noticed that the game isnt actually pausing" - Main::freezeTime, used before, didn't stop the world)
+            if (auto* ui = RE::UI::GetSingleton(); ui && g_bridgePauseHeld == 0) {
+                ++ui->numPausesGame;
+                g_bridgePauseHeld = 1;
+            }
+            g_menuTime.froze = true;
             spdlog::info("item menu: Skyrim paused");
         } else if (g_menuTime.mode == 2 && timer) {
             g_menuTime.savedMult = RE::BSTimer::QGlobalTimeMultiplier();
@@ -529,7 +620,8 @@ void UpdateMenuTime() {
     } else if (!want && g_menuTime.active) {
         g_menuTime.active = false;
         if (g_menuTime.mode == 1 && main && g_menuTime.froze) {
-            main->GetRuntimeData().freezeTime = false;
+            if (auto* ui = RE::UI::GetSingleton(); ui && g_bridgePauseHeld != 0 && ui->numPausesGame > 0) --ui->numPausesGame;
+            g_bridgePauseHeld = 0;
             spdlog::info("item menu: Skyrim resumed");
         } else if (g_menuTime.mode == 2 && timer) {
             timer->SetGlobalTimeMultiplier(g_menuTime.savedMult > 0.0f ? g_menuTime.savedMult : 1.0f, true);
@@ -541,11 +633,20 @@ void UpdateMenuTime() {
 
 void Tick(RE::PlayerCharacter* player, bool loaded) {
     UpdateMenuTime();  // pause / slow Skyrim while a bridge menu is up (state as of the last tick)
+    menumap::Track(player);  // the last place Link stood on a map (the Map tab shows it indoors)
     if (g_engaged && loaded) RefreshPotions(player);
     auto* b = MapItems();
     ootbridge::ItemsBlock snap{};
-    const bool have = b && Snapshot(snap);
+    const bool have = b && Snapshot(snap);  // (a frame mid-write gets the last good copy: Snapshot)
     const long long now = NowNsI();
+    {
+        static long long logged = 0;
+        if (now - logged > 30000000000LL && g_snapFallbacks.load() > 0) {
+            logged = now;
+            spdlog::info("item menu: {} reads met the reader mid-write in the last 30 s (the last good copy stood in)",
+                         g_snapFallbacks.exchange(0));
+        }
+    }
     QuickTick(player, loaded, b, snap, have, now);  // the RB quick select
 
     // Hold Back -> open
@@ -569,7 +670,7 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
             int c = menuui::CellOf(snap, g_rtScrubSeed ? "ScrubBusinessSeed" : snap.rtValue, g_rtPotion.load());
             cursor = std::max(0, c);
             navX = navY = selects = closes = pageFlips = 0;
-            page = 0;
+            page = kTabItems;  // opens on the Items tab
             notice = 0;
             open = true;
             g_overlayWanted = true;
@@ -588,7 +689,17 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
     }
     if (const int flips = pageFlips.exchange(0); flips % kTabs) {
         page = ((page.load() + flips) % kTabs + kTabs) % kTabs;
-        if (page.load() >= 1) thuum::Refresh(player, page.load() == 1);  // the shouts' or the powers' list
+        if (ThuumTab(page.load())) thuum::Refresh(player, page.load() == kTabShouts);  // the shouts' or powers' list
+        if (page.load() == kTabMap) {
+            menumap::Open(player);  // the map of where Link is, the places found
+            locates = 0;
+        }
+    }
+    if (page.load() == kTabMap) {  // the map moves with the sticks themselves (no step repeat)
+        menumap::Tick(navX.exchange(0), navY.exchange(0), stickX.load(), stickY.load(), rstickY.load(),
+                      locates.exchange(0) > 0, now);
+        selects = 0;
+        return;
     }
     // d-pad steps, then the stick with OoT-like repeat (first step at once, then after 0.35 s every 0.12 s)
     int dx = navX.exchange(0), dy = navY.exchange(0);
@@ -612,7 +723,62 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
             nextNs = now + 120000000LL;
         }
     }
-    if (page.load() >= 1) {
+    if (page.load() == kTabEquipment) {
+        int c = std::clamp(equipCursor.load(), 0, kEquipCells - 1);
+        if (dy) {  // two rows: the boots (0-1) over the tunics (2-4), the column kept as far as it goes
+            const int row = c >= kTunicCell0 ? 1 : 0, col = row ? c - kTunicCell0 : c;
+            c = std::clamp(row + dy, 0, 1) ? kTunicCell0 + std::min(col, 2) : std::min(col, 1);
+        }
+        if (dx) c = c >= kTunicCell0 ? kTunicCell0 + std::clamp(c - kTunicCell0 + dx, 0, 2) : std::clamp(c + dx, 0, 1);
+        equipCursor = c;
+        if (c >= kTunicCell0 && selects.exchange(0) > 0) {
+            const int k = c - kTunicCell0;
+            if (g_linkChild) {  // the Goron and Zora tunics are adult-only, as in OoT (user, 2026-11-29)
+                notice = 2;
+                noticeUntilNs = now + 1500000000LL;
+            } else if (!TunicOwned(k)) {
+                notice = 3;
+                noticeUntilNs = now + 1500000000LL;
+            } else if (k == WornTunic()) {
+                Close("tunic already worn");
+                return;
+            } else if (!TunicsKnown()) {
+                g_localTunic = k;
+                spdlog::info("item menu: the {} tunic, on the Skyrim side only (the reader doesn't publish tunics: restart "
+                             "it so OoT Link changes too)", kTunicValues[k]);
+                Close("tunic chosen");
+                return;
+            } else if (RequestTunic(k)) {
+                Close("tunic chosen");
+                return;
+            }
+            return;
+        }
+        if (selects.exchange(0) > 0) {
+            const int k = std::clamp(equipCursor.load(), 0, 1);
+            const ootbridge::ItemSlot* slot = nullptr;
+            for (std::uint32_t i = 0; i < std::min<std::uint32_t>(snap.slotCount, ootbridge::kMaxItemSlots); ++i) {
+                if (std::strcmp(snap.slots[i].value, kBootValues[k]) == 0) slot = &snap.slots[i];
+            }
+            if (!slot || !slot->owned) {
+                notice = 3;
+                noticeUntilNs = now + 1500000000LL;
+            } else if (!slot->usable) {
+                notice = slot->ageBlocked == 2 ? 2 : 1;
+                noticeUntilNs = now + 1500000000LL;
+            } else if (RequestBoot(kBootValues[k])) {
+                g_bootWanted = k + 1;
+                Close("boots chosen");
+                return;
+            }
+        }
+        return;
+    }
+    if (page.load() == kTabSettings) {
+        settingstab::Tick(dx, dy, selects.exchange(0) > 0);
+        return;
+    }
+    if (ThuumTab(page.load())) {
         thuum::Tick(player, dx, dy, selects.exchange(0) > 0);
         return;
     }
@@ -718,8 +884,94 @@ int Ocarina() {
 // The boots OoT's d-pad down puts on (0 none, 1 Iron, 2 Hover); -1 with an older reader or before it knows.
 int DpadBoot() {
     auto* b = g_items;
-    if (!b || !g_itemsHasDpad || !b->valid || !b->shortcutsValid) return -1;
-    return b->equipBoot;
+    const bool known = b && g_itemsHasDpad && b->valid && b->shortcutsValid;
+    if (const int want = g_bootWanted.load()) {  // chosen in the Equipment tab: shown at once, until OoT says so too
+        if (!known || b->equipBoot != want) return want;
+        g_bootWanted = 0;
+    }
+    return known ? b->equipBoot : -1;
+}
+
+// "boot <HeavyBoot|HoverBoot>": the reader writes OoT's PlayerStatus.EquipBoot (the pair d-pad down puts on), not RT.
+bool RequestBoot(const char* value) {
+    auto* b = g_items;
+    if (!b || !value) return false;
+    if (g_add.seq || (g_pending.seq && b->ackSeq.load() != g_pending.seq)) return false;  // one request at a time
+    char req[sizeof(b->requestValue)]{};
+    std::snprintf(req, sizeof(req), "boot %s", value);
+    std::memcpy(b->requestValue, req, sizeof(req));
+    const auto seq = b->requestSeq.load() + 1;
+    b->requestSeq.store(seq, std::memory_order_release);
+    g_pending = {seq, Clock::now(), req};
+    spdlog::info("item menu: {} -> d-pad down (request {})", value, seq);
+    return true;
+}
+
+// ---- the tunics (Equipment tab's second row; src/tunics.inl dresses Link and gives the tunic's ability) ----
+// The tunic Link wears: 0 Kokiri, 1 Goron, 2 Zora. Child Link: always 0 (the reader keeps OoT's child in the Kokiri
+// tunic too). The one just chosen here shows at once, until the reader's tunic agrees (or 4 s without it: refused).
+bool TunicsKnown() {
+    auto* b = g_items;
+    return b && g_itemsHasTunics && b->valid && b->tunicsValid;
+}
+
+int WornTunic() {
+    if (g_linkChild) return 0;
+    auto* b = g_items;
+    const bool known = TunicsKnown();
+    if (!known) return std::clamp(g_localTunic.load(), 0, 2);  // an older reader: the one chosen here
+    if (const int want = g_tunicWanted.load(); want >= 0) {
+        if (known && b->tunic == want) {
+            g_tunicWanted = -1;
+        } else if (NowNsI() - g_tunicWantedNs.load() < 4000000000LL) {
+            return want;
+        } else {
+            g_tunicWanted = -1;
+        }
+    }
+    return known ? std::min<int>(b->tunic, 2) : 0;
+}
+
+// The Kokiri tunic always; the others once OoT's IsGet.Armor_Adult_<kind> says Link found them.
+bool TunicOwned(int k) {
+    if (k == 0) return true;
+    if (k < 0 || k > 2) return false;
+    if (!TunicsKnown()) return true;  // an older reader can't tell: offered
+    return (g_items->tunicsOwned >> (k - 1)) & 1;
+}
+
+// "tunic <Normal|Goron|Zora>": the reader writes OoT's PlayerStatus.EquipArmor and lets OoT take it (pause pulse).
+bool RequestTunic(int k) {
+    auto* b = g_items;
+    if (!b || !g_itemsHasTunics || k < 0 || k > 2 || g_linkChild) return false;
+    if (g_add.seq || (g_pending.seq && b->ackSeq.load() != g_pending.seq)) return false;  // one request at a time
+    char req[sizeof(b->requestValue)]{};
+    std::snprintf(req, sizeof(req), "tunic %s", kTunicValues[k]);
+    std::memcpy(b->requestValue, req, sizeof(req));
+    const auto seq = b->requestSeq.load() + 1;
+    b->requestSeq.store(seq, std::memory_order_release);
+    g_pending = {seq, Clock::now(), req};
+    g_tunicWantedNs = NowNsI();
+    g_tunicWanted = k;
+    spdlog::info("item menu: the {} tunic (request {})", kTunicValues[k], seq);
+    return true;
+}
+
+// "lens <on|off>" (src/lens_truth.inl; user, 2026-11-29: "make sure the lens of truth wont activate in the middle of
+// something like the menus or a dialogue window"): OoT's Lens switched by a d-pad up that reached OoT during a menu or
+// window is put back: the reader presses OoT's d-pad up again until PlayerStatus.IsActiveGlassTruth reads `on`.
+bool RequestLens(bool on) {
+    auto* b = g_items;
+    if (!b) return false;
+    if (g_add.seq || (g_pending.seq && b->ackSeq.load() != g_pending.seq)) return false;  // one request at a time
+    char req[sizeof(b->requestValue)]{};
+    std::snprintf(req, sizeof(req), "lens %s", on ? "on" : "off");
+    std::memcpy(b->requestValue, req, sizeof(req));
+    const auto seq = b->requestSeq.load() + 1;
+    b->requestSeq.store(seq, std::memory_order_release);
+    g_pending = {seq, Clock::now(), req};
+    spdlog::info("item menu: OoT's Lens back {} (request {})", on ? "on" : "off", seq);
+    return true;
 }
 
 bool OoTSong(std::uint8_t& seq, int& song, bool& lockOn) {
@@ -743,7 +995,10 @@ void CheckAck() {
             g_rtJustPut = g_pending.value;
             g_rtJustPutAt = Clock::now();
         }
-        if (r != 1) {
+        if (r != 1 && g_pending.value.rfind("tunic ", 0) == 0) g_tunicWanted = -1;  // Link keeps the tunic he had
+        if (r != 1 && g_pending.value.rfind("lens ", 0) == 0) {
+            spdlog::info("item menu: the reader couldn't put OoT's Lens back ({})", g_pending.value);  // lens_truth.inl copes
+        } else if (r != 1) {
             RE::SendHUDMessage::ShowHUDMessage(r == 0 ? "OoT Bridge: OoT refused that item"
                                                       : "OoT Bridge: couldn't switch OoT's item (HOS_CONTROL_MEM=rw?)",
                                                nullptr, false);
@@ -844,7 +1099,19 @@ void Draw(DirectX::SpriteBatch& batch, ID3D11Device* device, float W, float H) {
         return;
     }
     if (!open.load()) return;
-    if (page.load() >= 1) {
+    if (page.load() == kTabMap) {
+        menumap::Draw(batch, device, W, H);  // src/map_ui.inl
+        return;
+    }
+    if (page.load() == kTabEquipment) {
+        DrawEquipment(batch, device, W, H);  // src/menu_ui.inl
+        return;
+    }
+    if (page.load() == kTabSettings) {
+        settingstab::Draw(batch, device, W, H);  // src/settings_tab.inl
+        return;
+    }
+    if (ThuumTab(page.load())) {
         thuum::Draw(batch, device, W, H);
         return;
     }

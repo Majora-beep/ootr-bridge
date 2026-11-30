@@ -24,6 +24,7 @@ import importlib.util
 import json
 import re
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -76,6 +77,10 @@ MODELS = {
     # in skyrim when i press the dpad button? last time it wasnt")
     "ocarina_fairy": "Item_Ocarina_Fairy.Item_Ocarina_Fairy",
     "ocarina_time": "Item_Ocarina_Time.Item_Ocarina_Time",
+    # the Lens of Truth, worn as goggles while it is on (user, 2026-11-29: "when hitting up on the dpad to activate the
+    # lens the model should appear on link on the skyrim side"); the remake has one per age
+    "glasstruth_adult": "Armor_Adult_GlassTruth.Armor_Adult_GlassTruth",
+    "glasstruth_child": "Armor_Child_GlassTruth.Armor_Child_GlassTruth",
 }
 SHADER_FILES = ["ExternalBinaryString.bfres"]
 
@@ -137,9 +142,17 @@ def run_bfres2dae(models: list[str]) -> str:
         with open(logf, "w") as fh:
             p = subprocess.Popen([str(exe), str(EXTRACTED), str(EXPORTED), f"Model/{m}.bfres"], cwd=STB,
                                  stdout=fh, stderr=subprocess.STDOUT)
-            try:
-                p.wait(timeout=600)
-            except subprocess.TimeoutExpired:
+            # It often writes everything and then never exits: stop it once its "<model> -> <dae> (N meshes" line is
+            # out (else each model sat out the whole time limit, 10 min apiece).
+            for _ in range(600):
+                try:
+                    p.wait(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    if re.search(r" -> .*\(\d+ meshes", logf.read_text(errors="replace")):
+                        time.sleep(1)   # let it finish writing the textures it reported
+                        break
+            if p.poll() is None:
                 p.kill()   # this process only (its own PID)
                 p.wait()
         log += logf.read_text(errors="replace") + "\n"
@@ -304,6 +317,10 @@ def material_textures(m: dict, mat: str, mode: str) -> dict:
 
 def material_mode(mat: str, m: dict) -> str:
     """opaque / cutout (alpha test) / blend (alpha blend, two-sided) / glow (additive, self-lit)."""
+    if mat == "Mt_LensesSpecular":               # the Lens's glassy sheen: its colour map is the _Emc texture
+        return "glow"
+    if mat == "Mt_Lenses":                       # the Lens's glass, seen through
+        return "blend"
     if mat == "Mt_Boots_TransParent":            # hover boots' wings, outer side: its colour map is the _Emc texture
         return "glow"
     if mat == "Mt_Boots_TransParent_Backside":   # inner side of the wings: albedo with ~25% alpha
@@ -374,6 +391,37 @@ HAND_ITEMS = [
                "+Z, up +Y. LiftPosOffset (0, 0.016, -0.066). Place at the hands' midpoint, upright, nose along Link's "
                "facing."),
 ]
+# Head items: the remake's armor skinned to the head (the Lens of Truth: band on Head_2, its two lenses on Glass_Left /
+# Glass_Right, bones of the armor's own that ride on Head_2). Written as one rigid piece in Head_2's bind frame, like the
+# boot pieces; the lenses' own bones only move in the armor's animation, which the bridge doesn't play.
+HEAD_ITEMS = [
+    dict(name="glasstruth_adult", model="glasstruth_adult", joint="Head_2",
+         notes="Lens of Truth (adult), worn while OoT's Lens is on (PlayerStatus.IsActiveGlassTruth). Rigid piece of the "
+               "skinned Armor_Adult_GlassTruth, vertices moved into joint Head_2's bind frame."),
+    dict(name="glasstruth_child", model="glasstruth_child", joint="Head_2",
+         notes="Lens of Truth (child), as the adult's: Armor_Child_GlassTruth on Head_2."),
+]
+
+
+def head_parts(m: dict, joint: str) -> list:
+    """Every mesh of a head-skinned armor, moved into the joint's bind frame (metres)."""
+    jw = m["joints"][joint]["world"]
+    ib = np.linalg.inv(jw)
+    R = ib[:3, :3] / np.linalg.norm(ib[:3, :3], axis=0)
+    parts = []
+    for gid, g in m["geoms"].items():
+        sk = m["skins"].get(gid)
+        if sk is not None and joint in sk["names"]:
+            err = float(np.abs(sk["inv_bind"][sk["names"].index(joint)] @ jw - np.eye(4)).max())
+            if err > 1e-3:
+                raise SystemExit(f"{m['key']}: inverse bind of {joint} disagrees with the joint tree ({err:.2e})")
+        pos = (ib[:3, :3] @ g["pos"].T).T + ib[:3, 3]
+        nrm = (R @ g["nrm"].T).T
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
+        parts.append(dict(part=g["part"], material=g["material"], pos=pos, nrm=nrm, uv=g["uv"], tris=g["tris"]))
+    return parts
+
+
 BOOT_ITEMS = [
     dict(name="ironboots", model="ironboots", label="Iron Boots"),
     dict(name="hoverboots", model="hoverboots", label="Hover Boots"),
@@ -738,6 +786,18 @@ def main() -> None:
         if it["attach"] == "joint":
             placed.append({"path": path, "joint": it["joint"], "name": it["name"]})
 
+    for it in HEAD_ITEMS:
+        m = models[it["model"]]
+        path = MESH_DIR / f"{it['name']}.nif"
+        shapes = write_nif(path, f"OoT_{it['name']}", head_parts(m, it["joint"]), m)
+        chk = verify_nif(path, shapes)
+        report[it["name"]] = {"nif": str(path.relative_to(ROOT)), "joint": it["joint"], "check": chk, "shapes": shapes}
+        items[it["name"]] = [{"nif": MESH_PREFIX + path.name, "joint": it["joint"], "attach": "joint",
+                              "size_m": chk["size_m"], "notes": it["notes"]}]
+        if it["name"].endswith("_adult"):
+            placed.append({"path": path, "joint": it["joint"], "name": it["name"]})
+        print(f"{path.name}: {chk['verts']} verts, {chk['tris']} tris, size {chk['size_m']} m, joint {it['joint']}")
+
     side_name = {"_L": "left", "_R": "right"}
     what = {"Leg_2": "shaft (shin)", "Ankle": "foot", "Toe": "toe"}
     for it in BOOT_ITEMS:
@@ -774,6 +834,7 @@ def main() -> None:
             preview_piece(ROOT / r["nif"], PREVIEW_DIR / f"{name}.png", f"{name} on {r['joint']}")
         preview_on_link([p for p in placed if p["name"] in ("hammer", "hookshot")]
                         + [p for p in placed if p["name"].startswith("ironboots")], PREVIEW_DIR / "on_link_a.png")
+        preview_on_link([p for p in placed if p["name"] == "glasstruth_adult"], PREVIEW_DIR / "on_link_lens.png")
         preview_on_link([p for p in placed if p["name"] == "longshot"]
                         + [p for p in placed if p["name"].startswith("hoverboots")], PREVIEW_DIR / "on_link_b.png")
         print("previews in", PREVIEW_DIR)

@@ -4,14 +4,14 @@
   - Link's body as the race skin (ARMO + ARMA, body/hands/forearms/feet/calves slots)
   - Link's face, mouth/teeth, eyes, brows, hair (+ lashes as an extra part) as head parts with
     their expression .tri files; these are the race's default head parts
-  Writes a buildLog to X:\OoTLinkSkyrim\work\xedit_build_log.txt
+  Writes a buildLog to xedit_build_log.txt in xEdit's own folder
   Run: SSEEdit.exe -IKnowWhatImDoing -autoexit -script:"...\build_oot_link.pas"
 }
 unit userscript;
 
 const
   PLUGIN_NAME = 'OoTLink.esp';
-  LOGFILE = 'X:\OoTLinkSkyrim\work\xedit_build_log.txt';
+  LOGFILE = 'xedit_build_log.txt';
   MESH = 'oot\link\adult\';
 
 var

@@ -169,7 +169,11 @@ def dds_with_mips(rgba: np.ndarray, path: Path, fmt: str) -> None:
         levels.append(buf.getvalue())
         if min(im.size) <= 4:
             break
-        im = im.resize((max(4, im.width // 2), max(4, im.height // 2)), Image.BOX)
+        # colour and alpha resized apart: Pillow's RGBA resize premultiplies by alpha, and the normal map's alpha is
+        # its specular (near 0), so the mips blew up into white / magenta noise (in game: bands, sparkles)
+        size = (max(4, im.width // 2), max(4, im.height // 2))
+        rgb, alpha = im.convert("RGB").resize(size, Image.BOX), im.getchannel("A").resize(size, Image.BOX)
+        im = Image.merge("RGBA", (*rgb.split(), alpha))
     head = bytearray(levels[0][:128])
     if head[:4] != b"DDS " or head[84:88] != fmt.encode():
         raise SystemExit("unexpected DDS header from Pillow")
@@ -193,7 +197,10 @@ def main() -> None:
     ap.add_argument("--garment-uv", type=int, default=0, help="UV set of the garment AO / normal (= the NIF's UVs)")
     ap.add_argument("--tile-uv", type=int, default=1, help="UV set the tile is repeated on")
     ap.add_argument("--ao-fill", type=float, nargs=5, metavar=("X0", "X1", "Y0", "Y1", "AO"),
-                    help="raise the garment AO to at least AO inside this bind-pose box (metres)")
+                    help="raise the garment AO to at least AO and flatten the garment normal inside this bind-pose box (metres)")
+    ap.add_argument("--smooth-above", type=float, nargs=2, metavar=("Y", "SIGMA"),
+                    help="low-pass the garment AO / normal above bind height Y (metres), SIGMA in pixels at 512")
+    ap.add_argument("--cap-ao-floor", type=float, default=0.0, help="with --smooth-above: lowest garment AO up there")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--mat", required=True, help="output names <mat>_d.dds / <mat>_n.dds")
     a = ap.parse_args()
@@ -220,8 +227,28 @@ def main() -> None:
         dy = np.maximum(np.maximum(y0 - Y, Y - y1), 0)
         w = np.clip(1 - np.hypot(dx, dy) / 0.05, 0, 1) * cov
         g_ao = g_ao * (1 - w) + np.maximum(g_ao, fill) * w
+        fill_w = w
         print(f"  AO filled to >= {fill} in x {x0}..{x1}, y {y0}..{y1} m ({(w > 0.5).mean() * 100:.1f}% of the image)")
     g_n = load(a.src, f"{a.garment}_Nrm", (N, N))
+    if a.smooth_above:
+        # above this bind height (the cap): the garment AO and normal low-passed (blur weighted by coverage, so the
+        # black gutter doesn't bleed in). The Simple Tunic dropped the cap's raised gold embroidery (Mt_Angin_Acs
+        # geometry) but kept its imprint in the stock AO / normal: a ghost emblem of bumps and dark marks. Broad folds
+        # survive the blur, the embroidery's thin relief doesn't.
+        from PIL import ImageFilter
+        y0, sig = a.smooth_above
+        r = sig * N / 512.0
+        def blur(ch):  # 0..1 float through an 8-bit Pillow blur (its GaussianBlur takes no float images)
+            im = Image.fromarray((np.clip(ch, 0, 1) * 255 + 0.5).astype(np.uint8), "L")
+            return np.asarray(im.filter(ImageFilter.GaussianBlur(r))).astype(np.float32) / 255
+        cw = cov.astype(np.float32)
+        den = np.maximum(blur(cw), 1e-4)
+        w = np.clip((xyz[..., 1] - y0) / 0.05, 0, 1) * cov
+        g_ao = g_ao * (1 - w) + np.maximum(blur(g_ao * cw) / den, a.cap_ao_floor) * w  # the emblem's dark AO marks
+        g_n = g_n.copy()
+        for c in (0, 1):
+            g_n[..., c] = g_n[..., c] * (1 - w) + (blur(g_n[..., c] * cw) / den) * w
+        print(f"  cap (y > {y0} m): AO / normal blurred, sigma {sig} px at 512 ({(w > 0.5).mean() * 100:.1f}% of the image)")
     # outside the garment: the plain conversion (stretched tile colour, flat tile normal)
     plain = np.asarray(Image.fromarray((tile_alb * 255).astype(np.uint8)).resize((N, N), Image.LANCZOS)).astype(np.float32) / 255
     alb = np.where(cov[..., None], alb, plain[..., :3])
@@ -230,6 +257,10 @@ def main() -> None:
     rgb = alb * (1 - AO_STRENGTH + AO_STRENGTH * g_ao)[..., None] * (1 - TILE_AO_STRENGTH + TILE_AO_STRENGTH * tao)[..., None]
     dds_with_mips(np.dstack([rgb, np.ones((N, N), np.float32)]), a.out / f"{a.mat}_d.dds", "DXT1")
     gx, gy = g_n[..., 0] * 2 - 1, g_n[..., 1] * 2 - 1
+    if a.ao_fill:
+        # same box: the Simple Tunic ships the stock garment normal, whose torso/skirt area (hidden under the vest in
+        # stock) doesn't fit the mod's UV1 there - its fold ridges showed as horizontal bands; only the weave stays
+        gx, gy = gx * (1 - fill_w), gy * (1 - fill_w)
     gz = np.sqrt(np.clip(1 - gx * gx - gy * gy, 0, 1))
     tx = np.where(cov, txy[..., 0], 0.0)
     ty = np.where(cov, txy[..., 1], 0.0)

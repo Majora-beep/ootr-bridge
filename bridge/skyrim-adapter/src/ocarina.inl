@@ -27,6 +27,11 @@
 // always plays here (the song lock cuts OoT's); our success chime too only with OoTSongSound=1 (OoT rings its own).
 // INI [Ocarina] OoTSongs / OoTSongSound / OoTSongBanner / OcarinaBend.
 
+namespace relicscompat {  // src/relics_compat.inl (included later): Relics of Hyrule's song spells
+void OnSong(RE::PlayerCharacter* player, const std::string& id);
+bool BridgeEffectOff(const std::string& id);  // INI BridgeSongEffectsOff
+}  // namespace relicscompat
+
 namespace ootocarina {
 
 struct Song {
@@ -362,28 +367,31 @@ void SetPhase(Phase p) {
 
 float PhaseT() { return static_cast<float>(NowNs() - s.since) / 1e9f; }
 
-// A correct song, as OoT does it: the success chime at once (the held last note cut), then the whole song played back -
+// A correct song, as OoT does it: the success chime at once (the last note sounding on while held), then the whole song
+// played back -
 // the remake's "Melody_<song>" asset, Ocarina_<song>: the melody again with its accompaniment, a warp song's running
 // on into the warp music - and the effect when that replay is over (Song::replay, measured from the recording by
-// tools/export_ocarina.py; a warp starts with its music). kReplayDelay: the replay starts once the chime has rung
-// (its level is above 10% of its peak for its first 0.7 s); the remake's own gap isn't measured.
+// tools/export_ocarina.py; a warp starts with its music). ReplayDelay(): the replay starts once the chime has rung out
+// - INI [Ocarina] SongReplayDelay, 1.4 s: the chime (SE_Sys_OcarinaWindow_Success00) is above 3% of its peak for its
+// first 1.15 s, plus a little for OoT ringing it a moment after the last note. Was 0.7 s (above 10%), which cut the
+// chime's last note (user, 2026-11-29: "the song is playing slightly before i finish the last note on the chime").
+// The held last note is no longer cut when the song is recognised: it ends on its release, or when the replay starts.
 // The replay always plays here: on OoT's ocarina the song lock swaps OoT's replay (Dm_SY_Ocarina E46) for a silent
 // wait, so OoT only rings its chime (user, 2026-11-29: "the full song playback after completing the chime isnt
 // working" - the replay was tied to OoTSongSound, 0 in the deployed INI). chime: also ring our chime (the Skyrim-side
 // ocarina always; OoT's ocarina with OoTSongSound=1 only, OoT ringing its own).
-constexpr float kReplayDelay = 0.7f;
+float ReplayDelay() { return g_settings.songReplayDelay; }
 void StartSong(int k, bool chime) {
     s.song = k;
     s.songSound = true;
     s.replayStarted = false;
-    NoteOff();
     if (chime) Sound("ui_success", false);
     SetPhase(Phase::kSong);
 }
 
 float EffectAt(const Song& sg) {
     const float replay = sg.replay > 0.0f ? sg.replay : (sg.effect == "warp" ? 4.0f : std::min(sg.seconds, 6.5f) + 0.3f);
-    return kReplayDelay + replay;
+    return ReplayDelay() + replay;
 }
 
 void RestoreTimescale();  // below: the Sun's Song's time-lapse
@@ -509,6 +517,12 @@ void Stagger(RE::Actor* a, float magnitude) {
 // the song's effect; the Sun's Song and the warps go on through their own phases
 void Effect(RE::PlayerCharacter* player, const Song& sg) {
     spdlog::info("ocarina: {} -> {}", sg.id, sg.effect);
+    relicscompat::OnSong(player, sg.id);  // Relics of Hyrule's song of the same name too (src/relics_compat.inl)
+    if (relicscompat::BridgeEffectOff(sg.id)) {  // INI BridgeSongEffectsOff (default: Song of Time, Saria's Song)
+        spdlog::info("ocarina: {}: the bridge's own effect ({}) is off (BridgeSongEffectsOff)", sg.id, sg.effect);
+        SetPhase(Phase::kDone);
+        return;
+    }
     if (sg.effect == "calm") {
         auto* calm = SpellNamed("Calm");
         int n = 0;
@@ -813,8 +827,19 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
             const auto& sg = g_songs[s.song];
             // the chime, then the whole song played back, then its effect (StartSong); warp songs (17-21 s, the
             // replay running on into the warp music) warp as that music starts, the music going on
-            if (!s.replayStarted && PhaseT() >= kReplayDelay) {
+            {  // the last note sounds on until its button comes up (or the replay starts)
+                std::string releases;
+                {
+                    std::lock_guard lock(g_inputMutex);
+                    releases.swap(g_pendingReleases);
+                    g_pendingNotes.clear();
+                }
+                for (char n : releases) NoteRelease(n);
+                NoteBend();
+            }
+            if (!s.replayStarted && PhaseT() >= ReplayDelay()) {
                 s.replayStarted = true;
+                NoteOff();
                 if (s.songSound) {
                     const bool skyrim = Sound(sg.sound, true).IsValid();
                     spdlog::info("ocarina: {} replay {} ({:.1f} s; effect at {:.1f} s{})", sg.id, sg.sound, sg.seconds,

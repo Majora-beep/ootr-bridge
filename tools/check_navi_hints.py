@@ -2,7 +2,9 @@
 and - with --skyrim-data - that every "Plugin.esm|0x......" names a real location / quest / cell / worldspace.
 
     python -I tools/check_navi_hints.py [folder] [--skyrim-data "<Skyrim Special Edition>\\Data"]
-folder: default mod/SKSE/Plugins/OoTBridgeNaviHints. Exit code 1 when something is wrong.
+folder: default mod/SKSE/Plugins/OoTBridgeNaviHints. --plugin-dir <dir> (repeatable): more folders to look for plugins
+in (a mod's own folder under MO2, e.g. Relics of Hyrule's). A file's top-level "requires" (a plugin or a list; the file
+is skipped in game without it) is looked for there too. Exit code 1 when something is wrong.
 """
 from __future__ import annotations
 
@@ -60,11 +62,11 @@ def strings_of(v) -> list[str]:
     return []
 
 
-def plugin_records(data_dir: Path, plugin: str, cache: dict) -> dict[int, bytes]:
+def plugin_records(dirs: list[Path], plugin: str, cache: dict) -> dict[int, bytes]:
     """local form ID -> record type, for the records the plugin defines itself (its own master index)."""
     if plugin.lower() in cache:
         return cache[plugin.lower()]
-    path = data_dir / plugin
+    path = next((d / plugin for d in dirs if (d / plugin).exists()), dirs[0] / plugin)
     recs: dict[int, bytes] = {}
     if path.exists():
         d = path.read_bytes()
@@ -93,11 +95,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("folder", nargs="?", default=str(ROOT / "mod" / "SKSE" / "Plugins" / "OoTBridgeNaviHints"))
     ap.add_argument("--skyrim-data", dest="data", default=os.environ.get("OOTR_SKYRIM_DATA"))
+    ap.add_argument("--plugin-dir", action="append", default=[])
     a = ap.parse_args()
     folder = Path(a.folder)
     voices = ROOT / "mod" / "sound" / "oot" / "navi"
     groups = {re.sub(r"\d+$", "", p.stem) for p in voices.glob("*.wav")} if voices.exists() else set()
-    data = Path(a.data) if a.data else None
+    data = ([Path(a.data)] if a.data else []) + [Path(p) for p in a.plugin_dir]
     cache: dict = {}
     problems = total = 0
     ids: dict[str, str] = {}
@@ -114,6 +117,10 @@ def main() -> int:
         except json.JSONDecodeError as e:
             bad(f"JSON error line {e.lineno}: {e.msg}")
             continue
+        if isinstance(doc, dict) and "requires" in doc:
+            for plugin in strings_of(doc["requires"]):
+                if data and not any((d / plugin).exists() for d in data):
+                    print(f"  note: requires {plugin}, not in the plugin folders (the file is skipped without it)")
         hints = doc if isinstance(doc, list) else doc.get("hints") if isinstance(doc, dict) else None
         comments = doc.get("comments") if isinstance(doc, dict) else None
         if not isinstance(hints, list) and not isinstance(comments, list):

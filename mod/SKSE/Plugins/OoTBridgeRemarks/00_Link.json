@@ -1,0 +1,101 @@
+// What NPCs say about Link's look (src/outfit_look.inl). Every .json file in this folder is loaded, in name order; a
+// later file's "id" replaces an earlier one's (so make your own 90_MyRemarks.json instead of editing this one).
+// The file is read again when it changes (within 5 s), no restart needed.
+//
+// Each remark: "id", "text", and any of these conditions (left out = any):
+//   "age": "child" | "adult"            Link's age
+//   "tunic": "kokiri" | "goron" | "zora"
+//   "boots": "kokiri" | "iron" | "hover"
+//   "fairy": true / false               Navi is with him
+//   "weaponDrawn": true / false         the player's weapon is out
+//   "masterSword": true / false         the Master Sword is in hand
+//   "speaker": "adult" | "child" | "guard"
+//   "speakerSex": "male" | "female"
+//   "speakerRace": ["Nord", "Khajiit", ...]       race name or editor ID
+//   "locationKeyword": ["LocTypeInn", ...]        Skyrim's location keywords (LocTypeCity, LocTypeTemple, ...)
+//   "interior": true / false, "night": true / false (20:00 - 6:00)
+//   "weight": how likely, compared to the others that fit (default 1; lines that fit the moment more closely already
+//             weigh more)
+//   "rare": 0.005                       only considered in this share of remarks (rolled each time): very rare lines
+//   "once": true                        said by one NPC at most, once a session; a name instead of true
+//                                      ("once": "heroOfTime") = only one line of that group a session
+// An NPC never says the same line twice in a session.
+{
+  "remarks": [
+    // ---- child Link: the lines that matter most when he's a boy ----
+    { "id": "child.parents", "age": "child", "speaker": "adult", "weight": 3, "text": "Where are your parents, boy? You shouldn't be wandering about on your own." },
+    { "id": "child.lost", "age": "child", "speaker": "adult", "weight": 3, "text": "Are you lost, little one? Do you need help finding your way home?" },
+    { "id": "child.home", "age": "child", "speaker": "adult", "weight": 3, "text": "Run along home, lad. The roads are no place for a child." },
+    { "id": "child.mother", "age": "child", "speaker": "adult", "weight": 3, "text": "Does your mother know you're out here dressed like that?" },
+    { "id": "child.young_sword", "age": "child", "speaker": "adult", "weight": 3, "text": "Bit young to be carrying a sword, aren't you?" },
+    { "id": "child.eye_out", "age": "child", "speaker": "adult", "weight": 3, "text": "Careful with that blade, boy. You'll put someone's eye out." },
+    { "id": "child.drawn", "age": "child", "speaker": "adult", "weaponDrawn": true, "weight": 4, "text": "Put that sword away before you hurt yourself, little one!" },
+    { "id": "child.playing_hero", "age": "child", "speaker": "adult", "weight": 3, "text": "Playing at being an adventurer, are we? Mind the wolves, little hero." },
+    { "id": "child.my_boy", "age": "child", "speaker": "adult", "weight": 2, "text": "You remind me of my boy at that age. Always running off to slay dragons." },
+    { "id": "child.green_elf", "age": "child", "speaker": "adult", "weight": 3, "text": "Pointed ears and a little green cap... are you a Bosmer child? Where are your folk?" },
+    { "id": "child.tiny_warrior", "age": "child", "speaker": "adult", "weight": 2, "text": "Ha! The smallest warrior in Skyrim. Don't let the Companions see you, they'll want you for a mascot." },
+    { "id": "child.shield", "age": "child", "speaker": "adult", "weight": 2, "text": "That shield's nearly as big as you are, lad." },
+    { "id": "child.eaten", "age": "child", "speaker": "adult", "weight": 2, "text": "You look half starved, little one. Have you had anything to eat today?" },
+    { "id": "child.sweetroll", "age": "child", "speaker": "adult", "weight": 2, "text": "You look like a lad who could use a sweetroll. Just don't let anyone steal it." },
+    { "id": "child.honorhall", "age": "child", "speaker": "adult", "weight": 1, "text": "No parents? There's an orphanage in Riften... though I wouldn't send my worst enemy to Grelod." },
+    { "id": "child.night", "age": "child", "speaker": "adult", "night": true, "weight": 4, "text": "It's late for a little one to be out. Get yourself to bed." },
+    { "id": "child.night_dark", "age": "child", "speaker": "adult", "night": true, "interior": false, "weight": 4, "text": "Out in the dark, all alone? There are things in the night that eat children your size." },
+    { "id": "child.inn", "age": "child", "speaker": "adult", "locationKeyword": ["LocTypeInn"], "weight": 4, "text": "You're a bit young for mead, lad. Milk, maybe?" },
+    { "id": "child.inn2", "age": "child", "speaker": "adult", "locationKeyword": ["LocTypeInn"], "weight": 3, "text": "An inn's no place for a child. Where's your father? Drinking, I'll wager." },
+    { "id": "child.temple", "age": "child", "speaker": "adult", "locationKeyword": ["LocTypeTemple"], "weight": 4, "text": "Have you come to pray, little one? The Divines watch over children too." },
+    { "id": "child.fairy", "age": "child", "speaker": "adult", "fairy": true, "weight": 3, "text": "Is that a wisp following you? Stay out of the marshes, child, they lure little ones away." },
+    { "id": "child.old_woman", "age": "child", "speaker": "adult", "speakerSex": "female", "weight": 2, "text": "Oh, look at you, sweetling. Such a serious little face for one so small." },
+    { "id": "child.old_man", "age": "child", "speaker": "adult", "speakerSex": "male", "weight": 2, "text": "When I was your age, boy, I was mucking out stables, not running about with swords." },
+    { "id": "child.khajiit", "age": "child", "speaker": "adult", "speakerRace": ["Khajiit"], "weight": 4, "text": "A kit, all alone? Khajiit worries for you, small one." },
+    { "id": "child.argonian", "age": "child", "speaker": "adult", "speakerRace": ["Argonian"], "weight": 4, "text": "A hatchling with a sword. The Hist must have plans for you." },
+    { "id": "child.orc", "age": "child", "speaker": "adult", "speakerRace": ["Orc"], "weight": 3, "text": "Orc children carry blades at your age too. Show me you know how to use it." },
+    { "id": "child.iron_boots", "age": "child", "speaker": "adult", "boots": "iron", "weight": 3, "text": "Those boots are far too heavy for a boy your size." },
+
+    // child Link and the guards
+    { "id": "child.guard.trouble", "age": "child", "speaker": "guard", "weight": 4, "text": "Run along, boy. And stay out of trouble." },
+    { "id": "child.guard.weapon", "age": "child", "speaker": "guard", "weight": 4, "text": "Children shouldn't be carrying weapons in the city. Keep that sword sheathed, understand?" },
+    { "id": "child.guard.drawn", "age": "child", "speaker": "guard", "weaponDrawn": true, "weight": 5, "text": "Hey! Put that away, kid, before I have to take it off you." },
+    { "id": "child.guard.parents", "age": "child", "speaker": "guard", "weight": 4, "text": "Where are your parents, kid? I'll walk you to them if you're lost." },
+    { "id": "child.guard.night", "age": "child", "speaker": "guard", "night": true, "weight": 5, "text": "Past your bedtime, isn't it? Off the streets with you." },
+    { "id": "child.guard.knee", "age": "child", "speaker": "guard", "weight": 3, "text": "I used to be an adventurer like you, kid. Then I grew up." },
+
+    // child Link and Skyrim's children
+    { "id": "child.kid.tag", "age": "child", "speaker": "child", "weight": 4, "text": "Hey, want to play tag? You're it!" },
+    { "id": "child.kid.real_sword", "age": "child", "speaker": "child", "weight": 4, "text": "Is that a real sword? Can I hold it? Please?" },
+    { "id": "child.kid.clothes", "age": "child", "speaker": "child", "weight": 4, "text": "Your clothes are funny. Are you from Valenwood?" },
+    { "id": "child.kid.hide", "age": "child", "speaker": "child", "weight": 3, "text": "Do you want to play hide and seek? I'll count to a hundred!" },
+    { "id": "child.kid.fairy", "age": "child", "speaker": "child", "fairy": true, "weight": 5, "text": "Whoa, is that a fairy? Does it talk? Can I keep it?" },
+    { "id": "child.kid.parents", "age": "child", "speaker": "child", "weight": 3, "text": "Did you run away from home too? Mama would be so mad if I had a sword." },
+
+    // ---- extremely rare: someone recognizes the Hero of Time (about 1 remark in 200 even gets the chance; once a session) ----
+    { "id": "rare.hero_of_time", "age": "adult", "speaker": "adult", "rare": 0.005, "once": "heroOfTime", "weight": 100, "text": "Wait... the green tunic, the ears, that look in your eyes... You're him. The Hero of Time. My grandmother swore the stories were true." },
+    { "id": "rare.hero_of_time.fairy", "age": "adult", "speaker": "adult", "fairy": true, "rare": 0.005, "once": "heroOfTime", "weight": 100, "text": "A man in green with a fairy at his side... By the Nine. The Hero of Time. I thought you were only a legend from a book no one else believes." },
+    { "id": "rare.hero_of_time.sword", "age": "adult", "speaker": "adult", "masterSword": true, "rare": 0.005, "once": "heroOfTime", "weight": 100, "text": "That blade... the sword that seals the darkness. Then you must be the Hero of Time. What brings a legend to Skyrim?" },
+    { "id": "rare.hero_of_time.child", "age": "child", "speaker": "adult", "fairy": true, "rare": 0.005, "once": "heroOfTime", "weight": 100, "text": "A boy in green with a fairy... just like the old tale of the Hero of Time. But he grew up in the blink of an eye, didn't he? Strange." },
+
+    // ---- adult Link ----
+    { "id": "adult.bosmer", "age": "adult", "speaker": "adult", "text": "Green tunic, pointed cap, pointed ears... but you're no Bosmer, are you?" },
+    { "id": "adult.cap", "age": "adult", "speaker": "adult", "tunic": "kokiri", "text": "That cap. Is that some sort of Valenwood fashion?" },
+    { "id": "adult.hero", "age": "adult", "speaker": "adult", "text": "You've the look of a hero out of some old story. One I've never heard." },
+    { "id": "adult.ears", "age": "adult", "speaker": "adult", "text": "Those ears are longer than an Altmer's. Where did you say you were from?" },
+    { "id": "adult.fairy", "age": "adult", "speaker": "adult", "fairy": true, "text": "Is that a fairy following you around? Strange company you keep." },
+    { "id": "adult.fairy2", "age": "adult", "speaker": "adult", "fairy": true, "text": "Your little glowing friend keeps staring at me. Tell it to stop." },
+    { "id": "adult.goron", "age": "adult", "speaker": "adult", "tunic": "goron", "weight": 2, "text": "Red as a forge-fire, that tunic. You look like you could walk through dragon breath." },
+    { "id": "adult.goron.smith", "age": "adult", "speaker": "adult", "tunic": "goron", "text": "That red cloth... it's warm just to stand near. What's it woven from?" },
+    { "id": "adult.zora", "age": "adult", "speaker": "adult", "tunic": "zora", "weight": 2, "text": "That blue tunic shimmers like fish scales. Made for swimming, is it?" },
+    { "id": "adult.zora.cold", "age": "adult", "speaker": "adult", "tunic": "zora", "interior": false, "text": "Blue as the Sea of Ghosts. Brave of you to wear something so thin in Skyrim." },
+    { "id": "adult.iron_boots", "age": "adult", "speaker": "adult", "boots": "iron", "weight": 2, "text": "You walk like you've got anvils strapped to your feet." },
+    { "id": "adult.hover_boots", "age": "adult", "speaker": "adult", "boots": "hover", "weight": 3, "text": "Your boots... by the Nine, are they floating?" },
+    { "id": "adult.master_sword", "age": "adult", "speaker": "adult", "masterSword": true, "weight": 3, "text": "That blade... I can feel it from here. Like standing near a shrine." },
+    { "id": "adult.master_sword2", "age": "adult", "speaker": "adult", "masterSword": true, "weight": 2, "text": "Now that's a sword. Where does a man find a blade like that?" },
+    { "id": "adult.inn", "age": "adult", "speaker": "adult", "locationKeyword": ["LocTypeInn"], "text": "Sit down, stranger, have a drink. You look like you've come a long way. A very long way." },
+    { "id": "adult.night", "age": "adult", "speaker": "adult", "night": true, "interior": false, "text": "Strange garb to be wandering about in after dark. Mind the guards don't take you for a thief." },
+    { "id": "adult.khajiit", "age": "adult", "speaker": "adult", "speakerRace": ["Khajiit"], "weight": 2, "text": "Khajiit has walked many roads. None of them led to a land where people dress as you do." },
+    { "id": "adult.guard.fairy", "age": "adult", "speaker": "guard", "fairy": true, "weight": 2, "text": "Keep that fairy of yours out of trouble, and we'll get along fine." },
+    { "id": "adult.guard.bard", "age": "adult", "speaker": "guard", "text": "Green tunic and a funny hat. You one of those bards from the College?" },
+    { "id": "adult.guard.drawn", "age": "adult", "speaker": "guard", "weaponDrawn": true, "weight": 2, "text": "Strange clothes and a drawn blade. Put it away before someone gets the wrong idea." },
+    { "id": "adult.kid.hero", "age": "adult", "speaker": "child", "weight": 3, "text": "Are you a real hero? You look just like one from the stories!" },
+    { "id": "adult.kid.fairy", "age": "adult", "speaker": "child", "fairy": true, "weight": 3, "text": "You have a fairy! When I grow up I want a fairy too!" },
+    { "id": "adult.kid.hat", "age": "adult", "speaker": "child", "weight": 2, "text": "Why is your hat so long? Is something hiding in it?" }
+  ]
+}

@@ -19,6 +19,9 @@ struct State {
     RE::NiPoint3 desired{};  // where Skyrim's camera goes (world)
     bool firstPerson = false;
     std::int64_t lastNs = 0;
+    std::atomic<int> hookCalls{0};    // camera placements by the hooks below (TpsHook)
+    std::atomic<int> updateCalls{0};  // ThirdPersonState::Update calls seen (TpsHook)
+    float rootOff = -1.0f;            // the camera root's distance from the aim spot right after the hook placed it
 } g;
 
 float Bits(std::uint32_t b) {
@@ -30,6 +33,20 @@ float Bits(std::uint32_t b) {
 // RT, as InputSink sees it (the same value item_tools gets)
 std::atomic<float> g_rt{0.0f};
 void OnTrigger(float value) { g_rt = value; }
+// The right stick while aiming tilts the aim view up / down (2026-11-30: "i cannot control it with the thumbstick" - the
+// tilt came from the OoT camera the reader finds, which isn't OoT's aim camera and never moved). Yaw stays Link's facing.
+std::atomic<float> g_rsX{0.0f}, g_rsY{0.0f};
+std::atomic<int> g_rsEvents{0};  // right-stick events seen (the aim check line)
+void OnRightStick(float x, float y) {
+    g_rsX = x;
+    g_rsY = y;
+    ++g_rsEvents;
+}
+float g_aimPitch = 0.0f;  // radians, up +
+float g_aimYaw = 0.0f;    // radians added to Link's facing (Skyrim heading, + = right) - 2026-11-30: "i couldnt control
+                          // the camera either" - left / right came only from OoT turning Link
+float AimLook() { return -g_aimPitch; }  // Skyrim's look angle (negative = up)
+float AimYaw() { return g.aiming || g.blend > 0.0f ? g_aimYaw : 0.0f; }
 
 bool Aiming() { return g.blend > 0.5f; }
 float YawGuest() { return g.yawGuest; }
@@ -104,13 +121,74 @@ void Tick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest, bool 
                      rtAim ? "RT held with a ranged tool" : ootClose ? "OoT's camera in close" : "-", horiz, oy);
     }
     g.blend = std::clamp(g.blend + (g.aiming ? 1.0f : -1.0f) * dt / 0.15f, 0.0f, 1.0f);
+    if (g.aiming && !wasAiming) {  // each aim starts level, straight ahead
+        g_aimPitch = 0.0f;
+        g_aimYaw = 0.0f;
+        g_rsEvents = 0;
+    }
+    static float stickMax = 0.0f;
+    if (g.aiming && !wasAiming) stickMax = 0.0f;
+    if (g.aiming) {
+        const float y = g_rsY.load();
+        stickMax = std::max(stickMax, std::abs(y));
+        if (std::abs(y) > 0.15f) g_aimPitch = std::clamp(g_aimPitch + y * 1.6f * dt, -1.0f, 1.0f);
+        const float x = g_rsX.load();
+        stickMax = std::max(stickMax, std::abs(x));
+        // (no turn from the stick since 2026-11-30: "i cannot control young links movement direction when drawn" -
+        // the view turned away from Link's facing; OoT turns Link and the camera follows him, as for the adult bow)
+    }
+    // 2026-11-30 ("the custom camera for aiming isnt activating" while the log said "on"): once per aim, 0.4 s in, what
+    // Skyrim's camera is doing - its state, whether the hook moved it, how far the drawn camera is from the aim spot
+    {
+        static std::int64_t onSince = 0, aimMeasureAt = 0;
+        static bool reported = false;
+        if (aimMeasureAt != 0 && now >= aimMeasureAt && g.aiming) {
+            // where Link's hands point (the draw hand to the slingshot / boomerang hand), against the camera's look
+            aimMeasureAt = 0;
+            auto* wl = LinkJoint("Wrist_L");
+            auto* wr = LinkJoint("Wrist_R");
+            auto* cam = RE::Main::WorldRootCamera();
+            if (wl && wr && cam) {
+                const RE::NiPoint3 hands = wl->world.translate - wr->world.translate;
+                const auto& r = cam->world.rotate;
+                const float handsYaw = std::atan2(hands.x, hands.y), camYaw = std::atan2(r.entry[0][0], r.entry[1][0]);
+                float d = (handsYaw - camYaw) * 180.0f / 3.14159265f;
+                while (d > 180.0f) d -= 360.0f;
+                while (d < -180.0f) d += 360.0f;
+                spdlog::info("aim camera: hands point {:.0f} deg from the camera's look (+ = right), right stick max {:.2f}, "
+                             "tilt {:.2f} rad, turn {:.2f} rad, {} stick events, child {}", d, stickMax, g_aimPitch,
+                             g_aimYaw, g_rsEvents.load(), g_linkChild);
+            }
+        }
+        if (!g.aiming) {
+            onSince = 0;
+            reported = false;
+        } else if (onSince == 0) {
+            onSince = now;
+            g.hookCalls = 0;
+            g.updateCalls = 0;
+        } else if (!reported && now - onSince > 400'000'000LL) {
+            reported = true;
+            auto* pc = RE::PlayerCamera::GetSingleton();
+            const int state = pc && pc->currentState ? static_cast<int>(pc->currentState->id) : -1;
+            auto* cam = RE::Main::WorldRootCamera();
+            const float off = cam ? (cam->world.translate - g.desired).Length() : -1.0f;
+            aimMeasureAt = now + 600'000'000LL;
+            spdlog::info("aim camera: in place? camera state {} (9 = third person), {} camera updates, moved {} times, "
+                         "drawn camera {:.0f} u from the aim spot (camera root {:.0f} u right after the hook), blend {:.2f}, "
+                         "child {}", state, g.updateCalls.load(), g.hookCalls.load(), off, g.rootOff, g.blend, g_linkChild);
+        }
+    }
     if (rtAim && player && !ootClose) {
-        // over Link's right shoulder, looking where he faces (child Link: a smaller frame)
+        // over Link's right shoulder, looking where he faces (child Link: a smaller frame). 2026-11-30 (screenshot: the
+        // hood filled the screen, the first time this view really moved the camera): further back and up, a little more
+        // to the side
         const float u = g_settings.scale, k = g_linkChild ? 0.72f : 1.0f;
-        const float h = g_map.Heading(guest.linkFacing);
+        const float h = g_map.Heading(guest.linkFacing) + g_aimYaw;
         const float fx = std::sin(h), fy2 = std::cos(h), rx = std::cos(h), ry = -std::sin(h);
         const auto p = player->GetPosition();
-        const float back = 0.95f * k * u, right = 0.38f * k * u, up = 1.55f * k * u;
+        const float back = g_settings.aimCamBack * k * u, right = g_settings.aimCamRight * k * u,
+                    up = g_settings.aimCamUp * k * u;
         g.desired = {p.x - fx * back + rx * right, p.y - fy2 * back + ry * right, p.z + up};
         g.yawGuest = guest.linkFacing;
         g.known = true;
@@ -122,7 +200,7 @@ void Tick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest, bool 
         g.yawGuest = fy;
     }
     // first person: OoT's camera inside Link's head -> Link's model hidden meanwhile
-    const bool fp = ootClose && horiz < 0.3f;
+    const bool fp = g_settings.aimCamMove && ootClose && horiz < 0.3f;  // (Link hidden only if the camera goes there)
     if (fp != g.firstPerson && g_link.root) {
         g.firstPerson = fp;
         if (fp) {
@@ -133,18 +211,54 @@ void Tick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest, bool 
     }
 }
 
-// Skyrim asks its third-person camera state where the camera is; while aiming, OoT's spot.
+// While aiming, the third-person camera goes to the aim spot. 2026-11-30 ("the young link aiming stuff still isnt
+// fixed"; the new check: "hook moved it 0 times" for child and adult alike): this Skyrim never asked the state's
+// GetTranslation (slot 5) during play, so the aim view never moved the camera. Now its Update (slot 3) is wrapped as
+// well: after it has placed the camera (vanilla or whoever else wraps it), its translation - what PlayerCamera then
+// puts the camera at - is moved. GetTranslation stays hooked too, in case something does ask it.
 struct TpsHook {
+    static void Place(RE::NiPoint3& t) {
+        if (g_settings.aimCamMove && g.blend > 0.0f && g.known) {
+            t = t + (g.desired - t) * g.blend;
+            ++g.hookCalls;
+        }
+    }
     static void GetTranslation(RE::ThirdPersonState* self, RE::NiPoint3& out) {
         s_get(self, out);
-        if (g.blend > 0.0f && g.known) out = out + (g.desired - out) * g.blend;
+        Place(out);
+    }
+    static void Update(RE::ThirdPersonState* self, RE::BSTSmartPointer<RE::TESCameraState>& next) {
+        s_update(self, next);
+        ++g.updateCalls;
+        Place(self->translation);
+        // 2026-11-30: the translation alone left the drawn camera 280-410 u from the spot (moved 14-17 times an aim):
+        // the camera's root node is put there as well, its children (the rendered camera) updated with it
+        if (g_settings.aimCamMove && g.blend > 0.0f && g.known) {
+            auto* pc = RE::PlayerCamera::GetSingleton();
+            auto* root = pc ? pc->cameraRoot.get() : nullptr;
+            if (root) {
+                const RE::NiPoint3 want = self->translation;
+                RE::NiPoint3 local = want;
+                if (auto* par = root->parent) {
+                    const RE::NiPoint3 d = want - par->world.translate;
+                    const float sc = par->world.scale > 1e-4f ? par->world.scale : 1.0f;
+                    local = (par->world.rotate.Transpose() * d) / sc;
+                }
+                root->local.translate = local;
+                RE::NiUpdateData u{};
+                root->Update(u);
+                g.rootOff = (root->world.translate - g.desired).Length();
+            }
+        }
     }
     static void Install() {
         REL::Relocation<std::uintptr_t> vtbl{RE::VTABLE_ThirdPersonState[0]};
+        s_update = vtbl.write_vfunc(0x3, Update);
         s_get = vtbl.write_vfunc(0x5, GetTranslation);
-        spdlog::info("aim camera: third-person camera hooked");
+        spdlog::info("aim camera: third-person camera hooked (Update and GetTranslation)");
     }
     static inline REL::Relocation<decltype(GetTranslation)> s_get;
+    static inline REL::Relocation<decltype(Update)> s_update;
 };
 
 }  // namespace aimcam

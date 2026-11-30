@@ -61,7 +61,7 @@ bool LoadMantleAnims() {
     f.read(reinterpret_cast<char*>(&version), 4);
     f.read(reinterpret_cast<char*>(&nb), 4);
     f.read(reinterpret_cast<char*>(&nc), 4);
-    if (!f || std::memcmp(magic, "LNKA", 4) != 0 || version != 1 || nb == 0 || nb > 1000 || nc == 0 || nc > 64) {
+    if (!f || std::memcmp(magic, "LNKA", 4) != 0 || version != 1 || nb == 0 || nb > 1000 || nc == 0 || nc > 256)  /* (64 until 2026-11-29: the file passed 64 clips) */ {
         return fail("OoTBridgeLinkAnims.bin has an unknown layout");
     }
     a.bones.resize(nb);
@@ -114,7 +114,10 @@ bool LoadMantleAnims() {
                 // the ratio test, and the arm probe put 64-83 deg of travel per 0.5 s on it from the overlays alone)
                 // (only the slingshot's clips: dropping them from all of young Link's clips splayed his arms out over
                 // the boomerang's throw / catch / hold - user screenshot 2026-11-29 - the arms' own tracks expect them)
-                const bool childClavicle = clip.name.starts_with("Child_Sling_") && a.bones[b].starts_with("Clavicle_");
+                // and the boomerang's aim hold alone (2026-11-30: its Clavicle_R moved 12-26 deg per 0.5 s with no net
+                // turn while the stream's stood still - the same shake; the throw / catch keep theirs, as above)
+                const bool childClavicle = (clip.name.starts_with("Child_Sling_") || clip.name == "Child_Boomerang_Charge") &&
+                                           a.bones[b].starts_with("Clavicle_");
                 if (childClavicle || (mean > 2.0f && fine > 3.0f * std::max(coarse, 1e-3f)) || mean > 20.0f) {
                     for (std::size_t fr = 0; fr < F; ++fr) clip.data[(fr * nb + b) * 8 + 7] = -1.0f;
                     dropped += std::format("{}{} ({:.0f} deg/frame)", dropped.empty() ? "" : ", ", a.bones[b], mean);
@@ -145,6 +148,9 @@ struct MantleState {
     float approach = 0.0f;      // units to move toward the ledge so its face sits kMantleWallGapM in front
     float hangLift = 0.0f;      // units the jump phase rises (tall ledges)
     float climbScaleY = 1.0f;   // climb clip root height scale (real height / clip height)
+    bool vault = false;         // over a thin obstacle (fence, rail, low wall): ends past it, then Link drops down
+    float vaultExtra = 0.0f;    // units past the clip's own forward travel, so the end clears the far side
+    bool endedVault = false;    // the climb that just ended was a vault (plugin.cpp starts the drop)
     float blend = 0.0f;         // overlay weight 0..1
     int outClip = -1;           // after the end: hold this clip's last frame while blending out
     float pushTime = 0.0f;      // Link walking into a climbable ledge
@@ -171,7 +177,22 @@ RE::NiPoint3 MantleRootAt(const MantleClip& c, float t) {
 
 // Is there a ledge Link can climb straight ahead of pos (dir: unit, horizontal)? On true: its height above pos.z and
 // the distance to its face, Skyrim units.
-bool ProbeLedge(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const RE::NiPoint3& dir, float& height, float& face) {
+// SkyParkour's ledge rules (2026-11-29, user: "the mantle system ... likely needs to be made compatible with skyparkour
+// and there is likely stuff within there that will help with your mantle system"). SkyParkourNG logs every ledge it
+// weighs as "Layer / Form / Dist / zNorm": it refuses tops by collision layer and by how flat the hit surface is, and it
+// vaults low thin obstacles instead of climbing onto them. Follow's rays already pass through clutter (IsWalkSolid);
+// of what stays solid, an invisible wall's top, a tree, large debris and a stair helper ramp are no ledge.
+inline bool LedgeLayerOk(RE::COL_LAYER layer) {
+    using L = RE::COL_LAYER;
+    return layer != L::kInvisibleWall && layer != L::kTrees && layer != L::kDebrisLarge && layer != L::kStairHelper;
+}
+constexpr float kLedgeMinNormalZ = 0.7f;  // a top steeper than ~45 degrees is a slope, not a ledge
+constexpr float kVaultMaxM = 1.15f;       // vaults: up to Stair_HandClimb_90cm's height (adult metres)
+constexpr float kVaultDepth = 60.0f;      // the far side is looked for this far past the face (Skyrim units)
+
+bool ProbeLedge(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const RE::NiPoint3& dir, float& height, float& face,
+                bool* vault = nullptr) {
+    if (vault) *vault = false;
     auto* cell = player->GetParentCell();
     auto* world = cell ? cell->GetbhkWorld() : nullptr;
     if (!world) return false;
@@ -191,18 +212,48 @@ bool ProbeLedge(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const RE::
     // its top, a little past the face
     const RE::NiPoint3 over{pos.x + dir.x * (face + 20.0f), pos.y + dir.y * (face + 20.0f), 0.0f};
     const float z0 = pos.z + maxH + 40.0f, z1 = pos.z + minH - 5.0f;
-    const float ft = CastIgnoringActors(world, filter, {over.x, over.y, z0}, {over.x, over.y, z1});
+    RE::NiPoint3 topNormal{0.0f, 0.0f, 1.0f};
+    const float ft = CastIgnoringActors(world, filter, {over.x, over.y, z0}, {over.x, over.y, z1}, nullptr, &topNormal);
     if (ft > 1.0f) return false;  // taller than Link can grab (the ray started inside it), or no top at all
+    const auto topLayer = g_lastCastLayer;
     const float topZ = z0 + (z1 - z0) * ft;
     height = topZ - pos.z;
     if (height <= minH || height > maxH) return false;
+    if (g_settings.mantleLedgeRules) {
+        static int refusedLogs = 0;
+        if (!LedgeLayerOk(topLayer)) {
+            if (refusedLogs++ < 20) spdlog::info("mantle: ledge refused, its top is collision layer {}", static_cast<int>(topLayer));
+            return false;
+        }
+        if (topNormal.z < kLedgeMinNormalZ) {
+            if (refusedLogs++ < 20) spdlog::info("mantle: ledge refused, its top slopes (normal z {:.2f})", topNormal.z);
+            return false;
+        }
+    }
     // a ledge has a top to stand on: 30 units further in, the ground is about as high (a steep hillside keeps rising,
     // and a thin rail or fence top falls away)
+    bool thin = false;
     {
         const RE::NiPoint3 in{over.x + dir.x * 30.0f, over.y + dir.y * 30.0f, 0.0f};
         const float a0 = topZ + 40.0f, a1 = topZ - 40.0f;
         const float fi = CastIgnoringActors(world, filter, {in.x, in.y, a0}, {in.x, in.y, a1});
-        if (fi > 1.0f || std::abs(a0 + (a1 - a0) * fi - topZ) > 25.0f) return false;
+        if (fi <= 1.0f && a0 + (a1 - a0) * fi > topZ + 25.0f) return false;  // a hillside: keeps rising
+        // the top falls away behind: a fence, rail or low wall. SkyParkour vaults those; here only low ones, with
+        // ground on the far side and nothing in the way over the top (anything else is refused, as before)
+        if (fi > 1.0f || a0 + (a1 - a0) * fi < topZ - 25.0f) {
+            if (!vault || !g_settings.mantleVault || height > kVaultMaxM * s * MantleSize()) return false;
+            const RE::NiPoint3 farPt{pos.x + dir.x * (face + kVaultDepth), pos.y + dir.y * (face + kVaultDepth), 0.0f};
+            const float b0 = topZ + 40.0f, b1 = pos.z - g_settings.maxStepDown;
+            const float fb = CastIgnoringActors(world, filter, {farPt.x, farPt.y, b0}, {farPt.x, farPt.y, b1});
+            if (fb > 1.0f || b0 + (b1 - b0) * fb > topZ - 25.0f) return false;  // over the void, or no drop: no vault
+            for (const float h : {30.0f, 90.0f}) {
+                if (CastIgnoringActors(world, filter, {pos.x, pos.y, topZ + h},
+                                       {farPt.x + dir.x * 20.0f, farPt.y + dir.y * 20.0f, topZ + h}) <= 1.0f) {
+                    return false;
+                }
+            }
+            thin = true;
+        }
     }
     // room: above Link's head up past the top, and over the ledge for his body
     if (CastIgnoringActors(world, filter, {pos.x, pos.y, pos.z + 90.0f}, {pos.x, pos.y, topZ + 110.0f}) <= 1.0f) return false;
@@ -212,6 +263,7 @@ bool ProbeLedge(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const RE::
             return false;
         }
     }
+    if (vault) *vault = thin;
     return true;
 }
 
@@ -225,7 +277,8 @@ int MantleConsider(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const R
     if (len < 1e-4f) return 0;
     dir = dir * (1.0f / len);
     float height = 0.0f, face = 0.0f;
-    if (!ProbeLedge(player, pos, dir, height, face)) {
+    bool vault = false;
+    if (!ProbeLedge(player, pos, dir, height, face, &vault)) {
         g_mantle.pushTime = 0.0f;
         return 0;
     }
@@ -233,7 +286,8 @@ int MantleConsider(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const R
     const float gap = std::chrono::duration<float>(now - g_mantle.pushSeen).count();
     g_mantle.pushTime = gap < 0.15f ? g_mantle.pushTime + gap : 0.0f;
     g_mantle.pushSeen = now;
-    if (!jumping && g_mantle.pushTime < kMantlePushSeconds) return 1;
+    const bool runningVault = vault && g_linkSpeed > 3.0f;  // SkyParkour vaults on the run: no stop at the fence
+    if (!jumping && !runningVault && g_mantle.pushTime < kMantlePushSeconds) return 1;
 
     const float s = g_settings.scale, k = MantleSize(), hm = height / s / k;  // in adult-Link metres
     auto& m = g_mantle;
@@ -242,7 +296,7 @@ int MantleConsider(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const R
         return sw >= 0 ? sw : g_mantleAnims.Find(base);
     };
     m.clipJump = -1;
-    if (hm <= 1.15f) {
+    if (hm <= 1.15f || vault) {
         m.clipClimb = pick("Stair_HandClimb_90cm");
     } else if (hm <= 1.65f) {
         m.clipClimb = pick("Stair_HandClimb_140cm");
@@ -254,6 +308,10 @@ int MantleConsider(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const R
     m.hangLift = m.clipJump >= 0 ? std::max(0.0f, height - climb.rootMotion.y * s * k) : 0.0f;
     m.climbScaleY = climb.rootMotion.y > 0.01f ? (height - m.hangLift) / (climb.rootMotion.y * s) : 1.0f;
     m.approach = std::max(0.0f, face - kMantleWallGapM * s * k);
+    m.vault = vault;
+    m.endedVault = false;
+    // a vault ends kVaultDepth - 15 past the face (beyond a fence's far side), on top of the clip's own travel
+    m.vaultExtra = vault ? std::max(0.0f, face + kVaultDepth - 15.0f - (m.approach + climb.rootMotion.z * s * k + 10.0f)) : 0.0f;
     m.start = pos;
     m.dir = dir;
     m.heading = std::atan2(dir.x, dir.y);
@@ -265,9 +323,10 @@ int MantleConsider(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const R
     m.pushTime = 0.0f;
     m.lastTick = now;
     ++m.climbs;
-    spdlog::info("mantle: ledge {:.0f} u ({:.2f} m{}) up, face {:.0f} u ahead{} -> {}{} (root x{:.2f})", height, hm,
-                 k < 1.0f ? " in adult size, young Link" : "", face, jumping ? ", jumping" : "",
-                 m.clipJump >= 0 ? "Cliff_Hold_Jump + " : "", climb.name, m.climbScaleY);
+    spdlog::info("mantle: {} {:.0f} u ({:.2f} m{}) up, face {:.0f} u ahead{} -> {}{} (root x{:.2f}{})",
+                 vault ? "vault over" : "ledge", height, hm, k < 1.0f ? " in adult size, young Link" : "", face,
+                 jumping ? ", jumping" : runningVault ? ", on the run" : "", m.clipJump >= 0 ? "Cliff_Hold_Jump + " : "",
+                 climb.name, m.climbScaleY, vault ? std::format(", {:.0f} u on past the top", m.vaultExtra) : std::string());
     return 2;
 }
 
@@ -314,12 +373,14 @@ bool MantleTick(RE::NiPoint3& outPos, float& outHeading, bool& ended) {
         const float d = climb.Duration();
         const RE::NiPoint3 r = MantleRootAt(climb, m.t);
         const float approach = m.clipJump >= 0 ? m.approach : m.approach * Smooth01(m.t / 0.25f);
-        const float extra = 10.0f * Smooth01((m.t / std::max(d, 0.01f) - 0.7f) / 0.3f);  // end clear of the edge
+        float extra = 10.0f * Smooth01((m.t / std::max(d, 0.01f) - 0.7f) / 0.3f);  // end clear of the edge
+        if (m.vault) extra += m.vaultExtra * Smooth01((m.t / std::max(d, 0.01f) - 0.45f) / 0.55f);  // on over the top
         off = m.dir * (approach + r.z * s * MantleSize() + extra);
         off.z = m.hangLift + r.y * s * m.climbScaleY;
         if (m.t >= d) {
             m.active = false;
             m.outClip = m.clipClimb;
+            m.endedVault = m.vault;
             ended = true;
         }
     }

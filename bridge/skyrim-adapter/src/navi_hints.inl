@@ -21,6 +21,13 @@
 // Alerts: a hint marked "alert" for the place Link just walked into makes Navi call out once ("Hey!"), glow
 // NaviColorTalk and show a small Navi prompt until it is read (OoT's C-up Navi), at most every NaviAlertCooldown s.
 
+// outfit_look.inl (included after navi_comments.inl): NPCs' remarks on Link's look, drawn in this slot
+namespace outfitlook {
+bool RemarkShowing();
+void Tick(RE::PlayerCharacter* player, bool loaded, bool blocked);
+void DrawRemark(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H);
+}
+
 namespace navihints {
 
 constexpr const wchar_t* kFolder = L"Data\\SKSE\\Plugins\\OoTBridgeNaviHints";
@@ -310,6 +317,27 @@ void EnsureLoaded() {
             const auto line = 1 + std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(upto), '\n');
             spdlog::warn("navi hints: {} not loaded: JSON error near line {}: {}", name, line, e.what());
             continue;
+        }
+        // "requires": a plugin name or a list of them; a file for a mod is skipped whole when its plugin isn't loaded
+        // (2026-11-30, 40_RelicsOfHyrule.json: its hints for vanilla dungeons name them by Skyrim.esm refs, which
+        // would otherwise show without Relics of Hyrule)
+        if (j.is_object() && j.contains("requires")) {
+            std::vector<std::string> need;
+            if (j["requires"].is_string()) need.push_back(j["requires"].get<std::string>());
+            if (j["requires"].is_array()) {
+                for (const auto& r : j["requires"]) {
+                    if (r.is_string()) need.push_back(r.get<std::string>());
+                }
+            }
+            auto* dh = RE::TESDataHandler::GetSingleton();
+            const auto missing = std::find_if(need.begin(), need.end(), [&](const std::string& p) {
+                return !dh || (!dh->LookupModByName(p) && !dh->LookupLoadedLightModByName(p));
+            });
+            if (missing != need.end()) {
+                spdlog::info("navi hints: {} skipped: needs {}, not loaded", name, *missing);
+                ++ok;
+                continue;
+            }
         }
         const bool hasQuestLog = j.is_object() && j.contains("questLog") && j["questLog"].is_object();
         if (hasQuestLog) ApplyQuestLogText(j["questLog"], name);
@@ -1025,12 +1053,13 @@ void Tick(RE::PlayerCharacter* player, bool loaded, bool inEvent) {
     }
     if (g_quarterTick && loaded && player && g_settings.naviHints) CheckAlert(player, blocked);
     CommentsTick(player, loaded, blocked);
+    outfitlook::Tick(player, loaded, blocked || g_open);  // NPCs' remarks on Link's look (outfit_look.inl)
     const float alert = g_alert.pending && !g_open && !blocked ? 1.0f : 0.0f;
     {
         std::lock_guard lock(g_mutex);
         g_snap.alert = alert;
     }
-    g_naviWanted = g_open || alert > 0.0f || CommentShowing();
+    g_naviWanted = g_open || alert > 0.0f || CommentShowing() || outfitlook::RemarkShowing();
 }
 
 // ---- render thread ----
@@ -1085,6 +1114,7 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     const auto& tf = *r.text;
     const auto& nf = *r.name;
     const DirectX::XMFLOAT4 kNaviBlue{0.72f, 0.9f, 1.0f, 1.0f};
+    if (!s.open) outfitlook::DrawRemark(b, device, W, H);  // an NPC's remark on Link's look, over the NPC
     if (!s.open) DrawComment(b, device, W, H, s);  // her little comment balloon, over Navi
 
     // "Navi wants to talk": her icon bottom right, glowing her talk colour, rays turning, with a right arrow (the D-pad)

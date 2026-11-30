@@ -1,0 +1,16 @@
+# the bridge's own UI sounds (tools/make_oot_audio.py): name=clip under Sound\oot\ui
+MenuOpen=SE_Sys_PlusMenu_Open00
+MenuClose=SE_Sys_PlusMenu_Close00
+MenuCursor=SE_Sys_SysMenu_Cursor00
+MenuTabLeft=SE_Sys_PlusMenu_ScrollLeft00
+MenuTabRight=SE_Sys_PlusMenu_ScrollRight00
+MenuEquip=SE_Sys_PlusMenu_ItemEquip00
+MenuError=SE_Sys_SysMenu_Error00
+BootsIron=SE_UI_EquipmentMenu_Decide_HeavyBoots
+BootsHover=SE_UI_EquipmentMenu_Decide_HoverBoots
+Tunic=SE_UI_EquipmentMenu_Decide_Armor
+QuickOpen=SE_Sys_ShortCut_Open00
+QuickClose=SE_Sys_ShortCut_Close00
+TextNext=SE_Sys_MessagePass00
+TextEnd=SE_Sys_MessageEnd00
+HeartAlert=SE_Sys_HeartAlert

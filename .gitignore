@@ -43,6 +43,8 @@ __pycache__/
 !/mod/scripts/source/
 !/mod/SKSE/
 /mod/SKSE/Plugins/*.bin
+/mod/SKSE/Plugins/OoTBridgeEnemyAxes_*.json
+/mod/SKSE/Plugins/OoTBridgeEnemyEyes_*.json
 /mod/SKSE/Plugins/*.dll
 /mod/SKSE/Plugins/*.pdb
 /mod/SKSE/Plugins/OoTBridgeCloth_*.json
@@ -52,9 +54,11 @@ __pycache__/
 # tools/make_oot_menu.py: the remake's item names / descriptions, and its layout (built from the user's own game)
 /mod/SKSE/Plugins/OoTBridgeMenuText.txt
 /mod/SKSE/Plugins/OoTBridgeMenuUI.txt
+# tools/make_skyrim_map.py: Skyrim's map markers and map rectangles (built from the user's own plugins)
+/mod/SKSE/Plugins/OoTBridgeMap.txt
 !/mod/longshot/
 /mod/longshot/*/romfs/
-# the one texture drawn from scratch (tools/make_lockon_arrow.py, no game data)
+# the textures drawn from scratch (tools/make_lockon_arrow.py, no game data)
 !/mod/textures/
 /mod/textures/*
 !/mod/textures/oot/
@@ -62,3 +66,5 @@ __pycache__/
 !/mod/textures/oot/hud/
 /mod/textures/oot/hud/*
 !/mod/textures/oot/hud/lockon_arrow.dds
+!/mod/textures/oot/hud/lockon_arrow_trim.dds
+!/mod/textures/oot/hud/lockon_arrow_glow.dds

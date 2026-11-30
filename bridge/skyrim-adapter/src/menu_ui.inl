@@ -217,13 +217,14 @@ float DigitsWidth(const std::string& s, float h) {
     }
     return w;
 }
-void Digits(DirectX::SpriteBatch& b, const std::string& s, float right, float bottom, float h, DirectX::XMFLOAT3 tint = {1, 1, 1}) {
+void Digits(DirectX::SpriteBatch& b, const std::string& s, float right, float bottom, float h, DirectX::XMFLOAT3 tint = {1, 1, 1},
+            float alpha = 1.0f) {
     float x = right - DigitsWidth(s, h);
     for (char ch : s) {
         const RECT* r = S(std::string("digit ") + ch);
         if (!r) continue;
         const float w = (r->right - r->left) * (h / std::max(1L, r->bottom - r->top));
-        Put(b, gpu.sheet.Get(), r, x, bottom - h, w, h, Col(tint.x, tint.y, tint.z));
+        Put(b, gpu.sheet.Get(), r, x, bottom - h, w, h, Col(tint.x, tint.y, tint.z, alpha));
         x += w * 0.8f;
     }
 }
@@ -239,9 +240,10 @@ float TextW(const std::wstring& s, float px) {
     return ootdialogue::Measure(*ootdialogue::r.text, s) * px / ootdialogue::kTextPx;
 }
 void Text(DirectX::SpriteBatch& b, const std::wstring& s, float x, float cy, float px, int align = 0,
-          DirectX::XMFLOAT4 col = {1, 1, 1, 1}) {
+          DirectX::XMFLOAT4 col = {1, 1, 1, 1}, bool body = false) {
     if (!ootdialogue::r.text || s.empty()) return;
-    const auto& f = *ootdialogue::r.text;
+    // body: the remake's regular text face (Cetra Display Pro Regular) for descriptions; else its Medium
+    const auto& f = body && ootdialogue::r.body ? *ootdialogue::r.body : *ootdialogue::r.text;
     const float sc = px / ootdialogue::kTextPx;
     const float w = ootdialogue::Measure(f, s) * sc;
     const float left = align == 0 ? x - w * 0.5f : align > 0 ? x - w : x;
@@ -257,7 +259,10 @@ struct Frame {
 
 Frame MakeFrame(float W, float H) { return Frame{W, H, H / 2160.0f, W * 0.5f, H * 0.5f}; }
 
-// Backdrop, the info panel's backdrop, header with hearts / magic / tabs / rupees, the page arrow. tab: 0 Items, 1 Thu'um.
+// Backdrop, the info panel's backdrop, then the header (DrawHeader). tab: 0 Map, 1 Equipment, 2 Items, 3 Shouts,
+// 4 Powers, 5 Settings.
+void DrawHeader(DirectX::SpriteBatch& b, const Frame& f, int tab);  // below
+
 void DrawFrame(DirectX::SpriteBatch& b, const Frame& f, int tab, bool itemsBackground) {
     auto* sheet = gpu.sheet.Get();
     // everything under the menu: opaque, as the remake's menu
@@ -275,21 +280,31 @@ void DrawFrame(DirectX::SpriteBatch& b, const Frame& f, int tab, bool itemsBackg
         Put(b, sheet, S("bg info"), l, 0, f.W - l, f.H);
         Put(b, sheet, S("white"), l - 2.0f, 0, 3.0f, f.H, Col(0.55f, 0.43f, 0.25f, 0.55f));  // the panels' seam
     }
+    DrawHeader(b, f, tab);
+}
+
+// The header alone (the Map tab draws it over its map): the wood band, tabs, hearts, magic, rupees, the page arrow.
+void DrawHeader(DirectX::SpriteBatch& b, const Frame& f, int tab) {
+    auto* sheet = gpu.sheet.Get();
     // header: the remake's wood band with its scrollwork, across the screen
     if (const RECT* hd = S("header")) {
         const float h = (hd->bottom - hd->top) * 2.0f * L("header", 1, 1.5f) * f.k * std::max(1.0f, f.W / (3840.0f * f.k));
         Put(b, sheet, hd, 0, f.Y(L("header", 0)), f.W, h);
     }
     // tabs
-    const float ty = f.Y(L("tabs", 0)), tsp = L("tabs", 1) * f.k, tpx = L("tabs", 2) * f.k;
-    constexpr int kTabCount = 3;
-    const std::wstring labels[kTabCount] = {Word("tab.items", L"Items"), Word("tab.shouts", L"Shouts"),
-                                            Word("tab.powers", L"Powers")};
+    // five tabs since the Settings tab (2026-11-29): the spacing and the selected box shrink by tabs[3] (default 0.85)
+    // so LB / RB stay clear of the hearts and the rupees
+    const float squeeze = L("tabs", 3, 0.75f);  // six tabs since the Map (2026-11-30)
+    const float ty = f.Y(L("tabs", 0)), tsp = L("tabs", 1) * f.k * squeeze, tpx = L("tabs", 2) * f.k * 0.9f;
+    constexpr int kTabCount = 6;
+    const std::wstring labels[kTabCount] = {Word("tab.map", L"Map"), Word("tab.equipment", L"Equipment"),
+                                            Word("tab.items", L"Items"), Word("tab.shouts", L"Shouts"),
+                                            Word("tab.powers", L"Powers"), Word("tab.settings", L"Settings")};
     const float mid = (kTabCount - 1) * 0.5f;
     for (int i = 0; i < kTabCount; ++i) {
         const float tx = f.cx + (i - mid) * tsp;
         if (i == tab) {
-            const float sw = L("tab.sel", 0) * f.k, sh = L("tab.sel", 1) * f.k;
+            const float sw = L("tab.sel", 0) * f.k * squeeze, sh = L("tab.sel", 1) * f.k;
             Put(b, sheet, S("tab sel"), tx - sw * 0.5f, 0, sw, sh);
         }
         Text(b, labels[i], tx, ty, tpx, 0, i == tab ? DirectX::XMFLOAT4{1, 1, 1, 1} : DirectX::XMFLOAT4{0.88f, 0.84f, 0.76f, 1});
@@ -350,8 +365,9 @@ void DrawInfo(DirectX::SpriteBatch& b, const Frame& f, const std::string& icon, 
     const float px = L("info.caption", 2) * f.k, step = L("info.caption", 3), wrap = L("info.caption", 4) * f.k;
     if (!caption.empty() && ootdialogue::r.text) {
         const float sc = px / ootdialogue::kTextPx;
-        for (const auto& line : ootdialogue::Wrap(*ootdialogue::r.text, caption, wrap / sc)) {
-            Text(b, line, nx, f.Y(y), px, 0, {0.93f, 0.9f, 0.85f, 1});
+        const auto& cf = ootdialogue::r.body ? *ootdialogue::r.body : *ootdialogue::r.text;  // the regular face
+        for (const auto& line : ootdialogue::Wrap(cf, caption, wrap / sc)) {
+            Text(b, line, nx, f.Y(y), px, 0, {0.93f, 0.9f, 0.85f, 1}, true);
             y += step;
         }
     }
@@ -361,13 +377,15 @@ void DrawInfo(DirectX::SpriteBatch& b, const Frame& f, const std::string& icon, 
 
 // One cell: the shape (gold when its item is on RT), the cursor's darkening, the icon, the count, the cursor ring.
 void DrawCell(DirectX::SpriteBatch& b, const Frame& f, float cx, float cy, int shape, bool onRt, bool cursorHere,
-              const std::string& icon, bool usable, int count, bool full) {
-    const float size = 467.0f * L("shape.scale", 0, 1.5f) * f.k;  // the half-res sprites cover the full 467 texels
+              const std::string& icon, bool usable, int count, bool full, float scale = 1.0f) {
+    // scale: the Equipment tab's two rows draw their cells smaller (2026-11-29)
+    const float size = 467.0f * L("shape.scale", 0, 1.5f) * f.k * scale;  // the half-res sprites cover the full 467 texels
     const std::string n = std::to_string(std::clamp(shape, 0, 13));
     Spr(b, (onRt ? "equip " : "cell ") + n, cx, cy, size, size);
     if (cursorHere) Spr(b, "inner " + n, cx, cy, size, size);
     const std::string sk = "shape." + n;
-    const float bw = L(sk.c_str(), 0, 250.0f) * f.k, bh = L(sk.c_str(), 1, 250.0f) * f.k, fill = L(sk.c_str(), 2, 0.9f);
+    const float bw = L(sk.c_str(), 0, 250.0f) * f.k * scale, bh = L(sk.c_str(), 1, 250.0f) * f.k * scale,
+                fill = L(sk.c_str(), 2, 0.9f);
     if (!icon.empty()) {
         const std::string pose = icon + "_PouchIcon";  // the menu's own pose of the item, where the remake has one
         Icon(b, HasIcon(pose) ? pose : icon, cx, cy, std::max(bw, bh) * fill,
@@ -380,7 +398,7 @@ void DrawCell(DirectX::SpriteBatch& b, const Frame& f, float cx, float cy, int s
         }
     }
     if (cursorHere) {
-        const float cs = 600.0f * L("shape.scale", 0, 1.5f) * f.k;
+        const float cs = 600.0f * L("shape.scale", 0, 1.5f) * f.k * scale;
         const float pulse = 0.85f + 0.15f * std::sin(static_cast<float>(NowNs() % 2000000000LL) / 2e9f * 6.2831853f);
         Spr(b, "cursor " + n, cx, cy, cs, cs, Col(1, 1, 1, pulse));
     }
@@ -587,6 +605,90 @@ void DrawQuick(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) 
 }
 }  // namespace itemmenu
 
+// ---- the Equipment tab (item_menu.inl's Draw calls this): two rows in the remake's equipment cells - the boots (the
+// pair d-pad down puts on is gold, "Worn" under the pair Link has on) and, under them, the tunics (2026-11-29: the
+// Kokiri, Goron and Zora tunics; the worn one gold and "Worn"; adult only) ----
+namespace itemmenu {
+void DrawEquipment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
+    using namespace menuui;
+    ootbridge::ItemsBlock snap{};
+    if (!Snapshot(snap) || !EnsureArt(device)) return;
+    ootdialogue::EnsureLoaded(device);
+    const Frame f = MakeFrame(W, H);
+    DrawFrame(b, f, 1, false);  // the Equipment tab
+    const int cur = std::clamp(equipCursor.load(), 0, kEquipCells - 1);
+    const int dpad = DpadBoot();
+    constexpr float kScale = 0.75f, kStep = 460.0f, kX0 = -1350.0f;  // cells, menu units (3840 x 2160, centre origin)
+    constexpr float kBootsHead = -640.0f, kBootsY = -330.0f, kTunicsHead = 60.0f, kTunicsY = 370.0f;
+    const auto heading = [&](const char* glyph, const std::wstring& text, float y) {
+        float x = f.X(kX0 - 150.0f);
+        if (glyph) {
+            Spr(b, glyph, x, f.Y(y), 90.0f * f.k, 90.0f * f.k);
+            x += 70.0f * f.k;
+        }
+        menuui::Text(b, text, x, f.Y(y), 80.0f * f.k, -1, {0.95f, 0.9f, 0.8f, 1});
+    };
+    // the boots: "Boots" with d-pad down's glyph, as the HUD's d-pad
+    heading("xbox DOWN", Word("boots", L"Boots"), kBootsHead);
+    std::string infoIcon;
+    std::wstring infoName, infoCaption, infoNote;
+    bool infoDim = false;
+    for (int k = 0; k < 2; ++k) {
+        const ootbridge::ItemSlot* slot = nullptr;
+        for (std::uint32_t i = 0; i < std::min<std::uint32_t>(snap.slotCount, ootbridge::kMaxItemSlots); ++i) {
+            if (std::strcmp(snap.slots[i].value, kBootValues[k]) == 0) slot = &snap.slots[i];
+        }
+        const bool owned = slot && slot->owned, usable = owned && slot->usable;
+        const float x = f.X(kX0 + k * kStep), y = f.Y(kBootsY);
+        DrawCell(b, f, x, y, 16, owned && dpad == k + 1, k == cur, owned ? std::string(slot->icon) : std::string(), usable, -1,
+                 false, kScale);
+        if (owned && snap.bootsValid && snap.boots == k + 1) {
+            menuui::Text(b, Word("worn", L"Worn"), x, y + 260.0f * f.k, 56.0f * f.k, 0, {0.75f, 0.95f, 0.6f, 1});
+        }
+        if (k != cur) continue;
+        if (owned) {
+            infoIcon = slot->icon;
+            infoName = Name(slot->icon, slot->name);
+            infoCaption = Caption(slot->icon);
+            infoDim = !usable;
+            if (!usable) infoNote = slot->ageBlocked == 2 ? Word("child_only", L"Child Only") : Word("adult_only", L"Adult Only");
+            else if (dpad != k + 1) infoNote = Word("boots_hint", L"Select: put them on D-pad down");
+        } else {
+            infoNote = Word("not_owned", L"Not found yet");
+        }
+    }
+    // the tunics
+    heading(nullptr, Word("tunics", L"Tunics"), kTunicsHead);
+    const int worn = WornTunic();
+    const bool child = g_linkChild;
+    for (int k = 0; k < 3; ++k) {
+        const bool owned = TunicOwned(k), usable = owned && (!child || k == 0);
+        const float x = f.X(kX0 + k * kStep), y = f.Y(kTunicsY);
+        const bool here = kTunicCell0 + k == cur;
+        DrawCell(b, f, x, y, 16, owned && worn == k, here, owned ? std::string(kTunicIcons[k]) : std::string(), usable, -1,
+                 false, kScale);
+        if (owned && worn == k) {
+            menuui::Text(b, Word("worn", L"Worn"), x, y + 260.0f * f.k, 56.0f * f.k, 0, {0.75f, 0.95f, 0.6f, 1});
+        }
+        if (!here) continue;
+        if (owned) {
+            infoIcon = kTunicIcons[k];
+            infoName = Name(kTunicIcons[k], kTunicNames[k]);
+            infoCaption = Caption(kTunicIcons[k]);
+            infoDim = !usable;
+            if (!usable) infoNote = Word("adult_only", L"Adult Only");
+            else if (worn != k) infoNote = Word("tunic_hint", L"Select: wear it");
+        } else {
+            infoNote = Word("not_owned", L"Not found yet");
+        }
+        if (usable && !TunicsKnown()) infoNote = L"Skyrim side only: restart the reader so OoT Link changes too";
+    }
+    if (notice.load() == 2 && NowNsI() < noticeUntilNs.load()) infoNote = Word("adult_only", L"Adult Only");
+    DrawInfo(b, f, infoIcon, infoName, infoCaption, infoNote, infoDim);
+    DrawHints(b, f, !infoIcon.empty());
+}
+}  // namespace itemmenu
+
 // ---- the Items page (item_menu.inl's Draw calls this) ----
 namespace itemmenu {
 void DrawItemsPage(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
@@ -595,7 +697,7 @@ void DrawItemsPage(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float
     if (!Snapshot(snap) || !EnsureArt(device)) return;
     ootdialogue::EnsureLoaded(device);
     const Frame f = MakeFrame(W, H);
-    DrawFrame(b, f, 0, true);
+    DrawFrame(b, f, 2, true);  // the Items tab (Map | Equipment | Items | Shouts | Powers | Settings)
     const int cur = std::clamp(cursor.load(), 0, std::max(0, CellCount() - 1));
     const bool full = Unlimited();
     std::string infoIcon;
@@ -657,7 +759,7 @@ void DrawPage(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H, c
     ootdialogue::EnsureLoaded(device);
     const Frame f = MakeFrame(W, H);
     const bool shouts = g_showShouts.load();
-    DrawFrame(b, f, shouts ? 1 : 2, false);
+    DrawFrame(b, f, shouts ? 3 : 4, false);
     const int n = static_cast<int>(list.size());
     const int cols = std::max(1, static_cast<int>(L("thuum.grid", 4, 6)));
     // pages of 5 rows: the one the cursor is on (the cursor runs on through them; Tick's grid spans the whole list)

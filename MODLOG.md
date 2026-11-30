@@ -3615,3 +3615,1709 @@ User (tested 05:14): "sun song time still not advancing like it should also the 
   thuum::DrawPage shows the cursor's page of 30 (6 x 5; the cursor runs on through pages), page dots + arrows when
   there are more, per-kind empty text, powers captioned Greater (once a day) / Lesser. Built clean, DLL deployed
   (backup *.before-powertabs); not seen in game yet.
+
+## 2026-11-29 ~03:45 - Skyrim's own grass as the clippings; pickups stay until Link leaves the area
+- User: "the blades of grass that fly up should not be from oot, it should be from skyrim" and "pickups should not
+  have an expiry time if not picked up, only despawn a pickup if the player leaves the area".
+- grass_cut.inl SpawnBurst: each piece is its own copy (itemmodels::LoadSkyrimModelCopy, collision stripped) of a
+  Skyrim model, under a plain NiNode per burst: GroundGrassModels(at) = the land texture's textureGrassList TESGrass
+  models (the grass growing there), else the cut plant's own model. Sized by the model's worldBound radius to ~6 u
+  (plants, 6-8 pieces) / ~5 u (land patches, 4), x0.8-1.25; local scale / root scale (world-unit models). The
+  remake's fracture asset is gone: drop_grass_bits.nif + grass_fracture_* textures (repo mod/ and MO2), the exporter's
+  grass_bits()/grass_fracture entry, the model table's grass_bits.
+- oot_drops.inl: no lifetime or blink (kLifetime/kBlink/kItemLifetime/Drop::life removed). A pickup goes when
+  collected, or when Link leaves its area (LeftArea: indoors another cell; outdoors another worldspace, an interior, or
+  > kLeaveDistance 6000 u away; checked every Tick, also while hidden; carried ones excepted), or another game loads
+  (epona_horse.inl OnRevert -> ootdrops::ForgetAll, applied next Tick). Follow off / death / no Link model: HideAll
+  (nodes detached, pickups kept); a rebuilt root (age switch): EnsureHost hands them over; EnsureNode remakes a node
+  (kInfo NIF, or the item's Skyrim model) when Link's model is back.
+- Deployed (Skyrim closed): DLL 7D5F2FAA879A64D6C45BDF6AE77187DA (DLL+PDB in work/crash_builds), OoTBridgeItemModels.json. Not tested in game.
+  Unknown until seen: how Skyrim's grass NIFs look drawn outside the grass manager (lighting/wind).
+
+## 2026-11-29 - Tunic weave fix: broken normal-map mips (bands on adult, sparkles on child)
+- User (two screenshots after the weave build): "tunic textures are completely messed up" - adult tunic in hard light
+  and dark horizontal bands, child tunic sparkly with dark streaks on the skirt.
+- Cause: bake_cloth_tile.dds_with_mips built each mip with Pillow's RGBA resize, which premultiplies by alpha; the
+  normal maps' alpha is the specular (~0-0.12), so every level below the top blew up into white / magenta / cyan noise
+  (work/simpletunic/dds_mip.py extracts a level to look at). Skyrim samples those levels at normal viewing distance;
+  the offline renders read level 0 only, so they looked fine. Diffuse maps (alpha 1) were unaffected (md5 unchanged).
+- Fix: colour and alpha resized separately per level. Re-baked; all levels checked (0, 2, 4, 6) for adult Mt_Angin_n
+  and child Mt_Cloth_n.
+- Deployed (Skyrim closed) into mod/ and OoT Bridge (test): adult Mt_Angin_n d62a9369, child Mt_Cloth_n 77ed7217,
+  Mt_Cloth_Pants_n 02511e6d (diffuse files identical to the previous build; .before-weave backups still the
+  pre-weave originals). Not seen in game.
+
+## 2026-11-29 ~16:25 - Ocarina: the replay waits for OoT's chime to ring out
+
+User: "the song is playing slightly before i finish the last note on the chime, so it sounds like the chime is cut off".
+- The replay started 0.7 s after the song was recognised (on the last note's press, from the mirrored buttons; OoT's own
+  report never came in this test). OoT's chime (SE_Sys_OcarinaWindow_Success00) is above 3% of its peak for 1.15 s, so
+  0.7 s cut its last note. StartSong also cut the held last note at once.
+- ocarina.inl: the replay starts after INI [Ocarina] SongReplayDelay (new, default 1.4 s; 0-5); the last note keeps
+  sounding until its button comes up, or until the replay starts (releases now drained in kSong too). The effect time
+  moves with it (SongReplayDelay + the song's "replay").
+- plugin.cpp reads SongReplayDelay before the else-if chain (MSVC nesting limit). Added to the repo INI and to the test
+  folder's own INI (one line after OoTSongSound). Built ~16:25, deployed to "OoT Bridge (test)" (previous in
+  %TEMP%\ootbridge.before-replay-delay). Not tested in game.
+
+## 2026-11-29 ~16:45 - Biggoron drawn in Skyrim, young Link's tools vs his sword, item get held over his head
+- User (after the 16:15 run): "biggoron sword equips in oot, however on the skyrim side link doesnt draw the 2h weapon";
+  "young link still drawing and swinging sword when using a tool"; "when finding a new item, link doesnt hold the item
+  above his head when the music is playing". hsml.log: "[OoTBridge Equip] Weapon_Sword_Biggoron equipped" 16:18:07.
+- Biggoron draw: with the two-handed sword his shield hand is on the hilt, so the reader's shield-grip check never said
+  "out" and Skyrim never drew. Reader: the item watch keeps EquipWeapon (weapon_now) for the pose stream; with the
+  Biggoron the check uses its own grip, shield_grip_R_biggoron_live.json, learned at its first attack (not while the RT
+  item is the Hammer). A native equip now answers 3; the plugin then turns its Biggoron look (LSword overlays) off, as
+  OoT plays the sword's own moves (g_ootRealBiggoron).
+- Young Link's tools: no more fake spins (16:20 log), but the grip check's "sword out" still flipped on with the slingshot
+  in the hand it watches - the plugin drew his sword and put the slingshot away. Now the plugin clears kSwordOut as it
+  reads the guest state while a child tool is busy (stick / slingshot out, boomerang aimed / flying / just caught, a bomb
+  in hand, or within 1 s), and a real OoT sword swing puts the slingshot / stick away (PutChildToolsAway).
+- Item get: the remake's Evt_Get keeps the hands at the waist (FK: child hands 0.44-0.6 m, head 0.9 m); the real one is
+  the cutscene pair Demo_Get_Child / _Loop (hands to ~1.0 m and held) and Demo_Get_Adult / _Loop (Player_Adult_Demo_
+  Animation, extracted). Baked (Child_Demo_Get_Child*, Demo_Get_Adult*; .bin 67 clips, checked 0 bytes over) and played:
+  the raise (2 s), then the loop.
+- The plugin's clip loader refused files over 64 clips (mantle_core.inl): raised to 256 - the 67-clip file would have
+  been refused whole.
+- Deployed (Skyrim closed): DLL 02fbe5e1d6b6, .bin; backups *.before-round18. Reader restarted (tab c21). Not tested.
+
+## 2026-11-29 ~16:35 - OoT Link's swings break pots, barrels and other destructibles; full containers drop their own
+- User: "can you make it so object like the barrel can be destroyed with destructible skyrim, stuff like barrels and
+  pots should be able to be destroyed also apply our custom loot tables to them if they dont have anything inside them
+  to drop already".
+- Why nothing broke: OoTSwordHit hits actors only (the engine melee hit, actor to actor); no Skyrim weapon swing touches
+  a barrel any more, so Destructible Skyrim never got a hit. Its ESP: Barrel01 CONTs (BarrelFood01, BarrelEmpty01...),
+  ruins urns, RuinsPot ACTI/MSTT, chairs/tables (ACTI/FURN), firewood, FarmhouseAnimDoor01 - all DEST health 100 (1 for
+  some MSTT), one stage; DSObjectMaxHealth=1 so in DS itself any hit breaks them. Its container script spills the
+  contents (DSDropItems=1) in OnDestructionStageChanged.
+- SkyrimSE.exe 1.7: Papyrus ObjectReference.DamageObject's native (string ref 0xa4b2a5, fn 0xa45250) queues a task when
+  off the main thread (0x6e49e0 = thread check); its run (0xa42590) calls vtable 0x42 (TESObjectREFR::DamageObject) with
+  (damage, true).
+- New src/smash.inl (ootsmash): on OoT's hitbox (with ootgrass::OnHitbox: sword and tool swings), refs in the blade's
+  reach whose base has DEST data (not actors, never doors) get DamageObject(health + 1, true) - one hit,
+  as in OoT. Owned (ExtraOwnership, not the player's) -> DS's own crime: StealAlarm of a GemGarnet (0x63B45) from the
+  owner when ObjectDamageWarnGuards is 1. Log "smash: OoT <kind> breaks <ref> (<type> <base>, <model>, <dist>)".
+- oot_drops.inl: the destruction sink counts a container's inventory at the event (before DS's script empties it);
+  contents > 0 -> "its own N item(s) drop, no OoT roll", else the table as before.
+- INI [Drops]: Smash=1 (repo and deployed). User then: "i dont want the ability to break doors to be included" -
+  SmashDoors removed, doors always skipped. Deployed DLL 9cecee54 (.before-nodoors). Not tested in game.
+- Tilt (user: "epona uses her own animations but they seem off like they shes tilted to the side"). Offline FK of the
+  baked clips: symmetric and upright (Skl_Root never rolls; the Curve twins only turn head/neck ~0.3 m sideways);
+  tracks are all true Euler (W = 1); NIF node rotations are stored as the DAE's (same convention the plugin writes);
+  a render skinned through the NIF's own skin data at Move_Gear_2 f10 (work/epona_trot_front.png / _side.png) is
+  upright. Cause: ootmap::WrapAngle returns 0..2 pi, so epona_horse.inl's turn rate read any slight left turn or
+  heading jitter as ~+6 rad/s (clamped): her lean sat on the right-turn twin (neck and head bent to one side), and
+  standing jitter could start the spot turn. Fixed with a signed delta (as rider_pose.inl does) and a 0.08 rad/s lean
+  dead zone. The bug was in the first version too.
+- Cloth joint names are matched without case (Skyrim's string pool returned "Head" in another casing, so the walk
+  missed it and the fallback added it a second time).
+- Epona's Song (user: "epona's song made her drop from the sky and die ... make her spawn behind link slightly out of
+  camera view, then the song will attract her to link"): the old placement put her at Link's z + 20 at 350 units, in
+  the air wherever the ground there was lower, and essential was only set on a later frame. Now FindCallSpot tries
+  EponaCallDistance (1100) / 0.75 / 0.5 behind the camera (from Link back past it; Link's back in first person),
+  0 / +-20 / +-40 deg, keeps the first with ground (GroundBelow from Link z + 320 down 700) within 250 of Link's height
+  and a clear ray to him at +100; she is placed on it, essential at once, and Approach() runs her to Link each frame
+  (accel 700, up to 520 u/s, easing to a stop 280 away; ground found under every step, a step over 60 or no ground
+  ends it; 12 s cap), turning toward him; Appear + neigh on arrival. Already within 1.3 x the distance with a clear
+  run: she runs from where she is. No spot at all: MoveTo beside him. Logs "comes running from N behind Link",
+  "reached Link (...)" / "run to Link ended (...)".
+- Deployed: DLL 5DD81971E571CA5331FE1E4F7CA7DCA9 (work/crash_builds/5dd81971e571), EponaCallDistance=1100 in both INIs.
+  Not tested in game.
+
+## 2026-11-29 - Navi ported from how the remake draws her
+- User (night, outdoors, the bright build): "again navi is too bright, the way she gives off light and her model itself
+  should also be much closer to how it is in oot, feel free to completely port her over". No screenshots of the remake
+  (the passthrough runs it at a low resolution).
+- Recon (work/navi_fx/NOTES.md): MatDump of Npc_Navi.bfres (body = emissive "curve fuzz", emission 1.5, rim power 4,
+  noise 0.7; fur shell = same with alpha; wings translucent, emission from _Emc at 0.8); Effect/Dm_Npc_Navi (+ Npc_Fairy)
+  read through new tools/byml5.py (BYML v5; payload is a Vfx3 BFFH binary): emitter set Npc_Navi_Wait_01 = PointLight
+  (LightRenderer) + Glow_Outside + Glow_Inside on octagon planes with Noise_Gaussian_00_Fi, Noise_Cloud_02_Fi,
+  Gradation_Ramp_Color_00/01_Fc, Flare_Ghost_Noise_00_Fc. Readable in the binary: her light colour (0.75, 0.95, 1.0) and a
+  5-key brightness curve (1, 0.803 @29, 1 @51, 0.899 @75, 1 @100 frames). Radius / intensity are hashed fields: not read.
+- tools/export_navi_nif.py: white-hot core, haze and star glint gone. Navi_GlowIn (0.10 m, falloff x Noise_Gaussian) and
+  Navi_GlowOut (0.28 m, x Noise_Cloud, faint pastel shimmer from Ramp_01 around the edge, soft effect) on nodes
+  NaviGlowIn / NaviGlowOut under NaviHalo; body emissive in her colour x0.9; fur shell x1.2, fur noise 0.3-1.0, falloff
+  from cos 0.6 (0.1) to the rim (1.0); wings now a glow shader (glow map = _Emc, x0.8, albedo diffuse, alpha x0.7).
+  The remake textures are made from romfs on first run (fx_textures(): zs dictionary + bntxdump.ps1 -> work/navi_fx/png).
+- Plugin: glow nodes spun against each other (0.9 / -0.4 rad/s) so the noise churns; flicker = the remake's curve at 60 fps
+  (light x curve, glows x 0.6 of it, halo size x 0.3 of it); body 15% white, wings white (their own colours), inner glow
+  35% white. Defaults NaviColorIdle 0.75 0.95 1.0, NaviLightRadius 220, NaviLightStrength 1.0, NaviGlow 1.0,
+  NaviIndoorGlow 0.6, NaviIndoorLight 0.6, NaviIndoorRadius 0.75, NaviIndoorSize 0.85.
+- Deployed (Skyrim closed): DLL md5 0676ac926108 (.before-naviport; DLL+PDB in work/crash_builds/0676ac926108), navi.nif (.before-naviport),
+  textures (old core/aura/flare/glow DDS removed; wings_d .before-naviport), INI values in the deployed INI. Not tested.
+
+## 2026-11-29 ~16:55 - Biggoron sheathe sounds; a renderer crash after a grass harvest
+- User: "when swinging a 2h sword, for some reason on the skyrim sides its playing sounds as if i were holstering the
+  2h sword"; "when swapping back to a 1h and swinging it around for a bit the game just crashed".
+- Sounds: 16:38:46-16:39:00 the reader's "sword out" flickered between the Biggoron swings (both hands move on the
+  hilt, so its learned grip matches only now and then): Skyrim sheathed and redrew the greatsword again and again.
+  Reader: the Biggoron grip matches looser (in < 12, out > 25 deg) and stays "out" for 3 s after any attack
+  (pose.last_attack from the attack watch). Reader restarted (tab c22).
+- Crash 16:40:06.312 (access violation reading -1 at SkyrimSE+0x1567D11), 8 ms after "grass: spin attack cut 1 plant(s)
+  (1 harvested) -> Red Mountain Flower x1": in the batch renderer (ids 107762 <- 107644 BSBatchRenderer <- ... <- 106437
+  Renderer <- main loop), none of ours on the stack. Suspect grass_cut.inl's clippings made from landscape TESGrass
+  models (GroundGrassModels -> LoadSkyrimModelCopy) drawn as plain objects; not proven (a slash harvest of the same
+  plant worked at 16:22). Sent to the "Skyrim grass cutting system" session (its file). Not the sword swap.
+
+## 2026-11-29 ~16:55 - Grass clippings: no landscape-grass models (renderer crash)
+- Reported by the passthrough session: Skyrim crashed 16:40:06.312, access violation in BSBatchRenderer (ids 107762 <-
+  107644 <- ... Renderer.cpp, no bridge code on the stack) 2 ms after "grass: spin attack cut 1 plant(s) ... -> Red
+  Mountain Flower x1" on grassy ground. New in that frame: the crop pickup and a clippings burst built from the land
+  texture's TESGrass models (made for Skyrim's grass system, drawn as loose objects).
+- grass_cut.inl: clippings never use TESGrass models (GroundGrassModels removed). Plants: the plant's own model. Land
+  patches: Plants\FloraSpikyGrass01.nif (Skyrim.esm flora 000BE3E0, seen in the user's log). Every clipping and every
+  crop pickup copy is checked by ootdrops::DrawSafe before it is attached: refused if any geometry's RTTI has
+  "Instance" (BSInstanceTriShape), is skinned, or its shader property's RTTI has "Grass"; refused ones are logged
+  ("not drawn (...)") and freed; a refused crop is given straight to the inventory.
+- Deployed: DLL 16B7A33033C3AB639FCE51A9A1229E93 (DLL+PDB in work/crash_builds). Not tested in game; one crash, cause not proven - if it happens
+  again with this build, the clippings' source is ruled out.
+
+## 2026-11-29 - Adult tunic: horizontal bands were the stock garment normal on the Simple Tunic's UVs
+- User (two screenshots after the mip fix): "tunic textures are still messed up" - soft horizontal quilted bands on
+  the adult torso and skirt.
+- The Simple Tunic ships Mt_Angin_Player_Adult_Nrm byte-identical to stock, but its UV1 torso/skirt pieces land on the
+  stock map's fold ridges (the area under the vest in stock); its AO was remade for UV1, the normal wasn't.
+  tools/render_link_preview.py got RENDER_NORMALS=1 (tangent-space normal maps, per-triangle T/B from the UVs) and
+  RENDER_LIGHT="x,y,z": the deployed build shows the same bands; child has none.
+- bake_cloth_tile --ao-fill now also flattens the garment normal inside the box (same soft weight); the weave normal
+  stays, sleeves/cap keep their folds. Lit render: bands gone.
+- Deployed (Skyrim closed): adult Mt_Angin_n 2nd fix + Mt_Angin_d (unchanged) into mod/ and OoT Bridge (test).
+  Not seen in game.
+
+## 2026-11-29 - Navi: more light at her core, fairy dust trail
+- User test of the port (night, outdoors): "she needs some more light at her core now she looks flat, also give her the
+  fairy dust trail" (she read as a ring: bright fur rim round a dimmer middle).
+- navi.nif: Navi_GlowIn 0.09 m now 0.05 m in front of her body, x1.7 (was 1.0); body emissive 1.3 (was 0.9); fur
+  falloff face-on opacity 0.35 (was 0.1), so the rim is less of a ring. Plugin: inner glow 55% white (was 35%).
+- Fairy dust (the remake's FairyDust_Follow_00 / _NotFollow_00): 32 sparkle quads Navi_Dust00-31 on nodes NaviDust00-31
+  under NaviDust (texture navi_dust_d.dds: soft dot + faint glint, 0.03 m). Plugin NaviDustFrame places each in world
+  space under NaviDust: one every 5 x NaviScale units she flies (max 4 a frame) plus one every 0.2 s while she hovers,
+  random offset/drift, sinking (10 u/s^2, drag), 0.7-1.3 s life, pops in, twinkles, shrinks out, hidden when dead;
+  her colour 50% white. INI [LockOn] NaviDust=1. NaviFaceCamera() shared billboard helper.
+- tools/nif_blocks.py: tolerates a block it can't read (an effect shader before its fix) instead of failing.
+- Deployed (Skyrim closed): DLL md5 4534bb55bf66 (.before-navidust; DLL+PDB in work/crash_builds/4534bb55bf66), navi.nif (.before-navidust)
+  + textures, NaviDust in the deployed INI. Not tested in game.
+
+## 2026-11-29 - Navi like the remake's fairies (from the user's remake screenshots)
+- User sent two screenshots of fairies in the remake (Kokiri Forest: Navi beside Link, Saria's fairy): soft white
+  glowing wings (white on every fairy, whatever its colour), a small orb white-hot in the middle with the fairy's colour
+  round its edge, a tight bloom, no fuzzy ring, little light on the surroundings.
+- navi.nif: wings white (diffuse white, alpha = albedo alpha x0.9; glow map 85% white + 15% of the _Emc pearl tint,
+  emissive x1.1, was 0.8 with the full iridescent colours and alpha x0.7); Navi_GlowOut 0.28 -> 0.18 m, x0.4, soft 10;
+  Navi_GlowIn x2.0 (was 1.7); fur x0.5, face-on opacity 0.5 (no visible rim ring).
+- Plugin: inner glow 75% white (was 55%), body 40% white (was 15%).
+- Deployed (Skyrim closed): DLL md5 07a976a2ee4a (.before-naviwhite; DLL+PDB in work/crash_builds/07a976a2ee4a), navi.nif + wing textures
+  (.before-naviwhite) + textures. Not tested in game.
+
+## 2026-11-29 ~16:55 - Lens of Truth overlay; boots only from the menu (Equipment tab); the HUD's d-pad as a d-pad
+- Lens (asked by the "Lens of Truth mechanics" session: "exactly how it is in oot"): the remake's Lens is a 3D effect
+  (Effect/Ref_Player_GlassOfTruth: ink ripple out of Link, screen aura), so oot_hud.inl draws it in 2D from the
+  remake's UI art, in a new hearts_hud.inl pass under the hearts/compass (g_drawUnder): Vignetting_00 made whole
+  (violet), a faint tint, MessageWindowRimTruth bursting out of Link as it comes on and turning slowly while on, the
+  Sheikah eye (MessageWindowTruthMark) over lenstruth::Marks() (red vampire, amber werewolf); magic bar glows violet
+  and d-pad up lights while lenstruth::Active(). Stubs under `#if !__has_include("lens_truth.inl")` until that lands.
+- Boots (user: "they should only be equipabble from the back menu and whatever boots you swapped to should show up on
+  the dpad section"): a new Equipment tab first (Equipment | Items | Shouts | Powers, opens on Items): Iron / Hover
+  Boots in the remake's equipment shield cell (shape 16), gold = the pair d-pad down puts on, "Worn" under the pair
+  on. Choosing sends the reader "boot <HeavyBoot|HoverBoot>" (new in ootbridge_reader.py: queues EquipBoot via the
+  existing boot_pending write once the special boots are off; never RT). itemmenu::DpadBoot shows the chosen pair at
+  once (g_bootWanted) until the reader's equipBoot agrees. Boots stay out of the grid and the RB quick select.
+- D-pad (user: "make the dpad section look more like a dpad"): a drawn d-pad cross ("dpad cross", rounded arms, rim,
+  bevel, centre dimple) with the Lens up, ocarina left, Navi right, boots down on its arms; a soft warm glow ("dpad
+  glow") behind a lit arm. make_oot_menu.py: atlas height no longer rounded to a power of two (it hit 8192).
+- Built clean; deployed with Skyrim closed: DLL, menu.dds, menu_icons.dds, OoTBridgeMenuUI.txt (backups
+  *.before-lensui, *.before-bootsdpad). The reader must be restarted for "boot". NOT tested in game.
+
+## 2026-11-29 - Lens of Truth: invisibility seen through, secret vampires / werewolves, the goggles on Link
+- User: "getting the lens of truth working in game ... reveal enemies that are using an invisibilty potion or spell (not
+  some type of aura around them just remove the invisibility effect while in the lens overlay like how it works in oot)
+  and also let you know what characters are secretly vampires or werewolves", then "when hitting up on the dpad to
+  activate the lens the model should appear on link on the skyrim side". The overlay went to the UI session at the
+  user's request ("exactly how it is in oot"); its entry is above.
+- OoT side: GameData Bool PlayerStatus.IsActiveGlassTruth (Bool #10764, next to IsActiveBoot). Probed live through the
+  control pipe: press Up -> true, Up again -> false. Reader: ItemWatch.lens_on -> ST_LENS_ACTIVE (4096) =
+  guest_status::kLensActive (1 << 12, protocol.h), held to the item watch's heartbeat like kOcarinaOut.
+- The remake's drain, measured live (PlayerStatus.MP in remake units x10, every 0.25 s): 0.2 units at once, then 0.2
+  units every ~1.0 s (474 -> 456 in 9.2 s). Not the N64's one unit per 80 frames. The probe used ~2.6 units of OoT's magic.
+- src/lens_truth.inl (after oot_magic.inl): on while following + loaded + magicka left; the same drain from the one
+  meter (ootmagic units, g_lastMagicka kept for the no-regen block); empty meter -> "Not enough magic", Lens shows
+  nothing. Every 0.2 s, high actors within 4000 u: Invisibility-archetype effects suspended as the engine suspends a
+  conditional effect (Finish() + kInactive), restarted (kInactive cleared + Start()) when the Lens goes off and on
+  kSaveGame / kPreLoadGame; an effect is only touched again if it is still in the actor's list with the same
+  usUniqueID and still inactive. Secrets (forms read from the esms with a scratch parser): keyword Vampire 0xA82BB on
+  the NPC or race (Alva: NordRace + the keyword; Hern, Hert, Sybille, Harkon, Valerica, Vingalmo), VampireFaction
+  0x27242, DA03VampireFaction 0x46281, Dawnguard DLC1VampireFaction 0x3376 and DLC1SeranaFaction 0x183A5 (Serana has
+  no keyword); werewolves CompanionsCircle 0xFF234, CompanionsCirclePlusKodlak 0x109C71, WerewolfFaction 0x43594,
+  dunBloatedMan_SindingFaction 0x955E5; beast forms (WerewolfBeastRace 0xCDD84, DLC1VampireBeastRace 0x283A) skipped.
+  One HUD line per secret per session; lenstruth::Marks() (head point, kind) for the overlay.
+- Goggles: the remake's Lens is armor (Armor_Adult/Child_GlassTruth: a band on Head_2, lenses on its own Glass_L/R
+  bones). tools/export_item_nifs.py HEAD_ITEMS -> glasstruth_adult.nif / glasstruth_child.nif, one rigid piece in
+  Head_2's bind frame (Mt_Lenses blend, Mt_LensesSpecular glow); preview work/items/models/on_link_lens.png sits over
+  the eyes. item_models.inl shows the one for Link's age while lenstruth::Active(). Every other item NIF / DDS came out
+  byte-identical; only the two Lens entries were merged into OoTBridgeItemModels.json (the exporter rewrites the file
+  and drops hook_parts / drops / nocked_arrow, so it was merged by hand).
+- Built clean; deployed with Skyrim closed: DLL md5 867b9036b1e9 (.before-lens; DLL+PDB in work/crash_builds/867b9036b1e9),
+  OoTBridgeItemModels.json (.before-lens), glasstruth NIFs + 12 DDS. The reader must be restarted for kLensActive.
+  NOT tested in game.
+
+- 17:00 D-pad "why not just copy the one from oot like you did for the menus?" (+ the user's in-game screenshot of the
+  remake's d-pad): back to the remake's PaGuideCross layout (shield slots up/down, ocarina left, Navi right) with the
+  remake's own d-pad mark, U+E049 of its External button font (make_oot_menu.py renders it, white + soft shadow, as
+  "dpad"); the drawn cross is unused. Up/down still glow while the Lens / boots are on.
+- 17:00 Talk window "exactly like" the remake (user's screenshot of Fado's line): make_dialogue_ui.py tints - window a
+  see-through neutral black (0.64), the scrollwork a dim grey, the name tag soft tan without the white rim, the next
+  arrow white. Fonts: the remake's English text is Cetra Display Pro (romfs Font2 Font.bfarc: "Normal" = Cetra
+  Regular, "NormalBgWhite" = Cetra Medium; Clarimo is only the Japanese fallback): dialogue_text.spritefont is now
+  Cetra Medium (all bridge UI text), new dialogue_body.spritefont = Cetra Regular (talk window lines + name tag, menu
+  captions via menuui::Text body). dialogue_ui.inl: lines 0.037H, 1.42 spacing, left aligned at 0.105 of the window;
+  name tag on the top edge at 0.1, near-white name; arrow 0.055H on the bottom edge. Built clean, deployed (DLL,
+  menu.dds, OoTBridgeMenuUI.txt, dialogue.dds, 3 spritefonts; backups *.before-dialogue4); not seen in game yet.
+
+## 2026-11-29 - Lens of Truth: never switched from inside a menu or window
+- User: "make sure the lens of truth wont activate in the middle of something like the menus or a dialogue window so i
+  dont accidentally trigger it". OoT's input is already held while Skyrim's menus (SkyrimMenuWantsPad) and our windows
+  (item menu, shop, item get, ocarina, Farore's menu) have the pad, but the hold lags them by a few frames each way,
+  and Navi's hint window doesn't hold it.
+- lens_truth.inl Guard(): a Lens flag change that arrives while one of those is up (or the game is paused), or within
+  0.6 s of one closing, is not taken. The Lens stays as it was on the Skyrim side and itemmenu::RequestLens sends
+  "lens on|off". After two tries with no luck, once nothing is up, the Skyrim side follows OoT.
+- Reader: "lens <on|off>" -> ItemWatch._set_lens presses Up through the pipe (up to 3 times, 0.35 s apart) until
+  IsActiveGlassTruth reads it. Tested live: on -> 1, on again -> 1 (no press), off -> 1. CheckAck logs lens refusals
+  instead of the "OoT refused that item" notice.
+- A deliberate Lens press within 0.6 s of closing a menu is undone too (the trade-off).
+- Built clean; deployed with Skyrim closed: DLL md5 604ee905d21e (.before-lensguard; DLL+PDB in work/crash_builds).
+  The reader must be restarted. NOT tested in game.
+
+
+## 2026-11-29 - Z-target arrows and Navi's lock-on glow matched to a remake screenshot
+User: "can you make my ztargetting arrows and navi glow color when locked on look closer to this, this is a screenshot
+from oot" (then, on the first preview: "looks like you have too much white in you version").
+- Measured from the screenshot: arrow fill 222,167,154 (flat pale salmon, no bevel), a white trim, a dim red-orange
+  bloom round each arrow; the triangle about 1/3 of the ring's radius. They point inward as before (an equilateral
+  triangle aimed at the centre reads as a pinwheel - checked by vertex angles, all four at a+180 deg). Navi: halo
+  170,84,50 round a warm near-white core.
+- tools/make_lockon_arrow.py: equilateral, slightly rounded corners, flat fill; trim 0.06 of the sprite (0.085 was
+  too much white); new lockon_arrow_glow.dds (128 px, blurred silhouette, alpha 0 = additive). Whitelisted with the trim.
+- hearts_hud.inl: the halo drawn under each arrow (tint LockArrowGlow, alpha 0); size r x 0.38 (was 0.5).
+- INI / defaults: LockArrowColor 0.88 0.66 0.61 (was 1.0 0.15 0.1), new LockArrowGlow 0.62 0.24 0.13 (0 0 0 = off),
+  NaviColorEnemy and NaviColorOther 1.0 0.5 0.25 (were 1.0 0.12 0.08, the two kept equal as the user had them).
+- Built; deployed to "OoT Bridge (test)" (DLL, three DDS, INI keys; old copies in the session scratchpad). Previewed
+  offline against the screenshot (same layering as the plugin); not seen in game.
+- 17:15 Rupees "should not always be on the screen ... only appear when collecting a rupee than it should fade away":
+  oot_hud.inl shows the HUD counter only when the gold goes up (not on spending), held L hud.rupee[4] = 2 s, then a
+  0.6 s fade (Snapshot.rupee is now an opacity; menuui::Digits takes an alpha so the outlined digits fade too); log
+  "hud: rupees +N (total), counter shown" on each pickup. The item menu header keeps its rupees (as the remake's menu).
+- 17:15 plugin.cpp LoadSettings: the INI else-if chain hit C1061 again (another session's new keys); split in two at
+  "OoTSongBanner" (keys unique, no final else: same behaviour). Built clean, deployed (DLL, OoTBridgeMenuUI.txt;
+  backups *.before-rupeefade); not seen in game yet.
+
+## 2026-11-29 - The Business Scrub: the remake's size, his own clips (no more T-pose)
+- User: "about the business scrub, he is far too small and he does a Tpose when spawned in and stays in that pose".
+  He was a rigid bind-pose NIF (arms turned 52 deg down by script; still read as a T-pose) drawn ScrubHeight 1 m tall.
+- Size: the remake draws him unscaled (ModelInfo DebugModelScale 1; no Scale on any Banc placement of
+  Enemy_Scrub_Business): feet 0, body top 1.86 m, leaf tips 2.68 m in bind; Talk_Wait keeps his body ~0.1 m lower
+  (leaves ~2.5 m). Adult Link's head joint is at 1.42 m. New INI ScrubScale (x his real size, default 1); ScrubHeight
+  ignored with a log line. Deployed INI: ScrubHeight=1.0 -> ScrubScale=1.0 (.before-scrubanim).
+- tools/export_scrub_nif.py: skinned on his own 118-joint skeleton (Epona's route; textures and shader modes from the
+  item route, the scrub_*.dds files came out byte-identical); mouth-hole meshes still left out.
+- tools/bake_scrub_anims.py -> SKSE/Plugins/OoTBridgeScrub.bin ("SCRB" v1, Epona's layout without speed/turn/marks):
+  Appear, Talk_Wait, Talk, Talk_Happy, Talk_Sad, Disappear (63 bones, 2.4 MB). Offline check (skinned point render
+  in the scratchpad): bind = T-pose 2.68 m; Talk_Wait arms down, feet on the ground, top 2.54 m; Appear holds him under
+  the ground (body -1.07 m) for 1 s, leaps (peak at frame 42), then settles him back into his flower (-0.05 m).
+- scrub_shop.inl: Appear with his leaves rising out of the ground over its first 1 s (model 1 m down -> 0), handed to
+  Talk_Wait at frame 44 (0.3 s crossfade); Talk on a new line (only from Talk_Wait), Talk_Happy on a sale, Talk_Sad when
+  short of gold / bag full; closing plays Disappear from frame 9 (its leap), then 0.4 s down 1 m and gone. No more bob.
+  Without the .bin he stands in his bind pose (logged).
+- build_assets.py: SCRUB_ANIMS extracted and sampled in the anims step; bake_scrub_anims.py after export_scrub_nif.py.
+- Built clean; deployed with Skyrim closed: DLL md5 969d6e20f898 (.before-scrubanim; DLL+PDB in work/crash_builds),
+  scrub_business.nif (.before-scrubanim), OoTBridgeScrub.bin. NOT tested in game.
+
+
+## 2026-11-29 ~17:15 - OoT's shield deflect: a timed block staggers the attacker, arrows go back
+- User: "can you get oots deflect mechanics working properly in skyrim, when i time a block right the target should
+  stagger itself". Before: OoT's R only raised Skyrim's own block (GuardTick); docs/WEAPONS.md's "full deflect" was
+  never built and nothing reacted to when the shield went up.
+- New src/shield_deflect.inl (namespace deflect). Hook: the ProcessHit call (ID 38586) at +0x4A8 inside Skyrim's melee
+  hit (ID 38627) is wrapped through the SKSE trampoline (SKSE::Init now asks for 64 bytes), installed at plugin load
+  only when EngineMeleeHit's byte check passes (run first, so it still sees the plain call).
+- Timing: GuardTick feeds deflect::NoteGuard(R up + Skyrim shield + no tool) every tick, undebounced. A hit on the
+  player within DeflectWindow (0.30 s) of the raise, attacker within DeflectAngle (75 deg) of Link's front, shield
+  equipped = timed: the HitData goes on as fully blocked with no damage / stagger / crit / sneak / limb flags (Skyrim's
+  block spark and sound stay), the attacker gets staggerStart thrown away from Link (DeflectStagger 1.0; bosses and
+  actors > 250 u x0.35) on the task queue, and the remake's clang plays (SE_ReactionHit_Guard_Shield{Hylian|Deku}_
+  EnemySword00/01, BodySoft00 for fists / claws). A raise counts only after DeflectRearm (0.35 s) down: no R spam.
+- Arrows / thrown missiles met by ShieldStopProjectiles inside the window: velocity turned at the shooter's chest
+  (speed kept), shooter / actor cause = the player, no stamina; BulletWood00 clang (DeflectReflect=1).
+- make_drop_sounds.py: the 8 clangs from Player.bars (Stream bwavs). INI [Shield]: Deflect, DeflectWindow,
+  DeflectRearm, DeflectAngle, DeflectStagger, DeflectReflect.
+- Built clean; deployed with Skyrim closed: DLL md5 f3d6870adbdc (.before-deflect; DLL+PDB in work/crash_builds),
+  INI [Shield] appended (.before-deflect), 8 wavs to Sound\oot\items. NOT tested in game; the arrow reflect is the
+  least certain part (Skyrim may not re-aim a live arrow from its velocity alone).
+
+## 2026-11-29 - Navi's glow hugs her body; sharper glow textures
+- User: "the ball of light around navi makes her look way bigger than she does, and its a little low res so it can look
+  pixelated up close" (the white orb was nearly as big as her wings).
+- navi.nif: Navi_GlowIn 0.09 -> 0.06 m (0.045 m toward the camera), Navi_GlowOut 0.18 -> 0.11 m, fur shell x1.2 -> x1.08.
+- Glow / dust textures 128 px DXT5 -> 256 px uncompressed A8R8G8B8 (LX_save_dds alpha="raw"), no block artefacts.
+- Deployed (Skyrim closed): navi.nif + glowin/glowout/dust DDS (.before-navismall). DLL unchanged (no plugin change).
+  Not tested in game.
+
+## 2026-11-29 ~17:35 - Grass-cut renderer crash: leaf-animated plant copies
+- User: "attempting to cut grass crashed the game". Log 17:20:39: "grass: slash cut 1 plant(s)" (FallForestShrub01, a
+  static: no crop, no land patch), 2 ms later the same crash as 16:40 (access violation reading -1 at
+  SkyrimSE.exe+0x1567D11, BSBatchRenderer, no bridge code on the stack). So not the TESGrass models nor the crop: the
+  plant-model clippings themselves. (The first build's OoT clippings cut shrubs many times without a crash.)
+- Checked in Skyrim - Meshes0/1.bsa (tools/bsa_extract.py, nif_blocks.py, PyNifly): FallForestShrub01, DeadShrub01,
+  FloraSpikyGrass01 and FloraMountainFlower02Red all have a BSLeafAnimNode root and shapes with SLSF2 Tree_Anim
+  (SF2 22008031) - wind read from that node. LoadSkyrimModelCopy swapped the (fade) root for a plain NiNode, leaving
+  Tree_Anim shapes with no leaf-anim parent.
+- item_models.inl LoadSkyrimModelCopy: a copy with any Tree_Anim shape is deep-copied (NiObject::CreateDeepCopy - its
+  own shader properties, not the world's) and Tree_Anim is cleared on it (SetFlags kTreeAnim false) before the root
+  swap; logged "models: ... leaf-animated: deep copy, Tree_Anim cleared on N shape(s)"; a failed deep copy is refused
+  (nullptr). Covers the clippings, crop pickups and the item get's held item (all through this loader).
+- grass_cut.inl: INI GrassClippings (default 1; 0 = no flying pieces) as a way out if this isn't all of it.
+- Deployed (Skyrim closed): DLL E7C77F800FE0DB4E38437557261DEC22 (DLL+PDB in work/crash_builds), GrassClippings added to repo + deployed INI.
+  Not tested in game; the Tree_Anim cause is inferred (all four models carry it, crash right after drawing them).
+
+## 2026-11-29 - Adult cap: the removed embroidery's ghost in the AO / normal
+- User (screenshots, top-down and from behind): "the tunic is fixed but links hat is still messed up" - odd raised
+  curls and dark marks on the back of the cap.
+- The Simple Tunic drops the cap's raised gold embroidery (Mt_Angin_Acs geometry: only the seam stitching is left,
+  189 of stock's 279 rope verts above y 1.5 m) but keeps its imprint in the stock Mt_Angin normal and AO.
+- bake_cloth_tile: --smooth-above Y SIGMA low-passes the garment AO / normal above bind height Y (blur weighted by
+  coverage so the gutter doesn't bleed in; 5 cm ramp), --cap-ao-floor lifts the AO there. Used: 1.45 m, sigma 8 px at
+  512, AO floor 0.8. Lit render (RENDER_NORMALS): emblem relief and dark marks gone, broad folds and weave kept.
+    ... --ao-fill -0.21 0.21 0.55 1.48 0.85 --smooth-above 1.45 8 --cap-ao-floor 0.8
+- Deployed (Skyrim closed): adult Mt_Angin_d/_n into mod/ and OoT Bridge (test). Not seen in game.
+- Correction: the first cap build only reached the normal map (the smoothing ran after the diffuse was written; diffuse
+  md5 unchanged). Moved before the diffuse; re-baked and redeployed: Mt_Angin_d 4c1be5bc, Mt_Angin_n 269f08a6. Lit
+  render: plain cap, no dark marks.
+
+## 2026-11-29 - Navi hovers over the NPC Link talks to
+- User: "make navi's behavior a bit closer to oot, for starters when im talking to an npc, navi should hover above that npc
+  and return to link once the dialogue is done".
+- NaviFrame: while Skyrim's DialogueMenu is open (and no Z-target), the speaker (MenuTopicManager speaker, else
+  lastSpeaker; an actor with 3D, not the player) is where she goes: Dash_To_Attention_NPC then Wait, over its head and a
+  little toward Link like the lock-on spot, eased 0.18 s, facing Link, glowing NaviColorTalk (green, as OoT colours her
+  over a friendly NPC). Dialogue beats her hint; the lock-on beats both. When the menu closes she eases back (0.35 s).
+  Log "navi: hovers over <name> (dialogue)" / "navi: back to Link (dialogue over)".
+- Deployed (Skyrim closed): DLL md5 dda262e94d5c (.before-navichat; DLL+PDB in work/crash_builds/dda262e94d5c). Not tested in game.
+
+## 2026-11-29 - Navi bobs in place when Link stands still; hovers over NPCs in talk range
+- User: "add bobbing in place when you stand still, also make her hover over an npc that gets within range to bring up the
+  talk dialogue prompt".
+- Bobbing: after ~0.6 s under 0.3 m/s (g_linkSpeed) a still factor eases in (0.6 s; out in 0.15 s): her Fly_Adult_L
+  drifting path shrinks to 15%, she plays Wait (hover) and bobs (3.2 sin 3.3t + 0.8 sin 7.1t units, x NaviScale) with a
+  slight sideways sway (1.2 sin 1.6t), position eased 0.15 s.
+- Talk range: when the bridge's action prompt target (g_promptRef, FindInFront) is a live actor with 3D that is not hostile
+  and CanTalkToPlayer(), she does Dash_To_Attention_NPC then Wait over its head (the lock-on spot), eased 0.25 s, green
+  (NaviColorTalk) as OoT colours her over a friendly NPC; back to Link when the prompt moves off. Priority: lock-on >
+  dialogue > her hint > talk range > idle. Log "navi: hovers over <name> (in talk range)".
+- (Build note: a variable named near broke the build - a Windows macro; it is nearby.)
+- Deployed (Skyrim closed): DLL md5 87e32df94a01 (.before-navibob; DLL+PDB in work/crash_builds/87e32df94a01). Not tested in game.
+- 2026-11-29 17:33 in game (user: "it did not crash this time"): log shows the fix path - Thicket01 and
+  FloraSpikyGrass01 clippings deep-copied with Tree_Anim cleared, cuts with drops (arrows picked up), no crash.
+
+## 2026-11-29 17:39 - Longshot crash: GPU driver reset (TDR), not bridge code
+- User: "longshot crashed for some reason". Longshot crash record crash-20261129T223942Z: reason "device lost"
+  (vk submit failed -4, VK_ERROR_DEVICE_LOST during a game draw, program b0b3b40244c71ec7, frame 304850); the
+  ReShade64.dll access violation after it is fallout from the lost device, not the cause.
+- Windows System log 17:39:42: nvlddmkm 153 (driver timed out and reset) plus a burst of nvlddmkm 13 "Graphics
+  Exception on GPC 4/5: 3D HEIGHT CT Violation" (a draw into a colour target with a bad height).
+- Context: Longshot minimized behind Skyrim (swapchain extent 0x0 for the last ~30k log lines, fine until then), Back
+  just pressed (reader: host has the controller, song lock off, unlimited resources off = 4-byte GameData writes),
+  an armory-drawer list build (seen ~50 times this session without trouble). ReShade (Vulkan layer, Adjust Depth
+  add-on) logged "depth-stencil resource destroyed while still in use" at 17:39:26 and 17:39:29. Nothing graphical
+  comes from the bridge. Earlier nvlddmkm 153 resets on Nov 7-13 too.
+- Skyrim went down 22 s later with the known SkyrimSE+0x199FC3 crash: user confirmed they closed it ("Yes, I closed
+  it"), so it is the quit-time crash again (see 02:14 entry), not a second fault.
+- Not changed: Longshot/ReShade settings are the user's. Option to offer: ReShade off for longshot.exe while bridging.
+
+## 2026-11-29 ~17:50 - Magic arrows ride their arrow; the found item over Link's head (diagnostics)
+- User: "link does do the found animation now however the item doesnt float above his head and the text prompt does
+  appear"; "elemental arrows arent traveling like they do in oot, they should travel just like how regular arrows
+  currently are".
+- Magic arrows: log 17:37 - each shot was a Steel Arrow plus the spell (Sun Fire / Ice Spike / Firebolt) launched along
+  its line; Skyrim moved the spell its own way beside it. ArrowLine carries the arrow's handle; the spell's OurArrow
+  entry follows it (OurArrow::follow): each frame SetPosition to the arrow and its velocity, until the arrow hits.
+- Item get: the pose now raises his hands over his head; the held copy didn't show and nothing was logged. UpdateHeld
+  now strips the copy's collision, un-culls it, and logs the model, its scale and, once the raise is done, where it
+  is held relative to Link's head ("item get: ... in Link's hands", "item get: held at ...").
+- Deployed (Skyrim closed): DLL d8d35ff5cac6 (backup .before-round19). Not tested.
+
+## 2026-11-29 ~17:50 - Business Scrub seeds as a rare drop
+- User: "are business scrub seeds in the loot table? i cant seem to find any" (they weren't: only Deku Seeds, the
+  slingshot's, child Link with the slingshot) -> "Yes, add them".
+- tools/export_drop_nifs.py: Item_ScrubBusinessSeed -> drop_scrub_seed.nif (0.30 x 0.36 x 0.42 m) + scrub_seed_*
+  textures; model table "drops".
+- oot_drops.inl: Kind kScrubSeed (stock ScrubBusinessSeed: picked up -> itemmenu::RequestAddCount +1, the same count the
+  scrub shop takes one from; the reader's cap 99, no bag needed). Have.scrubSeed / scrubSeedCount from the reader's
+  item block. Need: 1 while Link owns the seed item (IsGet) and has < 99, else 0 (never drops before he has it in OoT;
+  logged once "no Business Scrub seeds yet"). Weights: pots 2 (~2%), barrels/crates/sacks 1, cut plants 1 (~1%),
+  enemies 2/2 by age (~1% of kills); not land grass, furniture, firewood, candles.
+- Deployed (Skyrim closed): DLL 272D863C2850BB02C5A450ADAEE92D85 (DLL+PDB in work/crash_builds), drop_scrub_seed.nif + textures, model table.
+  Not tested in game.
+
+## 2026-11-29 - A player guide for adding Navi hints and comments
+- User: "can you include a guide for users to add their own comments and hints".
+- New docs/NAVI_GUIDE.md: 12 steps for players (find the folder in MO2 / Vortex, make your own 90_*.json instead of
+  editing the mod's, the JSON rules, a hint for a place / a kind of place / a quest stage, finding names and IDs with
+  NaviHintDebug=2 and the SKSE log, xEdit for quest stages, conditions, comments and their events, overriding or
+  disabling built-in entries by id, voices and fill-ins, reading the log's navi-hints lines, shipping a file with a
+  location mod). Every JSON example in it was run through check_navi_hints --skyrim-data: 10 examples, 0 problems.
+- Shipped with the mod as SKSE\Plugins\OoTBridgeNaviHints\_How to add hints and comments.txt (a copy of the guide; not
+  loaded, only .json is). _Template.json.example gained a "comments" section (checked: 0 problems). Linked from
+  README.md, the top of docs/NAVI.md and 00_General.json's header; README counts updated (about 270 hints, 48
+  comments). Deployed to the MO2 hint folder (text files only, no DLL change).
+
+## 2026-11-29 ~18:15 - Round 20: young Link's tool swings, magic arrows carried, river current, swim dash / dive / breath, age fade
+- User: young Link "draws the sword and swings it when RT is held" (slingshot), "some type of attack animation before
+  using his tools that have a hold function"; swimming still unaffected by current; swim dash on Y costing stamina; a
+  dive in water like OoT; underwater should drain stamina; the age-switch black screen should start sooner and last
+  longer ("dont see the skyrim model at all or link being resized"); elemental arrows still not on the arrow's path.
+  (The item get now holds the item: log "held at ..., 16 above Link's head".)
+- Young Link: log 17:51-17:52 - every RT press with the boomerang / slingshot read as "OoT slash" (OoT raises the same
+  swing bit for his item use), and round 18's PutChildToolsAway made that "slash" put the slingshot away and draw his
+  sword. Reader: as child, a slash / jump without the sword button in the last second isn't an attack. Plugin:
+  OwnsSwing is true for child Link while RT is held or within 0.6 s of a press (g_lastRtPress).
+- Magic arrows: no spell flies now. The arrow carries it (OurArrow::element / fxModel): the spell's projectile model
+  rides on the arrow as a second flying copy, and when the arrow hits, the spell is launched from 40 units short of the
+  hit along the arrow's line, so it lands on what the arrow hit.
+- Current: WaterCurrentAt also takes placed river water - an activator with a water type (TESObjectACTI::waterForm,
+  velocity NAM0) whose turned bounds hold Link - its velocity turned into the world; logs the first one found ("swim:
+  river water ...").
+- Swim: Y dashes (0.5 s at 650 u/s along his facing, 15 stamina; the stroke runs twice as fast), A dives (down to 220
+  under the surface or the bed at 320 u/s, 1.8 s, then up as after the Iron Boots); with his head 70+ under the surface
+  stamina drains 10/s, then health 4/s. (No swim pose under the surface yet: OoT's pose shows while under.)
+- Age switch: black from the hotkey request (g_agePreBlackAt; 0.25 s fade), held through OoT's switch and the rebuild,
+  0.6 s more on the new model before fading in; back after 12 s if the switch never comes.
+- Deployed (Skyrim closed): DLL aaedcb2fd964 (backup .before-round20). Reader restarted (tab c23). Not tested.
+
+## 2026-11-29 ~05:50 - Riding: no float on jumps; OoT's mounted combat (the bow)
+- User: "when jumping with epona link floats above saddle"; "need to implemented a mounted combat system like the one in
+  oot".
+- Float: bake_epona_anims.py (the Epona-model session's) cuts her jump's own body rise (Skl_Root kept at her running
+  height; the Skyrim horse does the real jump), while Link's Horse_Jump_Gear_Top kept his Root's rise. rider_pose.inl
+  now caps Link's Root height in Horse_Jump* to its highest in the first 0.4 s, and Horse_Free_Fall_Ed to Horse_Wait's.
+- The remake's mounted combat is the bow only (no sword clips on horseback; romfs: Horse_Bow_* / Pose_Horse_Bow* in
+  Player_Adult_01/03, Horse_Damage / Horse_LockOn_Wait in 02_H). Sampled -> work/link_horse_bow_anims.json (merged into
+  link_climb_anims.json); bake_link_anims.py CLIPS + Pose_Horse_Bow, _Gear_3, _Gear_Top, Horse_Bow_Attack_Charge_St,
+  _Charge, _Shoot, _Load, Horse_Damage. OoTBridgeLinkAnims.bin 67 -> 75 clips (the other session's 67 kept).
+- item_tools.inl: on horseback with Epona's steering (mountedBow) the tools Tick runs (before: off while seated/mounted)
+  but only the bow: toolsOk false for every other RT tool, A presses dropped (A spurs). FireArrow aims along Skyrim's
+  camera (cameraRoot world Y axis, ray hit like the aim view) instead of the lock-on / Link's facing. New
+  MountedBowStage (0 none, 1 held, 2 drawn, 3 shot) and MountedAiming (OoT's reticle drawn by oot_hud.inl).
+- rider_pose.inl overlay (all bones but Root, which keeps the gait's bob in step with Epona; 0.15 s crossfades, weight
+  eased 0.1 s): held -> Pose_Horse_Bow (_Gear_3 / _Gear_Top with the gait), drawn -> Charge_St then Charge, shot -> Shoot;
+  with no bow, Horse_Damage when Skyrim's health drops. Drawing / shooting turns Spine_1 about world up toward the
+  camera's yaw relative to the horse (clamped +-1.4 rad, eased).
+- plugin.cpp: on horseback (Epona's steering) UpdateSwingAttacks gets "no pad" so the sword button does nothing (OoT);
+  INI EponaSwordOnHorse=1 lets Skyrim's mounted swings through.
+- Deployed (Skyrim closed): DLL 1f5d1d547a6a (work/crash_builds), OoTBridgeLinkAnims.bin (75 clips), EponaSwordOnHorse
+  in both INIs; backups *.before-mounted. Built clean; not tested. Unverified: the camera root's Y axis as the view
+  direction, the Spine_1 twist's sign, the bow model showing in his hand on horseback.
+
+## 2026-11-29 ~18:25 - Swimming under the surface
+- User: "can you fix link standing when under the surface".
+- swim_core.inl: the swim clips' weight also rises while Link is under the surface without the Iron Boots (diving, or
+  floating up after them); diving down plays the stroke (Swim_Move). In the Iron Boots he still walks on the bottom.
+- Deployed (Skyrim closed): DLL ca85eaee4e6b (backup .before-underswim). Not tested.
+
+## 2026-11-29 ~18:22 - Camera while seated
+- User: "when link does things like sit in skyrim i cant move the camera around".
+- Cause: seated (chair, bed, crafting station, lean - any sit/sleep state) follow pauses, so FollowCamera stops steering
+  Skyrim's camera from OoT's; meanwhile OoT has the pad and the LookHandler hook refused the right stick. Nothing moved it.
+- plugin.cpp: PadLookWhileSeated() - while following and in a sit/sleep state (not mounted), the LookHandler hook lets
+  gamepad look through, like g_padLookWhileRiding on horseback, so the right stick orbits Skyrim's own sitting camera.
+  Read live from the sit state, so it ends when the character is up. Standing up clears lookInputVec.
+- Deployed (Skyrim closed): DLL ff451ac04fa6 (backup .before-seatcam). Built clean; not tested in game.
+
+## 2026-11-29 ~18:32 - Fluid Motion compatibility; navmesh as a second ground source
+- User installed Fluid Motion - Pathfinding 1.2 + Animations 1.2 (Nexus 194680) and Creature Motion 1.5.0 (200397):
+  "make sure my mod is compatible", and improve Link's pathing / ground detection with it.
+- Read (DLL exports, INIs, PDB strings; no source or public header published): Pathfinding is NPC-only (path steering,
+  jumps, NPC climbing, spiders). Its export FluidMotion_GetAPI is FMApi, the private link to its Animations DLL (climb
+  plans, job handlers, player sink), no ground/navmesh query - not used (struct layouts would be guesses, version-pinned).
+  Animations has a player layer: [Anim] bPlayerMotion = body faces the move direction (PLAYERHEAD sets the heading),
+  speed smoothing, camera spring via its own TESCameraState update hooks, freeRotation, ledge grabs after jumps;
+  bPlayer = bone edits on the third-person skeleton (graph bone entries redirected). Those run after follow in the
+  frame (pre-render / camera update) and would fight Link's facing, FollowCamera, the mantle, and the Skyrim-driven
+  copy of the skeleton (seated / riding). Both hook PlayerCharacter::Update (vtable 0xAD); DLLs load by name, so ours
+  wraps Fluid's and the chain holds. Creature Motion is creature-only. No file conflicts in MO2.
+- fluid_motion.inl: fluidmotion::ApplyCompat() at kDataLoaded - with FluidMotionPlayer=0 (default) writes
+  [Anim] bPlayer / bPlayerMotion = false into FluidMotionAnimation.ini (WritePrivateProfileString; tested on a copy:
+  only those two lines change), read back and logged ("fluid motion:" lines). Fluid re-reads its INI on every save
+  load. NPCs keep all of Fluid. FluidMotionPlayer=1 leaves it alone.
+- navground::SurfaceAt: the highest navmesh triangle under (x, y) within a z range, from the loaded cell there and the
+  player's (BSNavmesh vertices/triangles, meshGrid bounds prefilter, deleted triangles skipped). Used only where the
+  collision rays found nothing: CheckStep's "no ground" (seams between meshes, a ray starting inside geometry - Link
+  slid along a real floor) and GroundBelow (a fall over a seam landed in mid-air). Real ledges: the navmesh ends with
+  the floor, falls unchanged. INI NavmeshGround=1. "navmesh ground:" log lines (first 3, then every 200th) and counts
+  in the per-second follow line. Assumes NVNM vertices are world space (if not, nothing matches: no change).
+- Both INIs got NavmeshGround=1, FluidMotionPlayer=0. Deployed (Skyrim closed): DLL 0bf7f0ad78a0 (backup
+  .before-fluidmotion). Built clean; not tested in game.
+
+## 2026-11-29 ~18:55 - Zora and Goron tunics: models with the Kokiri tunic's cloth, Equipment tab row, abilities, child guard
+- User: add the Zora and Goron tunics from the "Simple Tunic - Goron / Zora Tunic" mods in <OoT>/modbk (meshes and
+  textures), same rigging / cloth physics as adult Link's tunic, switched from the boots (Equipment) tab, a base version
+  for users without those mods; Zora = water breathing + frost resistance + no cold-water penalties (Survival Mode and
+  mods like it); Goron = high fire resistance; "some type of guard where child link is never in a situation where these
+  tunics are equipped".
+- Models: the remake draws the tunics as Armor_Adult_Goron / _Zora on Player_Adult's skeleton; every joint they're skinned
+  to is one of Link's 327 and their Ph_* cloth bones are the Kokiri tunic's (the cloth file drives the same 67 / 64
+  bones; the rest are pose-driven assists, as for the Kokiri tunic). export_oot_skeleton_nif.py bakes them into
+  linkadult_oot.nif beside the Kokiri one: shapes Tunic_Kokiri_* (Link's clothing materials + Mt_Inner +
+  Mt_Leather_Upper_Metal; renamed from Link_*), Tunic_Goron_*, Tunic_Zora_*; same skinning, thigh slimming on each
+  Mt_Inner. DAEs: env OOTR_TUNIC_GORON_DAE / _ZORA_DAE, else the stock exports; OOTR_TUNICS=0 = the old NIF byte for
+  byte (252906cf checked). The Simple Tunic mods' own binds of a few skirt bones differ from Link's (Goron
+  Ph_SkirtAdult_*_Back_A_R up to 0.036, Zora Ph_SkirtAdult_*_Back 0.016; the stock armors match to 3e-7): skinned to
+  Link's bind anyway (rest as modelled, same cloth deltas), reported as tunic_max_inv_bind_err.
+- work/tunics/extract.py: decompress + Switch Toolbox export + MatDump of both mods (BfresExport hangs after writing the
+  DAE: killed). Goron (vestless): belt, buckle, a small vest piece, hood/cap (Mt_Leather samples Mt_Angin_*_Goron; 85
+  bones -> 2 shapes), inner, metal. Zora: rope, belt, metal, flake parts, hood base, vest pattern, inner.
+- convert_textures.py <export> <out> <matdump>: armor mode, each material's textures from its MatDump samplers (_a0 _n0
+  _rgh0 _ao0 _mt0, alpha-tested = cut out), only materials the DAE uses. Their tex_mtx0 is identity (no woven tile to
+  bake, unlike the Kokiri Mt_Angin). -> textures/oot/link/adult/goron, /zora.
+- Renders (render_link_preview.py RENDER_TUNIC=Kokiri|Goron|Zora): work/tunics/renders/compare.png (Simple Tunic
+  Kokiri | Goron | Zora), stock_compare.png (the base version: the remake's Goron / Zora, with vests).
+- build_assets.py: Armor_Adult_Goron / _Zora in LINK_MODELS (base version for everyone), MatDump + convert_textures per
+  tunic in the link step, --tunic-goron / --tunic-zora <Longshot mod folder> (saved in ootr_paths.json; the mod's model
+  exported as Armor_Adult_<Kind>_Mod, its romfs/Tex dumped over), make_tunics_esp.py in the items step,
+  OoTBridgeTunics.esp installed. The user's ootr_paths.json now names the two Simple Tunic folders (and the Young Link
+  3.0 bfres, which it lacked: --child 1998 stopped the extract step).
+- OoTBridgeTunics.esp (tools/make_tunics_esp.py, ESL, master Skyrim.esm): SPEL OoTBridge_ZoraTunic 0x800 (ability:
+  AbWaterbreathing 0xAA01C, AbResistFrost 0x24315 50) and OoTBridge_GoronTunic 0x801 (AbResistFire 0x24314 75).
+- Reader: PlayerStatus.EquipArmor (String64; probed live read-only: "Armor_Adult_Normal" = Kokiri) and
+  IsGet.Armor_Adult_Goron / _Zora (both owned in the user's save). Published in 8 bytes appended to ItemsBlock (items.h:
+  tunicsValid, tunic 0/1/2, tunicsOwned bits; block 3744). Request "tunic <Normal|Goron|Zora>": refused for child Link or
+  a tunic not found; else EquipArmor written (value + copy, read back) and the pause pulse (_apply_live). Child guard
+  (_tunic_guard, also before an age toggle goes out): child with a special EquipArmor -> Armor_Adult_Normal, remembered,
+  put back once he's adult again (tested offline with a fake record; live: read path only, no write made).
+- Plugin: item_menu.inl maps the new block length with fallbacks for older readers (g_itemsHasTunics); Equipment tab =
+  two rows at 0.75 scale (boots over the Kokiri / Goron / Zora tunics; d-pad up/down between rows), the worn tunic gold +
+  "Worn", the remake's names/captions ("Hero's Clothes"...; make_oot_menu.py adds the three icons), child: "Adult Only".
+  WornTunic(): the reader's tunic (a tunic put on in OoT's own menu follows), the chosen one meanwhile (4 s), 0 for a
+  child. New src/tunics.inl: shows only the worn tunic's Tunic_<Kind>_ shapes (child NIF untouched), gives the worn
+  tunic's ability while following adult Link and removes it otherwise (checked every tick, nothing left in a save),
+  magnitudes from INI [Tunics] (ZoraTunicFrostResist 50, GoronTunicFireResist 75). Cold water: Survival Mode chills
+  through SPEL Survival_FreezingWaterCheckSpell (0x883; effect condition IsSwimming == 1, script adds cold + casts
+  Survival_FreezingWaterDamage; it already exempts fire cloaks); at data load each effect of it (and of INI
+  ColdWaterSpells=Plugin|0xID,...) gets "HasSpell OoTBridge_ZoraTunic == 0" in front, a runtime condition, never saved.
+- swim_core.inl (Round 20's breath): no stamina / health drain under the surface while the player has WaterBreathing
+  (the Zora tunic, Argonians, potions).
+- Deployed (Skyrim closed) to "OoT Bridge (test)": DLL e3f18108a661 (built from the shared tree; DLL+PDB in
+  work/crash_builds), linkadult_oot.nif ce4fbdc9 + json, textures adult/goron + adult/zora, OoTBridgeTunics.esp,
+  menu UI/text/icons, [Tunics] appended to the deployed INI; backups *.before-tunics (old NIF also in
+  work/tunics/backup_mod). Needs: OoTBridgeTunics.esp ticked in MO2, the reader restarted. Not tested in game.
+
+## 2026-11-29 ~18:50 - SkyParkour, Skyrim's Paraglider, Better Jumping NG with follow mode; glide; mantle ledge rules + vault
+- User installed SkyParkour V3 3.6.8 (SkyParkourNG.dll), Skyrim's Paraglider + Loki's AE DLL 2.0.1 (the AE mod wins
+  in MO2) and Better Jumping NG: "make sure all theses are compatible with follow mode on", take improvements from them;
+  "holding jump is what activates the paraglider when its found"; the mantle "likely needs to be made compatible with
+  skyparkor and there is likely stuff withing there that will help with your mantle system".
+- Read (DLL strings, INIs, Papyrus sources, ESP records): SkyParkour hooks the Jump/Sneak/Movement/Activate/Look...
+  handlers' CanProcess, climbs with its own behaviour + Havok root motion, has iAutoParkour, crouch-slide, land roll,
+  and SkyParkourNG_CustomVars.ini: player graph variables that block [Parkour] / [Slide] while true (ships bParaGliding).
+  Paraglider: Jump in mid-air with Paragliding.esp MISC 000802 owned -> StartPara / bParaGliding, the DLL holds the
+  controller's fall at fFallSpeed -2.30 (Havok u/s, ~161 Skyrim u/s), Tarhiel's Gale (MGEF 010C68) lifts at fGaleSpeed
+  15. Better Jumping patches Skyrim's jump state (Hooks_JumpState_Commit / JumpJump_Commit) only.
+- Follow refuses Skyrim's Jump and never enters Skyrim's jump / fall state (it sets the position; g_fall is its own),
+  so Better Jumping and the Paraglider DLL can't act while following (no change needed). SkyParkour could (auto parkour,
+  its jump hook wrapping ours) and would fight follow's SetPosition and the bridge's mantle.
+- parkour_compat.inl: PrepareSkyParkourVars() in SKSEPluginLoad (before SkyParkourNG.dll loads - name order) lists
+  bOoTBridgeFollow in [Parkour] and [Slide] of SkyParkourNG_CustomVars.ini (SkyParkourBlock=0 removes it); the player's
+  IAnimationGraphManagerHolder::GetGraphVariableImpl3 (VTABLE_PlayerCharacter[3], 0x12) answers that name: true while
+  follow is engaged. First follow tick logs what the player's graph reads ("skyparkour: ... reads true").
+- Follow's glide (Paraglider's trigger kept): while g_fall runs, Jump held >= GlideHoldSeconds (pad read from XInput -
+  Skyrim's own Jump binding, Y by default - or Skyrim's input events incl. keyboard), >= GlideMinHeight above ground,
+  paraglider owned (graph var hasparaglider or the item in the inventory) -> vz eased to the Paraglider's fall speed
+  (from Paraglider.ini / ParagliderCustom.ini, x 1/world scale); Tarhiel's Gale active -> rises at fGaleSpeed (stops
+  under a roof); let go -> gravity again; landing closes it. Its sounds (Sound\NickNak\Paraglide*.wav) play.
+  glide_pose.inl: Cliff_Hold_Jump's last frame (two-hand hang, root height dropped) over the live pose, 0.2 s blend;
+  the Paraglider's meshes\NickNak\ParaGlider.nif (skinned to its own PG_ rig; bounds r 58 u round its origin) over
+  the midpoint of Weapon_L/R, turned with the player, GliderPos/Rot/Scale. Orientation is a guess (Y forward, Z up).
+- Mantle (mantle_core.inl) with SkyParkour's ledge rules (it logs "Layer / Form / Dist / zNorm" per ledge): the top's
+  hit normal must have z >= 0.7 (CastIgnoringActors got an outNormal) and its layer must not be kInvisibleWall,
+  kTrees, kDebrisLarge or kStairHelper (clutter already passes through). Vault: a top that falls away behind (was
+  refused) with height <= 1.15 m adult, ground 60 u past the face lower than the top, and clear over -> 90cm climb with
+  extra forward travel to 45 u past the face+20, then g_fall drops Link down the far side; starts at once when Link
+  runs (g_linkSpeed > 3 m/s), like SkyParkour's running vault. INI MantleLedgeRules, MantleVault.
+- INI [Parkour] appended to both INIs. Built clean; deployed (Skyrim closed): DLL 646244e23685 (backup .before-parkour).
+  NOT tested in game.
+
+## 2026-11-29 ~19:00 - Compatibility with the 18:43 mod batch: SKSE Menu Framework, Detailed MiniMap, collision / combat mods
+- User: "ive added even more new skyrim mods, can you do the same thing the other chats are doing for mod comptability
+  and potential bridge improvements". The batch installed 18:43-18:44 (SkyParkour / Paraglider / Better Jumping NG are
+  the other session's, parkour_compat.inl; Fluid Motion was done at 18:32): Accurate Projectile Collision, BGS Water
+  Collision Crash Fix, Stealth Fixes 1.1.4, Variadic Collision Dynamics 1.4.5 (+ Resources), SKSE Menu Framework 3.23,
+  powerofthree's Tweaks, Detailed MiniMap 2.8, Core Impact Framework 2.1.1, Dynamic Armor Physics, Accuracy 1.0.1,
+  Scrambled Updates 1.2.0, Dynamic Combat Collision. None had run in Skyrim yet (no logs); read from DLL exports /
+  strings / code, INIs and docs.
+- Conflicts found and handled (new src/mod_compat.inl, namespace modcompat; INI [OtherMods]):
+  - SKSE Menu Framework opens with F1 or LB pressed twice and freezes the game, but OoT had the pad while following:
+    its window couldn't be driven and Link moved under it. Its export IsAnyBlockingWindowOpened (no args, returns bool -
+    disassembled) is now part of SkyrimMenuWantsPad, so Skyrim takes the controller while one of its windows is open
+    (OoT's input held, B closes it). That also hides the hearts and holds the item menu / item get, as Skyrim's menus do.
+    SmfMenuTakesPad=0 turns it off.
+  - Detailed MiniMap's pad binds are D-pad down held + Y / X / A / RT / LT. Skyrim swallows them, OoT doesn't: D-pad down
+    is OoT's boots, the rest Link's items / sword / action. At data load, with MiniMapPadCombos=0 (default), every
+    ...KeyPad whose ...ModPad is still 267 (D-pad down) is set to 0 in Data\SKSE\Plugins\DetailedMiniMap_User.ini (the
+    file its menu saves to, read key by key over DetailedMiniMap.ini); keyboard N / B / L / Shift+wheel stay. Its corner
+    was top right (Anchor=1), over the remake's item / action buttons; MiniMapCorner=3 moves it to the bottom right
+    (where the remake has its minimap; the bridge's HUD leaves it free) unless _User.ini already has an Anchor.
+    Detailed MiniMap loads (and reads its INIs) before our DLL, so the first start's change shows from the next start.
+  - Variadic Collision Dynamics and Dynamic Combat Collision both reshape the player's controller hull (VCD presets per
+    state, sneak / sit / slide shrink; DCC wider in fights, re-applied when "hull rebuilt (VCD or controller)").
+    Neither touches refScale (VCD links CommonLib's SetScale wrapper but nothing references it; DCC has no SetScale ID),
+    so they stack on player_hitbox.inl's Link-height refScale. No change; the hitbox's "a second later" line shows the
+    capsule they leave.
+  - No conflict: Accurate Projectile Collision (the shield's ShieldStopProjectiles is a proximity scan, not collision);
+    Accuracy + Core Impact Framework (Link's sword hits already go through the engine melee hit 38627 -> ProcessHit, so
+    they get localized damage and hit effects); Stealth Fixes, Dynamic Armor Physics, BGS Water Collision Crash Fix,
+    po3's Tweaks. Scrambled Updates only patches Scrambled Bugs / Script Effect Archetype Crash Fix / Vendor Respawn
+    Fix, none installed: inactive. Each loaded one gets a "mods:" log line at data load.
+- Notes for play: LB pressed twice while playing opens SKSE Menu Framework in Skyrim (its own default); its INI
+  ToggleModeGamePad=OFF stops that if it gets in the way.
+- Built clean; deployed (Skyrim closed): DLL d0c8a3ef49c9 (backup .before-modcompat; the build also carries the other
+  sessions' current parkour / tunics source), [OtherMods] appended to the deployed INI (.before-modcompat). Not tested
+  in game. To check in the log: "menu framework:", "minimap:", "mods:" lines at data load; "Skyrim takes the
+  controller (..., menu open)" when an SMF window opens while following.
+
+## 2026-11-29 ~19:05 - EVG Animated Traversal, AMR, StepUpOnto, NPC Pathing NG, Community Shaders, SOS/SOS2/UIExt/SPID
+- User: "more mods added do the same thing" (installed 18:52-18:53). Split with the other session: its batch is the
+  18:43-18:44 mods; this one is mine (told it).
+- EVG Animated Traversal: scripted selector ACTIs without a model ("Up", "Over", "Through", "Down", "Ladder"...;
+  EVGActivateAnim) put the player in FURN markers whose lever-pull idle OAR swaps for traversal clips (root motion via
+  AMR's annotations). Follow's A skipped the selectors (no 3D drawn; the sight ray hits the ledge they sit on): now
+  exempt (evgtraversal::IsSelector in FindInFront). In the furniture, follow's seated walk-off (Link moves 0.35 m in OoT
+  -> InitiateGetUpPackage / IdleFurnitureExit) would cut a traversal off: skipped while the occupied furniture is from
+  EVGAnimatedTraversal.esl; the Skyrim-driven pose lowers the pelvis as standing there. Follow resumes from where the
+  traversal leaves the player (existing stand-up re-anchor). Young Link keeps OoT's pose (Skyrim-driven pose is adult-only).
+- AnimationMotionRevolution (two folders; the higher one wins), StepUpOntoSKSE (also inside NPC Pathing NG, a
+  different build - NPC Pathing's wins), NPCPathingNG: nothing to change while following (follow sets the position;
+  follow's step check already refuses ground rising over ~60 degrees, matching StepUpOnto's fMaxSlopeAngle). Logged.
+- Community Shaders: hearts_hud.inl warns once when the back buffer is R10G10B10A2 / R16G16B16A16_FLOAT (its HDR):
+  the OoT HUD art is sRGB for 8-bit. Frame generation may ghost the HUD. Its SettingsUser.json doesn't exist yet.
+- Swiftly Order Squad (Quick Follower Commands): keyboard hotkey ' (dxcode 40), no clash with F7-F10; its scripts
+  call JsonUtil (PapyrusUtil), which is NOT installed - its hotkey won't register until it is. Simply Order Summons
+  (dialogue - drawn by the OoT talk window), UIExtensions, SPID: nothing touches follow.
+- New src/traversal_compat.inl (included before FindInFront). Built clean; deployed (Skyrim closed): DLL adfb49d0b60b
+  (backup .before-traversal). NOT tested in game.
+
+## 2026-11-29 ~19:05 - "OoT Bridge / Settings" page in SKSE Menu Framework
+- User: "Yes, build it" (an in-game settings page in SKSE Menu Framework instead of editing the INI and restarting).
+- New src/smf_settings.inl (namespace smfpage), included after navi_comments.inl; smfpage::Register() at kDataLoaded
+  after modcompat::OnDataLoaded. Everything via GetProcAddress on SKSEMenuFramework.dll, as Stealth Fixes / Dynamic
+  Combat Collision / Detailed MiniMap do: AddSectionItem("OoT Bridge/Settings", render) (the "Section/Item" path form
+  Detailed MiniMap's strings show) and SMF's cimgui exports igCheckbox, igSliderFloat, igSliderInt, igCombo_Str_arr,
+  igCollapsingHeader_TreeNodeFlags, igTextWrappedV, igSetTooltipV, igSeparatorText, igSpacing, igIsItemHovered,
+  igIsItemDeactivatedAfterEdit. Without SMF: no page, nothing else changes.
+- 50 settings the bridge reads live, under headers Follow and camera / Link and HUD / Combat / Navi / Items and tools /
+  World / Epona and riding / Parkour / Other mods, each with a tooltip. A status line shows follow on/off, OoT
+  connected, young Link. A checkbox / combo change, or a slider once let go, is written to its own key in
+  Data\SKSE\Plugins\OoTBridgeSkyrim.ini (WritePrivateProfileStringA: that line only, comments kept) and logged
+  "settings page: [Section] Key=value". Left out: settings read only at data load (models, keys, Epona's model...),
+  ShowModel (its hotkey toggles the live state), DialogueTextSpeed (parsed but not read anywhere).
+- The page works with the pad because SMF windows take the controller from OoT (mod_compat.inl, SmfMenuTakesPad).
+- (~19:10) SkyrimMenuWantsPad also hands the pad to Skyrim while SKSE's "CustomMenu" is open (UIExtensions' wheel /
+  list menus, Swiftly Order Squad's mfc_menu: pad-driven modal menus). Hull check (peer note): StepUpOnto pushes the
+  controller's velocity and EVG plays furniture clips; neither touches the player's scale or hull (player_hitbox.inl
+  restores Skyrim's size while seated - so in EVG furniture - as before). Rebuilt with the other session's
+  mod_compat.inl in the checkout; deployed DLL 20a5f2609985. NOT tested in game.
+- Built clean (19:01 build; DLL 015155c5c069, which also has the other session's traversal / CustomMenu work). The
+  deployed DLL in "OoT Bridge (test)" is already this exact file (md5 equal; the other session's deploy compiled
+  this source), so nothing more was copied. Not tested in game. To check: the log's "settings page:" line at data
+  load, the page under F1 -> OoT Bridge -> Settings, and "settings page: [Section] Key=value" lines on each change.
+
+## 2026-11-29 ~19:20 - Settings as a tab of the Back menu, not an SKSE Menu Framework page
+- User: "i dont want oot bridge settings to be bound to a controller input, you can add a new menu tab to the custom
+  menu we added with the back button". The SMF page (smf_settings.inl, opened by SMF's own LB double press) is gone:
+  file removed, its include and smfpage::Register() call taken out. SmfMenuTakesPad (mod_compat.inl) stays, for SMF's
+  own windows.
+- New src/settings_tab.inl (namespace settingstab), included where smf_settings.inl was: the item menu's fifth tab,
+  Equipment | Items | Shouts | Powers | Settings (LB / RB). 50 settings the bridge reads live, under gold headings
+  (Follow and camera, Link and HUD, Combat, Navi, Items and tools, World, Epona and riding, Parkour, Other mods);
+  up / down picks (stick with the menu's repeat), left / right sets (off / on, a step, the choice before / after),
+  A flips; each change is written to its key in OoTBridgeSkyrim.ini (WritePrivateProfileStringA) and logged
+  "settings tab: [Section] Key=value". The list scrolls with the cursor ("..." at a cut end); the info panel shows the
+  setting's name and what it does. Layout keys (optional, defaults in code): settings.list x0 x1 y0 rowH rows,
+  settings.text px headingPx; words tab.settings.
+- Left out: ItemMenu (switching the menu off from inside it would lose the tab). MenuPause is listed, but a change is
+  held in itemmenu::g_menuPauseUi and taken over by UpdateMenuTime once no menu holds Skyrim's time, since it undoes the
+  pause / slowdown by the mode it started with (changing it while paused would have left Skyrim frozen).
+- item_menu.inl: kTabs 5, kTabSettings 4, ThuumTab() for the three places that used page >= kTabShouts (the refresh,
+  Tick, Draw), Settings dispatch before them. menu_ui.inl DrawFrame: five tab labels; the spacing and the selected box
+  x tabs[3] (default 0.85) so LB / RB stay clear of the hearts (they end near x -1230) and the rupees.
+- Built clean; deployed (Skyrim closed): DLL 0cce35917ca4 (backup .before-settingstab). Not tested in game. To check: the
+  Settings tab after Shouts / Powers (LB / RB), the five tab labels clear of the hearts, "settings tab:" log lines.
+- ~19:10 Extras (user: "Yes, add them"): Zora Tunic - swimming pace x ZoraTunicSwimSpeed (1.5; swim::g_speedMult on the
+  follow step and the stroke timing) and the swim dash's stamina x ZoraTunicDashCost (0.5; swim::g_dashCostMult).
+  Goron Tunic - hostile fire effects with a duration on the player (MagicDamageFire, detrimental) dispelled after
+  GoronTunicBurnMax s (0.5; Skyrim.esm's dragon breath is one 1 s fire effect, no stagger of its own); a stagger starting
+  within 0.75 s of a fire hit (TESHitEvent on the player, source spell with a MagicDamageFire effect: dragon fireballs'
+  explosions) ended with staggerStop, as the Iron Boots do (GoronTunicFireStagger=1). Keys added to both INIs. Built
+  clean, deployed DLL dc22cc33d54c (backup .before-tunicextras). Not tested in game.
+
+## 2026-11-29 ~19:20 - FreeClimb with follow mode; the remake's wall climb on Link's model
+User: "i just added the freeclimb mod, now its manadtory ... it adds botw style climbing which is something i would
+really like to work with oot bridge, you could even take the climbing animation that link uses in oot and make it
+compatible with this mod".
+- FreeClimb 0.5.0 (MO2 "FreeClimb 193552 0.5.0 2026", FreeClimb.esp + SKSE\Plugins\FreeClimb.dll/.ini), read from its DLL
+  strings / imports, INI and animation pack (no source, no game run): no API (exports SKSEPlugin_* only); takes the
+  player's character controller (gravity off on the wall, "restored gravity" on release), moves the player and poses
+  Skyrim's skeleton with its own pose layer from animations\FreeClimb\pack.json (an HKX clip per slot: hang, up, down,
+  left, right, reach, hop*, kick*, run* wall run, jumpCatch, ledgeCatch, contextMantle, drop, dropBack, backFlipOut).
+  Entry: JumpToAttach (jump at a wall) or its chord (W/A/D+Space, pad LB+Y); on the wall stick / WASD, Y hop, LB run,
+  B drop. Keyboard via GetAsyncKeyState; input paused while Skyrim isn't the foreground window. Refuses with a weapon
+  drawn, sneaking, swimming, mounted, SkyParkourOngoing, synced / animation-driven, movement controls off, low stamina.
+  Logs "Motion a -> b" / "Released: why" (whether at its default log level is unknown until a run).
+- Follow fought it: SetPosition every frame, Skyrim's Jump and movement refused, OoT owns the pad.
+- New src/freeclimb_compat.inl (namespace freeclimb, after parkour_compat.inl): Tick (main loop, before FollowTick)
+  reads "on the wall" from the controller's gravity < 0.05 for 2 frames (not mounted, not bParaGliding /
+  SkyParkourOngoing) or FreeClimb's log (tailed every 100 ms from the SKSE log folder: Motion lines -> slot, Released
+  lines logged), and the motion along the wall (up / right / in, eased) plus a ray to the wall in front.
+  FollowPaused (FollowTick, after the engage): whenever FreeClimb holds the player follow returns early like seated
+  (prompt cleared, needAnchor), movement controls on (wantControlsOff && !Holding()), SkyrimMenuWantsPad true
+  (WantsPad -> Skyrim takes the controller, kWantsPad holds OoT's input). After the release it waits while the player is
+  in mid-air (<= 4 s), then follow resumes from the player's position (a fall still going -> g_fall).
+  ConsiderWall (follow step, when MantleConsider returned 0 on a wall / climb refusal): a wall 70 u ahead at 1.0 m and
+  1.8 m (x scale x MantleSize), not an invisible wall, normal z within FreeClimb's MaxNormalZ, met within 45 degrees of
+  head-on -> Link stops at it (1, no slide); FreeClimbPushSeconds of pushing (or an OoT jump, g_jumpLift > 8) -> 2:
+  follow pauses, Link faces into the wall, 0.12 s later Skyrim's Jump goes through PlayerControls::jumpHandler
+  (ButtonEvent, as sneak.inl does), ActionJump (epona::JumpAction) if he isn't airborne 0.45 s in. No catch within
+  FreeClimbCatchSeconds -> follow resumes, 3 s cooldown; FreeClimb's log lines during the catch are copied into ours.
+  Weapon drawn / sneaking / stamina below its RequiredToGrab: no handover, logged (every 5 s at most).
+- New src/freeclimb_pose.inl (after glide_pose.inl): the remake's Wall_Climb clips over the live pose with
+  swim::Overlay(..., keepRootHeight=false) (Root's translation dropped: FreeClimb moves the player). Wait; Move_Slow /
+  Move_Fast by sector of the motion (8 directions; OoT -X = Link's right, checked on the baked root motion); hops
+  (Jump_U_FootL/R alternating, L, R, UL, UR); Ready at the catch; Up_Ed when he moves in and up (over the top); drop
+  slots fade the overlay out. FreeClimb's log slot wins when present (run* = fast, hop/kick = hop, *Catch/reach = Ready,
+  *Mantle = Up_Ed, drop/backFlip = fade), else speed: < 12 u/s wait, > FreeClimbFastSpeed fast, > FreeClimbHopSpeed hop.
+  Move clips advance by distance moved along the wall / their own root-motion stride (x kModelUnits x root world scale
+  x MantleSize), phase kept across move clips; 0.15 s crossfades, 0.18 s minimum hold. The model root moves along the
+  facing so Weapon_L/R's forward reach (FK to the root) meets the wall ray (FreeClimbAutoWallGap, +-60 u) plus
+  FreeClimbWallOffset. ApplyLinkPose: climbing flag includes it (no jump lift / foot plant). skyrimDrives is false on a
+  FreeClimb wall while OoT's pose is fresh (follow off too), so the clips play instead of the retargeted Skyrim pose.
+  A "freeclimb: pose ..." line every 2 s on the wall (clip, slot, speeds, wall distance, model offset).
+- tools/bake_link_anims.py: + Wall_Climb_Wait / Ready / Up_Ed, Move_Slow_* and Move_Fast_* (U UR R DR D DL L UL),
+  Jump_U_FootL/R, L, R, UL, UR - from work/link_climb_anims.json (already sampled). 100 clips, 60.7 MB.
+- INI [Parkour]: FreeClimbFollow, FreeClimbPushSeconds 0.35, FreeClimbCatchSeconds 1.5, FreeClimbOoTClips,
+  FreeClimbAutoWallGap, FreeClimbWallOffset 0, FreeClimbFastSpeed 220, FreeClimbHopSpeed 480 (keys inserted into the
+  deployed INI after MantleVault, its other values left as they were; backup .before-freeclimb).
+- Built clean; deployed (Skyrim closed): DLL 0da48fd84d49, PDB, OoTBridgeLinkAnims.bin f73101f9 (backups
+  .before-freeclimb). NOT tested in game. Unknowns for the first run: does FreeClimb zero gravity (the "freeclimb: on the
+  wall (gravity ...)" line), does its log write Motion lines, does the pressed Jump get caught by JumpToAttach (the
+  "freeclimb log:" lines after a handover), the model's distance off the wall.
+- ~19:40 The hookshot / longshot onto a bare wall (user: "will i be able to attach to a wall the enter the climbing
+  animation", then "try the pulltick change"). item_tools.inl PullTick: hooked high with no top within reach (stage 2,
+  which hung kPullHang and dropped) now calls freeclimb::HookCatch first (g_pull.fcWait). HookCatch (not with a weapon
+  drawn or below FreeClimb's grab stamina) starts a hook handover: follow paused, Skyrim has the pad, a HUD line
+  "Hookshot: LB+Y to climb" (FreeClimb.ini [Gamepad] Entry). FollowPaused holds the player at the claw facing the wall
+  (SetPosition each frame; a rise of up to 120 u let through, never a fall: no Skyrim fall damage), presses Skyrim's Jump
+  at 0.12 s, and waits FreeClimbHookSeconds (2.0). Caught: the normal climb (the pose starts with Wall_Climb_Ready; PullAnim
+  returns none while FreeClimb climbs, the brace held at kPullHang while waiting). When follow is back PullTick reads
+  TakeHookResult(): 1 -> the pull ends; else a short brace from where he hung (start = now - (kPullHang - 0.15)) and the
+  drop as before. End() for a hook handover leaves follow's g_fall alone (the pull's drop is the fallback). The wall
+  lift (an upright face with a top) and the climb onto a ledge just above the claw are unchanged.
+  INI [Parkour] FreeClimbHook=1, FreeClimbHookSeconds=2.0 (both INIs; deployed one backed up .before-hookclimb). Built
+  clean, deployed DLL (backup .before-hookclimb). NOT tested in game; the open question is whether FreeClimb catches a
+  player held in mid-air at a wall (jump press / its chord) - "freeclimb log:" lines show its answer.
+- ~20:00 First test (user: "not working in game, link goes still for a moment and link does no climbing"). Bridge log
+  19:40-19:50: FreeClimb DID catch - gravity 0.00 after the handover's jump (the JumpHandler press didn't lift him,
+  ActionJump 00013006 did, caught 0.16 s later) and by itself when follow ran Link into a tree (its automatic wall contact,
+  from the XInput stick it reads itself) - but every catch ended 0.05-0.2 s later. Two causes:
+  1) a one-frame "off the wall" with gravity still 0 (gOff also required !IsOnMount && !OtherModHasGravity, which flipped
+     for a frame): follow resumed mid-climb, pinned the player and took the pad back - FreeClimb lost him. Fixed: once on
+     the wall only the gravity counts, back to normal for 0.25 s before "off"; and after a release follow waits 0.4 s
+     (FreeClimb lets go and re-grips within frames) before taking the pad back.
+  2) FreeClimb's own releases ~0.2 s in (gravity 1.00 measured): unknown - its log wrote nothing about climbs
+     (Diagnostics=0; it logs to Data\SKSE\FreeClimb.log = MO2 overwrite\SKSE, not My Games\...\SKSE where the tail looked,
+     and it reads the pad through XInput itself: "XInput controller available=true"). Now: FreeClimb.ini Diagnostics=1
+     (backup .before-diagnostics), the tail reads Data\SKSE\FreeClimb.log first and copies its Released / veto / manual /
+     invalidated / "restoring native control" lines into ours (<= 300); each "off the wall" logs how long it held, the pad
+     buttons down (B drops, Y hops, LB runs in FreeClimb), moveInputVec, midair, bInJumpState, bIsSynced, weapon, sneaking.
+  Also: the hearts / OoT HUD went off during the handover (SkyrimMenuWantsPad hides them): freeclimb::WantsPad moved out
+  of SkyrimMenuWantsPad into UpdateBackgroundBlock's pad decision only. Built clean, deployed (backup .before-climbfix).
+
+## 2026-11-29 ~19:55 - Riding: seated while shooting the bow
+- Test: "link is standing when shooting his bow on horseback". The remake's horseback bow clips (Pose_Horse_Bow*, Horse_Bow_Attack_*, also Horse_Damage) straighten his legs and lift the Waist - up in the stirrups. rider_pose.inl now plays them only on Spine_1 and the bones under it; legs, Waist and Root stay the gait's, seated in step with Epona. Logs "rider: the bow clips move N bones".
+- The same test: A at a stand while aiming dismounted, and the arrow flew off the horse. A at a stand with the bow out now puts the bow away (itemtools::PutMountedBowAway); the next A gets off. A while moving still spurs.
+- DLL 8e3c346300e3 (deployed; the other session's build of the same sources already put it in the MO2 mod).
+- ~20:00 User: "the tunics do not have icons in the menu and when i select them nothing happens". Log 19:37: plugin side
+  fine (ESP found, Survival guard applied, 6/7/7 tunic shapes). The reader running was started 18:06, before its tunic
+  code: its block is 3736 bytes, but the plugin's 3744-byte view still mapped (views are whole pages; checked: a bigger
+  view of an existing smaller section maps), so g_itemsHasTunics was true and tunicsValid read 0 -> Goron / Zora "not
+  owned" (empty cells, select refused) and the "restart the reader" note never showed. Now, while the reader doesn't
+  publish tunics (TunicsKnown false), all three are offered and the one chosen is worn on the Skyrim side only (model +
+  abilities, g_localTunic), with the note "Skyrim side only: restart the reader so OoT Link changes too"; a reader that
+  publishes takes over. (The 18:47-18:48 tunic lines in reader.log came from my offline tests, not the game.) Deployed
+  DLL afa9adaffaba (backup .before-tunicfix). Not tested in game.
+
+## 2026-11-29 ~19:58 - Hookshot shake, hookshot pull collision, child aim crouch
+- User: "when pulling out the hookshot link how shakes" - the 19:41 log had "OoT Link has out his sword -> Skyrim weapon
+  drawn" as the longshot came up: OoT's sword-out flag is set while the hookshot is in hand, so Skyrim drew the sword
+  under the aim pose. itemtools::HookBusy() (hookshot up, chain out or pull, +0.8 s) now masks kSwordOut for adult Link,
+  as ChildToolBusy does for child Link.
+- User: "hookshot can pull link though ground and certain objects add a feature that stops the hookshot pull if link
+  collides with anything" - PullTick stage 0 checks each step from the last clear spot: knee/waist/head rays (35/80/125
+  u, 22 u ahead); a ground bump up to 35 u lifts him onto it; anything else stops the pull there (claw reels back), on his
+  feet if at the ground, else the drop. The last 60 u before the claw are not checked. Log: "hookshot pull stopped".
+- User: "young link is doing a crouch before he throws his boomerang or shoots his slingshot" - the remake's own child
+  charge clips crouch him (Boomerang_Charge / Sling_Attack_Charge: Skl_Root 0.503 m vs Wait's 0.575, knee ~56 deg vs
+  ~18), and OoT plays them. Child Wait (Player_Child_04_Animation, frame 0) baked as Child_Wait; ChildAimStandOverlay lays
+  it over his hips and legs only (new swim::Overlay lowerOnly) while he readies the boomerang / slingshot and stands
+  still. Clip file 101 clips.
+- Built and deployed with Skyrim closed: DLL 67affe676adb, clip .bin; backups .before-hookcollide. Not tested in game.
+
+## 2026-11-29 ~21:50 - Relics of Hyrule: the remake's models in its items, its songs from OoT's, the Mirror Shield's magic
+- User: "ive installed relics of hyrule, do the mirror shield stuff i also want you to replace all items you can in
+  relics of hyrule with the meshes from OOT", then "also the ocarina songs should trigger the relic of hyrule song
+  equivalent" and "kokiri sword and shield should be scaled for child link". Relics of Hyrule SE 6.6.3.A.9 in MO2
+  ("Relics of Hyrule SE", RelicsofHyruleDragonborn.esp, masters Skyrim/Update/Dawnguard/Dragonborn; scripts in source\).
+- Models: tools/export_relics_nifs.py writes the remake's model at each Relics of Hyrule mesh path it covers
+  (work/relics_models, for an MO2 mod "OoTBridge Relics Models" ABOVE Relics of Hyrule): Master Sword (5 paths, corrupt
+  ones -> Master_Dark), Kokiri Sword (3), Biggoron's Sword / Giant's Knife, Megaton Hammer, Hookshot (4) / Longshot (2),
+  Deku / Hylian / dark Hylian shields (the Mirror Shield of the Desert keeps Relics of Hyrule's OotMShield.nif: user,
+  "it has the og oot logo on in instead of the new one"), Keaton / Truth / Zora masks (every race NIF, skinned 100% to
+  the original's head bone, fitted to its height), ocarinas, nine rupees, token, Heart Container / Piece, Agony, the
+  three Spiritual Stones, beans, Lens, scales, Goron's Bracelet, gauntlet / boot ground models. Records, stats and scripts
+  stay Relics of Hyrule's. Swords keep the remake's sheath as "Scb" (the remake models it around the sword's grip origin:
+  no offset). Collision: the original's rigid body, a convex box shape round the new model; BSXFlags copied. Weapon frame
+  (x, z, -y) as weapon_fit_check; shields fitted by face = thinnest axis on the mass side (the bridge's own -Z test,
+  front-side margin 1.5 u); misc by box axes. Bows, arrows, bombs, worn body armor and non-OoT items left alone.
+- True size: the NIFs carry root NiStringExtraData "OoTBridgeGear" = "true-scale"; MakeGearCopy reads it and PlaceGear
+  holds them at scale 1 on Link's joint (no GearScale / ShieldScale), so the Kokiri Sword and Deku Shield are child
+  Link's own size. Skyrim's other gear on young Link: new ChildGearScale=0.72.
+- Songs: src/relics_compat.inl. ocarina.inl Effect -> relicscompat::OnSong casts the Relics of Hyrule lesser power of the
+  same song on the player (local IDs in the Dragonborn esp, by name otherwise): Zelda's Lullaby 0C6113, Saria 783B9E,
+  Sun 0A0BBF, Time 0BC222 (its SongofTimeActivateScript opens Blocks of Time), Storms 0B723F, Minuet 0AD303, Bolero
+  0AD2FF, Serenade 0AD301, Requiem 0AD306, Nocturne 0AAB29, Prelude 0AD30E; Epona's Song 0A0BBA only with
+  RelicsEponaSong=1 or EponaSummon=0. Their effects need GetItemCount(MAGOOTOcarinaOfTimeRoH 0B2478) == 1 OR
+  (MAGOOTOcarinaFairyRoH 4F395B) == 1 (CTDA 0x2F), so RelicsOcarina=1 gives one of them when itemmenu::Ocarina() says OoT
+  Link owns it (never a second, never removed). Its own cooldown (OcarinaCooldownScript) still applies.
+- Mirror Shield: src/mirror_shield.inl. A shield named "Mirror Shield" (not Damaged / Broken) raised (deflect::g_up or
+  IsBlocking): PlayerCharacter MagicTarget vtable ([4]) CheckAbsorb (0x0B) hooked - hostile effects from a caster within
+  75 degrees in front answer "absorbed" and are queued; spell missiles in front are caught in ShieldStopProjectiles
+  (CatchProjectile: bounced = velocity turned at the aim target, shooter Link; absorbed = killed); flame / cone
+  projectiles in front are removed (the spray stops at the shield). MirrorShield=3: inside the timed window a catch
+  bounces (missiles themselves; sprays answer with Firebolt / Ice Spike / Lightning Bolt every 0.5 s), on a held shield
+  it is absorbed: 3 blasts of one element (sprays: 1 per s of contact) charge it, the other element breaks the charge,
+  lowering the full shield casts Fireball / Ice Storm / Chain Lightning at 2.5 effectiveness along the aim (Z-target,
+  nearest foe in front). 3 stamina per blast. The remake's sounds (make_drop_sounds.py: Weapon_Shield_Mirror charge
+  levels Fire/Ice 1-3, ChargeFailure, BeamReflected; MirrorShield_Bullet_FireChargeBeam_BeamTop; Player guard Fire / Ice
+  / Thunder / Beam). The charge makes the equipped Mirror Shield's shapes self-lit in its colour (Link's copy
+  g_riderLeft, or the player's SHIELD node), pulsing when full; their own emissive goes back after.
+- 78 NIFs (126 DDS, 49 MB) in the new MO2 mod "OoTBridge Relics Models" (MO2 was running: not yet enabled or ordered).
+- Built and deployed with Skyrim closed (DLL 2f3f3be4d546, backup .before-mirror); sounds and INI keys ([Shield]
+  MirrorShield*, [Gear] ChildGearScale, [Relics]) added to the deployed INI without replacing it. Not tested in game.
+
+## 2026-11-29 ~22:10 - Animated Interactions fixed for 1.7.104 and used by follow; Link's own door push / chest opening; the ~21:18 mod batch
+- User: "ive added a few new mods again, can you do the compatibility pass on them i know i want Animated Interactions
+  to be fully compatible", then mid-pass: "you could use links own door opening animation from oot".
+- Batch (MO2 ~21:06-21:19): Animated Interactions 1.8.1, Better Third Person Selection 0.9.0, Skeleton Auto Patch,
+  A-Pose Fix, Loot Spillage, Water Collision Crash Fix 1.1.2, Pandora 5 beta (run 21:19 with AI's patch ticked), RDO,
+  Disable Havok Script Tweak, BEES, Assorted Mesh Fixes, Azurite III (+Enhanced, CS, GTS CS), Community Shaders 2.0
+  add-ons. Relics of Hyrule was already done by another session (relics_compat.inl). Skyrim hasn't run since.
+- Animated Interactions (read from its DLL code, ESP, INIs, Nemesis patch; new src/animated_interactions.inl):
+  - It would crash 1.7.104 by itself: its Activate hook (write_call at ID 42420 = ActivateHandler::ProcessButton
+    +0x1EF) and anim-object hook (ID 43576 +0x22A) use 1.6.x offsets; in 1.7.104 the calls are at +0x1D5 (to
+    ActivatePickRef, 40548) / +0x21F (to 15703) - AI's own SE offsets - and +0x1EF / +0x22A are mid-instruction, its
+    saved originals garbage. It patches in its SKSEPlugin_Load, before ours. animint::RepairAtLoad (SKSEPluginLoad)
+    checks AI's build by its instructions and the game bytes, restores the 5 original bytes at each wrong site, calls
+    AI's trampoline from the right one and sets AI's saved original to that site's target. Mismatch: nothing written.
+    All other IDs / vtables AI uses exist in the 1.7.104 Address Library (one, CommonLib's log folder string, has a
+    fallback).
+  - Follow's A on items (ARMO BOOK LIGH MISC APPA WEAP AMMO KEYM ALCH NOTE SLGM SCRL), non-chest containers and corpses
+    goes the Activate-button way: target on CrosshairPickData +4, the function at ProcessButton's call site (AI's hook)
+    called with the player. Living NPCs, horses, furniture, flora: unchanged. Young Link: unchanged (no rig).
+  - While AI's busy flag (its own global, set at the activation, cleared on InteractEnd / IdleStop) is up, Link's model
+    copies Skyrim's skeleton: whole body standing (follow stops setting the heading so AI's turn runs), from the spine up
+    while Link walks (ApplySkyrimPose upperOnly). AI's "AnimObject*" item node is exempt from HideBodyParts and moved
+    from Skyrim's hand onto Link's wrist. Watchdog: AI's TriggerStored if its activation still waits after 3 s.
+  - Doors and chests use the remake's clips instead (sampled to work/link_door_anims.json, baked into
+    OoTBridgeLinkAnims.bin): DoorPushOpenL_0cm_F_Ang0_FootL (arms and back over the live pose; opened at 0.3 s, a load
+    door at 0.6 s; ends ~0.95 s) and Demo_Front_OpenTreasureBox_Adult (whole body; opened at 1.2 s; moving off first
+    cancels). Chest = CONT with "chest" in its name or model. Locked ones open at once (lockpick / key).
+  - INI [OtherMods] AnimIntRoute, AnimIntPose, OoTDoorClip, OoTChestClip (all 1).
+- Better Third Person Selection: its 3D widget marks its own pick while A uses FindInFront's. RequestPluginAPI(0) ->
+  BTPS_API; slot 2 HideSelectionWidget(std::string) / slot 3 ShowSelectionWidget (checked from the lambdas each slot
+  builds): hidden under source "OoTBridge" while OoT has the pad.
+- hearts_hud.inl's HDR warning fired for Community Shaders' 10-bit frame-generation buffer with HDR off: an
+  R10G10B10A2 buffer only warns when CommunityShaders\SettingsUser.json has "enableHDR": true.
+- No change needed (logged in modcompat::LogOthers where they have a DLL): Skeleton Auto Patch (behaviour character
+  data only), A-Pose Fix (only on failed graph loads), Loot Spillage, Water Collision Crash Fix + BGS's (different
+  hook points), RDO (dialogue data, drawn by the OoT window), BEES, Disable Havok resource, Assorted Mesh Fixes,
+  Azurite, Grass Optimizations (GPU culling; grass_cut.inl unaffected), Post Processing / Upscaling (the HUD hook works
+  through its D3D12 proxy - last run's log), the other CS add-ons. CrashLogger is disabled in the profile.
+- Built clean; deployed (Skyrim closed): DLL d6ac18e796eb, OoTBridgeLinkAnims.bin (backups .before-animint), keys
+  added to both INIs. NOT tested in game. Log lines: "animated interactions: Activate hook moved ...", "... anim object
+  hook moved ...", "doors:", "chests:", "selection:".
+
+## 2026-11-29 ~22:40 - The Master Sword: BotW's glow, x1.5 on undead / daedra / dragons, banish
+- User (BotW screenshot of the glowing blade): "add a custom glow effect to the master sword ... similar to the glow
+  effect that the master sword has in botw/totk ... glow when the enchanment is active ... 1.5x damage to undead, daedra
+  and dragons ... banish daedra that are lower level than link, this should scale with his level".
+- src/master_sword.inl. Weapons named "Master Sword" (not Corrupt / False / Broken). Damage: shield_deflect.inl's
+  ProcessHit wrapper (EngineMeleeHit 38627 +0x4A8) now also hands the player's own melee hits to
+  mastersword::OnPlayerHit (installed when Deflect=1 or the Master Sword wants it): totalDamage / physicalDamage x1.5 on
+  ActorTypeUndead / ActorTypeDaedra / ActorTypeDragon / Vampire. Banish (main-thread task): daedra with level < the
+  player's, not essential, not a boss: Skyrim's own Banish enchantment (the strongest with a kBanish effect) cast with
+  the player's level as magnitude; non-summons (MasterSwordBanishWild=1) also KillImmediate.
+- Glow: export_relics_nifs.py adds two shells round the Master Sword's blade (Blade_Mark triangles above 0.17 m, pushed
+  out 4 mm / 16 mm along the normals; additive, self-lit cyan 0.35 0.85 1.0, black colour map
+  textures\oot\relics\mastersword_glow_d.dds, brightness 1.0 / 0.45) under the node "MasterSwordGlow", hidden in the NIF.
+  mastersword::Tick shows and fades it (0.6 s) on Link's copy (g_riderRight) and the player's model while the sword is
+  drawn with a living foe of those kinds within 3000 u (scanned 4x/s), with a shimmer and a flare on bonus hits; the
+  shells' own emissive goes back before hiding. INI [MasterSword].
+- Built and deployed with Skyrim closed: DLL 868e444f637b (backup .before-mastersword); the 5 Master Sword NIFs and the
+  glow DDS into "OoTBridge Relics Models". Not tested in game.
+
+## 2026-11-29 ~23:00 - Master Sword swing trails
+- User: "can you make it have like cyan sword swing trails when you enchanment is active". master_sword.inl TrailTick:
+  while the glow is at least half up and the blade tip (glow node world * (0, 72, 0)) moves faster than 450 u/s, deep
+  copies of "MasterSwordGlow" ("MasterSwordTrail") are left every 5 u of tip travel (poses between frames lerped;
+  rotation lerped + Gram-Schmidt), on Link's model root while following (else the player's model), each fading
+  (emissive x (1 - age/0.18 s)^2, core 1.0 / halo 0.45 x MasterSwordGlow x 0.8), at most 64. Jumps over 400 u leave none.
+  INI MasterSwordTrails / TrailLife / TrailSpeed / TrailSpacing / TrailGlow.
+- Built and deployed with Skyrim closed: DLL 985420ea9569 (backup .before-trails). Not tested in game.
+
+## 2026-11-29 ~23:20 - Master Sword renders; coat layers dropped; softer glow
+- User asked for renders of the Master Sword plain and with its effect: work/renders/render_master_sword.py (the
+  converter's NIF through export_item_nifs.render; glow shells as masks with a bloom) -> work/renders/master_sword_*.png.
+- The renders showed a speckled hilt: the remake's clear-coat mesh Grip_Coart (Mt_Weapon_Sword_Master_Coat) has the same
+  vertices as Grip in another order and would z-fight in Skyrim. export_relics_nifs.py drops a *_Coat mesh lying on
+  another (order-independent compare); all 78 NIFs rewritten and copied into "OoTBridge Relics Models".
+- User: "make the glow a bit less intense": MasterSwordGlow 2.5 -> 1.5 (code default and both INIs; trails follow it).
+- Built and deployed with Skyrim closed: DLL 801308b88cee. Not tested in game.
+- User: "glow is still too bright": MasterSwordGlow 1.5 -> 0.9 (code default, both INIs, the render). DLL 33af6af3835e deployed.
+
+## 2026-11-29 ~23:40 - The corrupt Master Swords in Dark Link's colours
+- Rendered the dark Master Sword (work/renders/render_dark_sword.py): it looked like the normal one - the remake's
+  Weapon_Sword_Master_Dark has the normal sword's light colour map (Dark Link's darkness is his shader).
+- User (Dark Link Edition replica picture): "yes give it a dark look, it should look like this color paletter wise", then
+  (a black / silver scabbard picture) "use the scabbard color palette from this". export_relics_nifs.py recolours the
+  albedo by hue (recolor / sheath_recolor on the sword_master_dark entry; copies in work/relics_tints): darklink_sword -
+  blue-purple hilt -> black gunmetal, green grip wrap, gold and the warm-grey gem -> red, the cool-grey blade unchanged;
+  darklink_sheath - blue body -> black, gold trim -> silver-white, brown strap -> near black. Corrupt / CorruptDeep NIFs
+  and their DDS copied into "OoTBridge Relics Models". Not seen in game.
+- User: "the scabbard parts look white instead of a steel/silver color": darklink_sheath trim now steel (0.36 + 0.34 x value, faint cool tint) instead of 0.62 + 0.38 x value. Redeployed.
+
+## 2026-11-29 ~23:55 - Mirror Shield: polished mirror plate
+- Rendered Relics of Hyrule's Mirror Shield of the Desert (work/renders/render_mirror_shield.py). User: "i feel like the
+  metal part in the center should be shinier". export_relics_nifs.py shiny_mirror(): copies of OotMShield.nif /
+  OotMShield2.nif (Relics of Hyrule's own mesh and logo kept) where the "Face" shape's EnvMap is Skyrim's
+  textures\cubemaps\chrome_e.dds (was shinyglass_e), Env_Map_Scale 1.0 -> 1.6, Glossiness 100 -> 300, Spec 1.5 -> 2.5,
+  and textures\oot\relics\mirrorshield\ copies of its colour map (x1.12 + 0.04) and env mask (x1.3 + 0.12). Frame and grip
+  unchanged; collision kept. A first try (x1.3 colour, x1.6 mask, scale 2.0) read as a white panel. Copied into
+  "OoTBridge Relics Models". Not seen in game.
+
+## 2026-11-30 ~00:10 - The remake's Fairy Bow in Relics of Hyrule's Fairy Bows
+- User: "can you also grab the fairy bow from oot?". Skyrim bows are rigged (Bow_MidBone, Lo/UpBone1-2, StringBone1-2;
+  the string's middle weighted 0.5 / 0.5 to the string bones, its ends to the outer limb bones, read from Relics of
+  Hyrule's FairyBow.nif; behaviour graph Weapons\Iron\IronBow.hkx). export_relics_nifs.py write_bow(): a new NIF with
+  that rig copied exactly (bone tree and local transforms, skin-to-bone, global-to-skin) and its root extra data
+  (BGED, INV, BSX 202, Prn "WeaponBow"), the remake's Weapon_Range_Bow mesh at its real size turned into the Skyrim bow
+  frame (R_MODEL = plugin.cpp kBowMount inverted) and its own skin weights mapped bone for bone (Skl_Root -> MidBone,
+  Bow_1/2_L/R -> Lo/UpBone1/2, String_1 tips -> Lo/UpBone2, String_2 middle -> StringBone1/2), "true-scale".
+  FairyBow.nif and FairyBowEnhanced.nif. Render (work/renders/render_fairy_bow.py) with the string bones moved back:
+  the string pulls into a clean V, beads following. Copied into "OoTBridge Relics Models". Not seen in game.
+
+## 2026-11-29 ~22:15 - Detailed MiniMap: where the remake has its minimap, and the remake's look
+- User: "the minimap mod i have is in the wrong location, can you place it where it would be on the screen in oot, could
+  you also work on making the minimap more oot like".
+- Why it was still top right: the 19:00 fix moved it only when DetailedMiniMap_User.ini had no Anchor, but the mod's
+  menu writes every key into that file (Anchor=1 included), so the bridge always took it for the user's own choice.
+- The remake's spot, from its own layout (Common.blarc MapMenu_00.buil, BFFH: string table of u64 offsets at 0x650,
+  pane records of 0x44 bytes at the pointers in 0x320..0x650: rot xyz, scale xy, ?, trans xy z, ?, size w h):
+  P_MiniMapFrame_00 at (+1536, -690) on the 3840x2160 canvas (centre origin, y up), 552 square; the map inside
+  (N_VRS_00 / S_MapTex_00) 530. At 1080p: a 265 px map, 60 px from the right edge, 62 from the bottom. Square
+  (MiniMapFlame_00 / MiniMapDungeonMask_00 are square), and like OoT's minimaps flat and north up.
+- New tools/make_oot_minimap.py -> mod/textures/DetailedMiniMap/frames/OoT/{square,round}.dds (the remake's
+  MiniMapFlame_00: white sketched edge + dark grainy vignette, laid on the mod's frame template: band 14..50 px of 512)
+  and icons/OoT/*.dds (26: 14 remake map icons - Link's gold arrow for pointer / player, Treasure, ShopTreasure, Door,
+  Boss skull for enemies, gold skull for bodies, ShopMedicine pot, fishing, magic bean, frog, the chevron for quests,
+  the rupee for loot; the rest copied from the mod's Vanilla set so nothing falls back to its round Default badges).
+  The carpenter heads all carry a "rescued" tick, so NPCs keep the plain icon. Wired into build_assets.py (sprites
+  step; textures/DetailedMiniMap in INSTALL). Game-derived: stays out of git (whitelist).
+- mod_compat.inl: MiniMapCorner replaced by MiniMapOoTLook=1 (MiniMapCorner=-1 still means leave it): writes the
+  preset into DetailedMiniMap_User.ini ONCE, recorded in DetailedMiniMap_OoTBridge.txt ([OoTBridge] Look=1) so later
+  menu changes stay: Anchor 3, OffsetX 60, OffsetY 62, MinimapSize 265, MinimapRound 0, MinimapCorner 6, tilt 90,
+  NorthUp 1, Compass 0, ZoneName 0, DynamicZoom 0, Style 0 with the remake world map's colours (ground .52 .56 .27,
+  buildings .80 .70 .48, roads .83 .72 .45, water .24 .38 .36, fog .086), FrameStyle / IconStyle OoT when installed.
+- Applied by hand to the user's MO2 overwrite DetailedMiniMap_User.ini too (backup .before-ootlook) with the marker,
+  so it shows at the next start instead of the one after. Textures copied into "OoT Bridge (test)". DLL built clean
+  and deployed (83ca09b65457, backup .before-ootminimap; carries the other sessions' current source too). Deployed INI:
+  MiniMapCorner -> MiniMapOoTLook. Not seen in game yet: whether OffsetX/Y measure to the map or to its frame, and how
+  the grainy vignette reads over the map.
+
+## 2026-11-30 ~00:25 - Song effects: Relics of Hyrule's or the bridge's, per song
+- User: "remove the bridge side effect for the song of time, sarias song", then "disable the sun song and storm song
+  effects on relics of hyrule too". relics_compat.inl: BridgeSongEffectsOff (default TimeSong, SariaSong) - ocarina.inl
+  Effect skips the bridge's own effect (no age switch, no Clairvoyance) after casting Relics of Hyrule's song; the replay
+  and banner stay. RelicsSongsOff (default SunSong, StormSong) - OnSong casts no Relics of Hyrule spell for them (the
+  bridge's time-lapse and storm only). INI [Relics]. DLL 0a8746d2a623 deployed (backup .before-songsoff). Not tested in game.
+
+- 2026-11-29: Stamina wheel off (user: "disable the custom stamina wheel as i downloaded a mod that already does that"). New
+  [Combat] StaminaWheel (default 0, also in the Settings tab): off = no wheel, and Skyrim's stamina meter is no longer
+  hidden by the HUD, so the other stamina mod owns it. Built and deployed to OoT Bridge (test) (old DLL/INI kept as
+  *.before-staminaoff; the deployed INI only got the new line). Not run in game yet.
+- ~22:40 User, after the mock-up (work/ui/minimap_on_hud.png): "looks good but i think the minimap should be on the
+  lower left instead of the lower right". Preset v2 (kLookVersion 2, so a v1 install gets it once more): Anchor 2,
+  OffsetX 60, OffsetY 112 - raised over the bridge's rupee counter (oot_hud.inl hud.rupee: box top ~980 px at 1080p,
+  shown 2 s after a pickup). Applied by hand to the MO2 overwrite DetailedMiniMap_User.ini, marker Look=2. DLL rebuilt
+  clean and deployed (4957f068cd78). Mock-up redrawn with a rupee counter: no overlap. Not seen in game.
+- ~22:55 User: "fix border position". make_oot_minimap.py FRAME_OUTER 14 -> 0: the remake frame fills the whole 512
+  texture, its white border on the very edge (at 14 px in, a strip of map showed outside it in the mock-up). Rebuilt;
+  frames/OoT/{square,round}.dds copied into "OoT Bridge (test)". Mock-ups (work/ui/minimap_closeup.png,
+  minimap_on_hud.png) redrawn. Link's arrow size unchanged. Not seen in game.
+
+## 2026-11-29 ~23:30 - OoT's enemies on Relics of Hyrule's: the remake's models with their own clips; undead flags; Creature Motion kept
+- User: "can you replace the custom enemies in relics of hyrule with their oot counterpart from the remake? feel free to
+  use the oot animations if you can", then "let me see renders of these enemies too", "keep the creature motion mod i
+  have installed for creatures that may need it" ("it lets floating enemies actually float and enable enemies to wall
+  run, jump off walls ect") and "also make sure the correct enemy types have the undead flag".
+- Route = Epona's: tools/export_enemy_nifs.py writes 21 remake enemies as skinned NIFs on their own skeletons
+  (mod/meshes/oot/enemies, textures/oot/enemies; parallel BfresExport with a stop once the DAE is written - the
+  exporter hung 10 min on the Dodongo), tinted variants (Fire/Ice/Thunder/Toxic Keese, White/Black Wolfos, White
+  Skulltulas, six Tektite colours), fur cards tinted from *_HairColor_* (the Wolfos came out snow white without it).
+  tools/bake_enemy_anims.py bakes every clip OoTBridgeEnemies.json names into SKSE\Plugins\OoTBridgeEnemy_<key>.bin
+  ("OENM" v1); the remake's enemy clips are in place (Root never moves), so each walk / run loop's ground speed is
+  measured from its planted feet (FK). The Gibdo uses the ReDead's clips, the Blue Tektite the Red's.
+- mod/SKSE/Plugins/OoTBridgeEnemies.json (hand-written, tracked): enemies (roles idle / combat_idle / walk / run /
+  alert / attack / hit / block / die, anchor bone for flyers, lift, rate, topple / vanish deaths, undead) and rules
+  (race editor ID / skin mesh / whole-word name). Keese (Chaurus Flyer, anchored to its pelvis), Like Like, Lizalfos
+  (Brute -> Dinolfos), Dodongo, ReDead, Gibdo, Skulltula (+Big x1.8), Gold Skulltula, Skulltula Hatchling -> Gohma larva,
+  Stalfos / Staltroop, Stalchild, Wolfos, Bubble (Ice Wraith, anchored to IW Head), Moblin, Armos (Titan x3), Tektites,
+  Iron Knuckle, Poe / Big Poe (Greater, Master). Left alone: Bokoblins, Darknuts, River Zoras, the Stal variants
+  without an OoT counterpart, bosses, cows / cuccos.
+- src/oot_enemies.inl: every high-process actor within OoTEnemyRange a rule matches gets its model on its 3D, its own
+  geometry hidden each frame (nodes, AI, collision untouched), clips from what it does: dead -> die (held; Lizalfos /
+  Dinolfos tip over, Keese / Bubble / Tektite / Poe / Stalfos / Stalchild / Armos vanish after), health drop -> hit
+  (block when blocking), attack state rising -> attack (x rate), combat start -> alert, else idle / walk / run by real
+  speed timed to the clip's ground speed. Crossfades 0.08-0.25 s.
+- Creature Motion 1.5.0 (flight / crawl / burrow / leap, by skeleton: 24 fly, 22 crawl in this load order) keeps
+  driving the actors; the model follows the actor (flight, floating, leaps, wall jumps) and, OoTEnemyFollowTilt=1, the
+  swing of NPC Root's up axis past ~12 degrees plus its offset (wall / ceiling crawling). Its log names the tilt node:
+  check it says NPC Root when a Skulltula climbs.
+- Undead: Relics already flags its Stalfos / Stalchild / ReDead / Gibdo races, Hero's Shade and InvisibleRaceUndeadRoH
+  Poes; ootenemies::ApplyUndead (kDataLoaded, OoTEnemyUndead=1) adds Skyrim.esm ActorTypeUndead 00013796 to NPC records
+  of "undead" enemies that lack it: the Bubbles (BubbleRace) and the Poes on 00071E6A / InvisibleRaceGhostlyRoH / the
+  Master Poe 046190CA. Keese, Wolfos, Lizalfos, Skulltulas, Tektites, Moblins, Armos, Iron Knuckles stay living.
+- tools/render_enemy_preview.py: CPU-skinned renders posed from the bins the way the plugin does (work/renders/enemies:
+  all.png, variants.png, <key>.png with idle / walk / attack / die). build_assets.py items step runs export + bake;
+  INSTALL has meshes/oot/enemies + textures/oot/enemies.
+- Built and deployed with Skyrim closed (DLL 18ab2531b391, backup .before-ootenemies; [Enemies] section added to the
+  deployed INI before [MasterSword]; 35 NIFs, 185 DDS, 21 bins in "OoT Bridge (test)"). Not seen in game yet.
+- ~23:10 User: "why does the minimap have a static type look around the edges with white dots everywhere?" -> "drop the
+  specs". MiniMapFlame_00's RGB is grey noise with white specks over a smooth alpha fade; drawn as is, the specks read
+  as TV static (the remake's layout material most likely tints them; its colours were not read). make_oot_minimap.py
+  despeckle(): the near-opaque sketched border (alpha >= ~0.7..0.97 ramp) stays white, the fade becomes plain
+  (0.086, 0.086, 0.086) with its alpha blurred 2 px. Rebuilt, frames copied into "OoT Bridge (test)", mock-ups redrawn.
+- ~23:20 User: "also remove the vignetting". despeckle() -> border_only(): only the sketched white border is kept
+  (alpha ramp 0.70..0.97 of MiniMapFlame_00), everything inside it transparent. Rebuilt, frames copied into "OoT Bridge
+  (test)", mock-ups redrawn (the dark patch there is the mock's fog of war, Detailed MiniMap's own Fog=1).
+
+## 2026-11-30 ~00:40 - Outfit Recognition Framework hears Link's look; NPCs' own remarks on Link (child Link above all)
+- User: "ive added in outfit recognition framework, can you make it work with oot bridge and have them comment on links
+  appearance, some comments about link being a child are important when playing as child link".
+- ORF 1.2 (Nexus 163502, "Outfit Recognition Framework.esp", ESL, 34 KYWD ORF_*, 1811 INFO): its hello lines are
+  conditioned on WornHasKeyword ORF_<x> run on PlayerRef (2053 of 2445 such conditions; the rest are the NPC's own
+  clothes). It has ORF_FromOtherGame (60 lines, "You do know this is Skyrim, right?"), ORF_OutOfPlace, colours, Flimsy.
+  None of the lines on those keywords sit behind ORFSuggestiveComments. Nothing about a child player.
+- src/outfit_look.inl (new): at data load every ORF_ keyword (not ORF_Ignore) is collected and the WornHasKeyword and
+  GetPCIsSex entries of Skyrim's SCRIPT_FUNCTION table get our condition functions (REL::safe_write of the
+  conditionFunction pointer; the originals are called for everything else). While following: ORF keywords on the
+  player = Link's look (INI [Outfit] OutfitKokiri / OutfitGoron / OutfitZora / OutfitChild), the hidden Skyrim armour's
+  ORF keywords don't count (OutfitHideSkyrimGear), GetPCIsSex answers male (OutfitLinkIsMale). A self-test evaluates
+  one Link keyword through a TESConditionItem the first time and logs whether Skyrim's conditions go through the hook.
+- The bridge's own remarks: SKSE\Plugins\OoTBridgeRemarks\*.json (00_Link.json: 62 lines, 39 for child Link - parents,
+  lost, too young for a sword, bedtime, inns, temples, guards, Skyrim's children asking to play - weighted 2-5; adult
+  Link: Bosmer / ears, fairy, Goron / Zora tunic, iron / hover boots, Master Sword). Conditions on Link (age, tunic,
+  boots, fairy, weapon drawn, Master Sword), the speaker (adult / child / guard, sex, race), location keyword, interior,
+  night. An NPC within NpcRemarkRange, facing Link, with line of sight, not hostile / in combat / asleep / already
+  speaking (SubtitleManager), rolls NpcRemarkChance once per approach; one line per NPC per NpcRemarkHours game hours,
+  never the same line twice a session, NpcRemarkGap s between remarks, none while sneaking or while Navi comments.
+  Shown in the remake's balloon over the NPC's head (navi_comments.inl's DrawComment split into DrawBalloon; darker
+  fill, warm edge, the NPC's name on the first line), drawn in Navi's overlay slot. Files re-read when they change.
+- Settings tab (World): "NPCs see Link's look", "NPC remarks on Link", "Remark chance".
+- Built clean and deployed to "OoT Bridge (test)" with Skyrim closed (DLL 8f708c14857e, backups *.before-outfit; the
+  deployed INI got only the [Outfit] section, before [Relics]; OoTBridgeRemarks\00_Link.json). Not seen in game yet:
+  the log line "outfit: self-test ..." says whether ORF hears Link.
+
+## 2026-11-30 ~01:00 - Relics of Hyrule: new Phantom Sword models (and a Goddess Sword draft, not deployed)
+- User: "can you make a better version of the goddess sword to replace the one in relics of hyrule?", then "work on
+  the phantom sword instead" (Goddess Sword stopped after several guard redesigns: "its fine"). Phantom Sword
+  iterations: "a bit more realistic so a longer thinner blade and the scabbard needs to be completely reworked ...
+  similar to the master sword overall" / "in terms of proportions" / "i mean the entire sword"; arms "not the same
+  thickness throughout ... uneven"; "the blade should also be thinner"; "make the scabbard fit the blade"; "the blue
+  designs on the blade they should be slightly embedded"; then "Deploy it".
+- tools/make_hylian_swords.py (new): procedural swords, nothing game-derived (geometry from measured outlines,
+  textures painted in numpy). Writes NIFs at Relics of Hyrule's paths, keeping the original's root name, BSXFlags,
+  BSInvMarker, "Prn" and collision body (shape -> convex box round the new model); shaders copied from the original's
+  shapes (environment-mapped, vanilla cubemaps), "OoTBridgeGear" = "true-scale"; scabbard shape named "Scb" (sheath
+  files: "ScbLeft_*" under the original's ScbLeft node). --preview writes OBJ + PNG for tools/render_sword_preview.py
+  (new: Blender 5.0 front / guard / three-quarter / blade close-up / sheathed renders); --deploy copies into
+  "OoTBridge Relics Models".
+- Phantom Sword (Phantom Hourglass's): design from the game model (Hyrule Warriors render measured on the wiki's
+  image: collars, hourglass between two posts, arms rising into scroll curls, forked pommel) and the user's replica
+  photo; proportions fitted slice by slice to the bridge's Master Sword NIF (guard 2..12.4, grip 2..-11, pommel
+  -11..-15.5, blade 10..76.5 at half-width 3.0 / 3.2 base). Steel-blue blade, dark-blue inlay (centre line, keyhole
+  and dots, V over the eye-and-crescent) set into a shallow groove in the normal map; arms one constant-width band
+  with a matching curl; slim deep-blue scabbard fitted to the blade with gold piping, locket (enamel panel, emblem),
+  band and chape (the game has no scabbard: own design). Written to PHPhantomSword / PHPhantomSwordHilt (gold
+  hourglass), PHPhantomSwordLesser (empty glass hourglass), PHPhantomSwordBlade (blade + tang) and the two sheaths.
+- Deployed to X:\MOSKYRIM\mods\OoTBridge Relics Models (meshes\weapons\hylian\Noble\*.nif - nothing was there
+  before - and textures\oot\relics\phantom_*.dds, sword_glow_*.dds). Read back: all textures present. Not seen in
+  game yet.
+- Goddess Sword: built (work/relics_models, GoddessSword / GoddessSwordsheath / GoddessSwordStatic) but NOT deployed;
+  the user wasn't happy with the guard. --only goddess --deploy would ship it.
+- ~00:55 User: "can you make an extremely rare comment where someone recognizes link as the hero of time?" Remarks get
+  two keys: "rare" (only considered in that share of remarks, rolled each time) and "once" (true, or a group name: one
+  line of the group a session, by one NPC). 00_Link.json: four Hero of Time lines (plain, with Navi, with the Master
+  Sword, and child Link with Navi - "he grew up in the blink of an eye"), rare 0.005, once "heroOfTime", weight 100 (so
+  when the roll lets one in, it wins). Built clean, deployed (DLL 0bc5b060332c). Not seen in game.
+
+## 2026-11-29 ~23:55 - OoT's enemies all over Skyrim; Wolfos for trolls; night Stalchildren; glowing eyes; elemental auras
+- User: "it would be a waste to keep these contained to relics of hyrule areas, can you add them to other skyrim areas
+  (they should be placed appropriately based on location) stalchilds can spawn at night and tunnel out of the ground
+  like in oot", then "for wolfos specifically have a chance for them to replace troll spawn", "also make sure all the
+  enemies that would have glowing eyes in oot have glowing eyes in skyrim" and "make stuff like flaming keese have the
+  correct elemental effect applied around them".
+- Relics of Hyrule already overrides some vanilla lists (Skulltulas in LCharFrostbiteSpider*, Wolfos / Tektites in the
+  forest / snow predators, Stalchild + Stalfos in LCharSkeletonMeleeMixed, ReDead / Gibdo in a few SubCharDraugr lists).
+  ootenemies::InjectLists (kDataLoaded, OoTEnemySpawns=1) adds the rest at runtime (TESLeveledList entries resized
+  through the game allocator, kept sorted, no plugin overrides): OoTBridgeEnemies.json "spawns" - Keese of every
+  element + Skulltula hatchlings -> LCharNuisance; Keese / Bubbles -> LCharDraugrCompanion; Keese / Like Like /
+  Lizalfos -> LCharFalmerCompanion and LCharChaurus; Ice Keese -> the Frost companion lists; LCharLizalfos + Feral
+  Moblin -> LCharAnimalMarshPredator; Moblin -> forest predators; Dodongo -> canyon / hills predators; Wolfos ->
+  LCharWolf / plains predators; LCharTektiteCommon -> LCharMudcrab; Bubbles + LCharPoeRoH -> LCharSkeletonMeleeMixed;
+  ReDead / Gibdo lists -> draugr melee lists; Iron Knuckle -> draugr boss lists; Armos -> Dwemer automaton / sphere,
+  Armos Titan -> centurion lists.
+- Trolls: "beside" entries put a Wolfos (White Wolfos for frost trolls) next to every EncTroll / EncTrollFrost entry in
+  every leveled list of the load order; troll_swap (OoTEnemyTrollSwap=1) replaces 35% of directly placed trolls (fixed
+  hash of the ref's form ID, so the same ones every time) with a Wolfos when their cell loads (troll disabled).
+- Night (OoTEnemyNight=1): 19-6 h, exterior, no LocTypeCity/Town/Settlement/Habitation/Dwelling/OrcStronghold/
+  MilitaryCamp/Farm/LumberMill/Castle/Inn/PlayerHouse in the location chain: every 5-12 s a Relics Stalchild is placed
+  650-1300 units from Link on the ground (GroundBelow), AI off while the remake's Appear plays (starts fully under the
+  ground; kTunnelRate 1.25), max 4, every 10th x1.6; 8% Poes (Appear). Dawn / town: the ones not fighting play
+  Disappear and are deleted; corpses deleted after 60 s; left-behind ones (6000 u, interiors) deleted. Leftovers after
+  a load (FF refs of those bases) are adopted.
+- Glowing eyes: export_enemy_nifs.py reads each model's materials (MatDump: ns_enable_emission + _ec*/_em* samplers;
+  file names where MatDump crashes - Tektites) and writes eye glow maps (<key>_<mat>_g.dds; Emc colour maps as they are
+  plus the Enemy_Eye_Light highlight, Emm masks x the eye albedo, Keese / Poes yellow) on Skyrim's Glow shader (SLSF2
+  glow map, own emit x1.2): Keese, Lizalfos, Dinolfos, Dodongo, Gibdo (glint), Skulltulas, Stalfos, Stalchild, Wolfos,
+  Bubble, Moblin, Armos, Gohma larva, Poes, Tektites. The ReDead, Iron Knuckle and Like Like have none in the remake.
+- Elemental auras: rules carry "fx" (fire / ice / thunder / toxic: the four Keese, Nameless Red / Blue / Green Bubbles);
+  StartFx applies Skyrim's cloak hand-effect art (036342 / 042854 / 05B1BD / PoisonCloak01 1046CD) on the OoT model's
+  Skl_Root and an effect shader (EnchFire 04E810 / EnchFrost 04FA1D / EnchShock 059EDA / AlchArmorPoison 10BEAD) on the
+  actor; finished on death / detach. (Relics' own AbFX* abilities show nothing over the OoT model: script-driven or on
+  the hidden body.)
+- Built and deployed (DLL b266c179eea3, backup .before-enemyspawns; JSON, NIFs with glow, 21 glow DDS, rebaked
+  stalchild / poe bins; INI keys OoTEnemySpawns / TrollSwap / Night added to the deployed INI). Not seen in game.
+- ~23:40 Second test (user: "still not working, link just stands still temporarily and nothing happens"). FreeClimb's
+  Diagnostics log (Data\SKSE\FreeClimb.log): attachmentsSinceLoad=0 all session - it never attached; its only climb lines
+  are "pre-climb-baseline" shape witnesses at load. The bridge's "on the wall" events were controller gravity reading 0
+  for 0.27-0.30 s at a time while Link simply ran (cause unknown, not FreeClimb) - each paused follow: the stand-still.
+  The handover's Skyrim Jump DID lift the player (no ActionJump fallback needed) at a tree, and FreeClimb ignored it:
+  it reads its entry from XInput / GetAsyncKeyState itself, so nothing pressed inside Skyrim starts it.
+  Now: gravity alone counts only after 0.45 s at 0 (0.1 s while a handover waits); FreeClimb's "Character rig attached"
+  log line counts at once ("Pose release:" ends it). The handover no longer presses a jump: Link stops at the wall,
+  Skyrim takes the pad (OoT's input held, so Y / LB don't use OoT items), a HUD line "Climb: Y (or LB+Y)", and the
+  player's own press (Skyrim's Jump -> JumpToAttach, or FreeClimb's chord) grabs; stick pulled back / hard sideways ends
+  it at once (2 s cooldown); FreeClimbCatchSeconds 2.5 (was 1.5). The hookshot hold no longer presses a jump either
+  (its HUD line already asks for the chord). PressJump removed. Built clean, deployed (backup .before-climbpress).
+
+## 2026-11-29 ~23:40 - Animated Interactions removed by the user
+- User: "i had to remove animated interactions because it is not compatible with the latest skyrim version" (MO2:
+  "-Animated Interactions"). animated_interactions.inl needs nothing: without AnimatedInteractions.dll, RepairAtLoad
+  returns at once (g_ai.loaded false), Usable() is false so follow's A activates the old way, and Link's own door push
+  / chest opening (OoTDoorClip / OoTChestClip) never depended on it. The 23:22 run (first without it) logged no
+  "animated interactions:" lines, as expected.
+- Same run: Skyrim crashed at 23:32:23 - access violation reading 0x1F8 at SkyrimSE.exe+0x7964F2 (thread 95032), Link
+  standing still, about a minute after the last menu. The frames are all SkyrimSE.exe / skse64; the bridge's +0xAF38D,
+  +0xE746A, +0x178B94 were only found on the stack. Not investigated yet.
+- ~23:40 User: "the new minimap stuff didnt apply" - in game (23:22 start) the minimap moved to the lower left but kept
+  its old look. On disk all was right: _User.ini has Style 0 / FrameStyle OoT / IconStyle OoT / MinimapRound 0, the
+  OoT textures in "OoT Bridge (test)", the bridge saw its marker. The one difference from Detailed MiniMap's own frames
+  and icons: mine had no mips (flags 0x100F, caps 0x1000) where its own carry the full chain (flags 0x2100F, mips 10 /
+  8, caps 0x401008); its loader (frames from Data\Textures\DetailedMiniMap\frames\<style>\<shape>.dds, icons "did not
+  load" -> its defaults) most likely refused them. make_oot_minimap.py now writes the full mip chain (alpha-weighted
+  halving): headers and sizes byte-identical to its own (1398228 / 87508). Re-installed. Its log stays empty
+  (DebugLog=0), so the cause is not confirmed from a log. If it still shows Leather / Vanilla: check whether "OoT" is in
+  its menu's frame list (folder enumeration through MO2's VFS) and turn DebugLog on once.
+- Same log: a crash at 23:32:23 (access violation in SkyrimSE.exe+0x7964F2, bridge addresses on the stack) right after
+  the HUD's RT item flipped none <-> Item_DekuStick several times. Not minimap-related; offered as its own task.
+
+## 2026-11-29 ~23:45 - Follow mode on by default at launch; a Settings tab switch for it
+- User: "can you make it so follow mode is enable by default on launch, also add a setting in the menu to disable
+  this".
+- plugin.cpp: g_settings.followOnLaunch (INI [Follow] FollowOnLaunch=1, default on). At the launch's first
+  kPostLoadGame / kNewGame, follow is armed (g_followOnLaunchArmed; once a launch, g_followOnLaunchDone) and FollowTick
+  turns g_followWanted on as soon as OoT's Link is there (g_guestAlive + kLinkFound, player 3D loaded, alive), with the
+  usual "OoT Bridge: following Link" message. Not straight at load: follow wanted while Longshot isn't running would
+  hand OoT a pad nobody reads (UpdateBackgroundBlock gives OoT the pad on g_followWanted alone). The hotkey before then
+  cancels it; later loads in the same launch keep whatever the player chose. Log: "follow at launch: ...",
+  "follow requested at launch".
+- settings_tab.inl: "Follow mode at launch" first in Follow and camera. Both INIs (repo + deployed) got the key and its
+  comment after FluidMotionPlayer.
+- ~00:10 First in-game test (load slot 0F): table loaded, 60 list entries added (0 missing), 16 NPC records marked
+  undead, troll swap and night spawner up; two night Stalchildren tunnelled out, were locked on, hit and killed. Then a
+  CRASH 60 s after the first kill (SkyrimSE+0x7964F2; LookupByID / GetWorldspace / cell on the stack): the corpse
+  cleanup deleted the actor from inside the player update, and the 2 s leftover scan could adopt it again. Remove() now
+  runs Disable + SetDelete from SKSE's task queue, removed IDs are never adopted or touched, cell-less actors dropped.
+- User: "when defeated the model just lays there can you make the dead model for them a pile of bones". Two causes: a
+  corpse leaves the high process list, which took the OoT model off and showed Relics' own skeleton lying there (now
+  every actor wearing a model keeps being processed while loaded, any list); and the death itself. die_opts "pile"
+  (Stalchild, Stalfos - OoT's Stalfos collapses too): after the death clip every joint drops over 0.45 s into a heap
+  round the feet (fixed scatter per actor), each rigid bone piece laid with its long axis flat and its centre on its
+  spot (export_enemy_nifs.py pile_axes -> SKSE\Plugins\OoTBridgeEnemyAxes_<key>.json, PCA of the vertices skinned to the
+  joint; a plain random flat turn stood the Stalfos' sword on end), the skull upright on top. Night corpses stay 90 s.
+  Preview work/renders/enemies/bone_pile.png. Deployed (DLL 71b5bfa77fbd, backup .before-bonepile).
+- Built clean; deployed (Skyrim closed): DLL 71b5bfa77fbd (backup .before-followlaunch). Not tested in game.
+
+## 2026-11-29 ~23:45 - Stalchild corpse-removal crash: delete only after the disable has happened
+- User: "skyrim just crashed". OoTBridgeSkyrim.log 23:32:23.609: access violation reading 0x1F8 at SkyrimSE.exe+0x7964F2,
+  the same address as the earlier corpse-cleanup crash, about 60 s after the first Stalchild kill (23:31:23). The move to
+  SKSE's task queue did not fix it: the stack is SKSE's task hook (skse64+0x1990C) -> the game's task dispatcher (ids
+  36891 -> 36991) -> TESObjectREFR::Disable (19801, the one after Enable = 19800) -> 38065 -> 41702.
+- Cause (disassembly, address library versionlib-1-7-104-0.bin is format 5: 96-byte header + dense u32 id->offset
+  array): an Actor's virtual Disable only queues a game task. Remove() called SetDelete(true) right after it, so the
+  delete went first. The queued disable then frees the AIProcess (+0xF8), drops the movement controller (+0x150) and
+  builds a new one (0x1D0 bytes). Its constructor stores LookupByID(formID) (14617) at +0x1B8. That was null for the
+  deleted actor, and 41702 read [null+0x1F8].
+- Fix (oot_enemies.inl): Remove() queues Disable only. PendingDeletes() (every frame from Frame) queues SetDelete(true)
+  once the handle reads IsDisabled() and 1 s has passed (gives up after 10 s, disable only). Remove() now logs
+  "oot enemies: removing ..." because corpses should stay 90 s and both crashes came at about 60 s. Not explained yet.
+- Built clean; deployed (Skyrim closed): DLL 700bc4d00866 (backup .before-deletefix). Not tested in game.
+- User: "after all these new enemies are defeated the should disappear in a cloud of smoke like they do in oot after a
+  few seconds". Puff (OoTEnemyPuff=1, JSON "puff": after 2.5 s, explosion Skyrim.esm FXdustDropMedExplosion 01A13B):
+  2.5 s past the death clip (+0.45 s bone pile) the model is culled, a task places the smoke burst and drops the corpse's
+  playable items on the ground, then Remove() (spawned FF refs: disable, delete after the disable - the other session's
+  fix for the second crash) or a plain disable (placed refs, quests safe). Not for bodies met already dead or commanded
+  actors. Deployed (backup .before-puff).
+
+## 2026-11-29 ~23:58 - Quick select closing itself
+- User: "game no longer pausing when using the quick menu so its stopping me from selecting the item i want". The 23:45 and
+  23:48 logs: every RB open was followed 0.01-0.9 s later by "quick select: closed (item data gone)" - one frame where
+  Snapshot() met the reader mid-write closed it (the reader rewrites the items block often now, with the counts ledger).
+  item_menu.inl Tick keeps the last good copy for up to 1.5 s when a frame can't read it (both the quick select and the
+  grid). Log: "item menu: item data unreadable this frame; the last copy stands in" (once per 5 s).
+- Built and deployed with Skyrim closed; backup .before-quickgap. Not tested in game.
+- ~23:55 Now applied in game (the mips were it). User's screenshot (2000x1125): "the white boarder is bigger than the
+  actual map, there is also two player arrows in opposite directions on the map, also the map overall is a little big
+  and should be lower on the screen and more to the left". Measured: Detailed MiniMap draws the frame texture 1.25x
+  the map (border 344 px around a 275 px map = 330 / 264 at 1080p), so the map edge is 51.2 px into the 512 texture.
+  - make_oot_minimap.py: FRAME_OUTER = 43 (MAP_EDGE 51.2 less the remake's 11/552 overhang): border at 43..48 px, just
+    outside the map as in the remake. player.dds blank: the mod draws it under the turning pointer, and as the same
+    arrow it showed a second one, reversed; the pointer stays Link's arrow (if it turns out backwards, flip it).
+  - Preset v3 (kLookVersion 3): MinimapSize 225, OffsetX 30, OffsetY 62 (the remake's bottom gap). The rupee counter
+    moved beside it: make_oot_menu.py hud.rupee x 0.06 -> 0.272, y 0.93 -> 0.92 (bottom-aligned with the map), also
+    patched in OoTBridgeMenuUI.txt (repo + deployed) without rerunning make_oot_menu.py.
+  - Applied to the MO2 overwrite DetailedMiniMap_User.ini (backup .before-v3), marker Look=3; textures re-installed;
+    DLL built clean and deployed (72399739d5ac). Mock-up (frame 1.25x the map) redrawn. Not seen in game.
+- ~23:58 Third test (user: "it still didnt work"). 4 handovers at rock faces (STAT 0005CDCD / 000CBAB3, Terrain layer)
+  and one tree; during #2 the user pressed Y six times (pad 0x8000 "Jump"), never LB (0x0100): FreeClimb wrote nothing
+  (its pad entry is the chord LB+Y; Y alone only works through a real Skyrim jump, JumpToAttach). And the player slid
+  down the rock's base meanwhile (z 12013 -> 11927 over 2.4 s): Skyrim refuses Jump while sliding, so no jump either.
+  FreeClimb's only entry diagnostic this session (23:50:24, near-stop at a road ramp, keyboard W): attachmentsSinceLoad=0,
+  device=gamepad chord=LB+Y entry=false. Its log also says "AE builds have not been tested in-game" (1.7.104 here).
+  Prompt now "Climb: LB+Y (hold LB, then press Y)" (hookshot too); INI text likewise. Built, deployed (.before-lbprompt).
+  Not yet known whether FreeClimb climbs at all on this runtime: needs one try with follow off.
+
+## 2026-11-30 ~00:50 - Navi's hints and comments for Relics of Hyrule
+- User: "did you add in navi comments and hints for relics of hyrule?" - "Yes, add them". New
+  mod/SKSE/Plugins/OoTBridgeNaviHints/40_RelicsOfHyrule.json: 77 hints (99 pages) and 33 comments. Sources read from
+  RelicsofHyruleDragonborn.esp: its LCTN records (temples, Kakariko, Lorule, Ruptured Towers and its rooms, Triforce
+  Shrine, goddess shrines, Archive, Spider House, Kinolangdanzel, Itnamzand, Kamdelimar, Vetrianaav, the God passages,
+  Sea of Ghosts isles, 11 Secret Grottos, the Minish places), its books ("Relic Locations" 1-17 -> hints on 26 vanilla /
+  Dragonborn dungeons where its relics are; Shards of Courage, Fragments of Emotion, Relic Song, Lost Art of the Ocarina,
+  Great Fairy's Plea, Note on the Goron Forge, Island Ledger, Vigil Orders), its changelog and
+  SongofTimeActivateScript (which places have a Block of Time). Comments: entering its places; lockOn / kill for its
+  races (by race editor ID - several carry vanilla names, e.g. TrollRaceMoblinRoH "Troll" - plus the unique names).
+- navi_hints.inl: a file-level "requires" (a plugin or a list) skips the whole file when the plugin isn't loaded.
+  tools/check_navi_hints.py: --plugin-dir, "requires" checked; docs/NAVI.md updated. Lint: 429 hints, 0 problems.
+- The JSON is deployed (hot-reloaded, Skyrim was running). The DLL with "requires" is built but NOT deployed yet:
+  Skyrim was running. Not tested in game.
+
+## 2026-11-30 ~00:20 - Poes float and look like ghosts; the actors' own visual effects carried onto the OoT models
+- Second test: night Stalchildren tunnelled out, piled and puffed, removal disable-first, no crash (user: "worked
+  fine"). User: "i did fight a poe i noticed the poe stayed close to the ground, with the mod i mentioned previously the
+  poe should be able to float in the air, im also noticing the enemies dont have their visual effects applied, like
+  the poe should have a purple glow and be somewhat transparent but its not in game".
+- Relics' Poes are a cloak + lantern on InvisibleRaceUndeadRoH (human skeleton) with Invisibility (InvisFXShader,
+  InvisFXBody01 art), Dawnguard's DLC1AbKeeperWispCloak and resist / waterwalking abilities. Creature Motion only flies
+  creature skeletons it knows, so: "hover" / "bob" (poe 0.9 m, Big Poe 0.7 m, 0.1 m bob) raise the model while alive,
+  easing down to the ground on death.
+- Effects: GatherFx (once a frame, ProcessLists magic temp effects by target) -> CarryFx re-applies every effect shader
+  running on the actor (ApplyEffectShader, for what is left of its lifetime; once per shader; our fx shader skipped)
+  after the model is attached, so it covers the model; finished with StopFx (death / detach). HideActor leaves effect art
+  (ModelReferenceEffect artObject3D) visible except skinned geometry (body-shaped art such as InvisFXBody01).
+- export_enemy_nifs.py "ghost" (poe, poe_big): every shape alpha-blended, material alpha 0.6, purple own-emit (0.62,
+  0.36, 1.0) x0.45, two-sided; eyes keep their glow map.
+- Built and deployed (backup .before-carryfx). Not seen in game.
+
+## 2026-11-30 ~00:20 - Item data reads, quick select pause/flicker, fall damage, pose smoothing, pickups in the ground
+- Root of several reports (child slingshot/boomerang aim "doesnt put it in the right postion and the custom camera for
+  aiming isnt activating", quick select flicker): the reader's items publish called _boots/_tunics/_slot_cap (pipe
+  reads of OoT) between its seq increments, so the block read as mid-write most of each publish. The 00:05 log: "hud: RT
+  item none" / "Weapon_Range_SlingShot" alternating every ~0.4 s, the aim view dropping with it. tools/ootbridge_reader.py
+  now computes them before the write opens (restart the reader). itemmenu::Snapshot also falls back to the last good copy
+  (< 1.5 s, under a lock: menu_ui reads on the render thread and skipped drawing on a failed read - the flicker); the
+  Tick-level fallback of 2026-11-29 removed. Log: "N reads met the reader mid-write in the last 30 s".
+- "the game isnt actually pausing": the bridge menus set Main::freezeTime, which doesn't pause the world. Now one count
+  on UI::numPausesGame (Skyrim's menu pause); g_bridgePauseHeld keeps that pause from reading as "a Skyrim menu"
+  (loaded / host.inGame stay true).
+- "link doesnt take fall damage": FallDamage at both follow-fall landings (not into water): Skyrim's GMSTs
+  fJumpFallHeightMin / Mult / Exponent, ((h - min) x mult) ^ exp, h capped by the impact speed (v^2/2g, gliding lands
+  soft). Log: "fall: N damage".
+- "link seems to be displaying at a lower framerate than what is skyrim is actually playing at": OoT runs at the user's
+  Longshot cap (60, reader log "frame_rate_cap 0"); each new pose was shown as it came. BlendLivePose reaches each new
+  pose over the gap that brought it (quaternion nlerp, positions/scales lerped); gaps over 0.1 s or a new joint count
+  snap. Torn pose reads now show the blend instead of the half-copied pose.
+- "pickups sometimes fall through the bottom of map": a pickup's rest height was its spawn point's z; now the first
+  surface down from 120 u above it (RestGroundZ, actors passed).
+- Built and deployed with Skyrim closed: DLL 7bd48076d03b; backup .before-pauseblend. Not tested in game.
+- 2026-11-30 ~00:10 User's screenshot: "the minimap is still a little high and not far enough to the left", then a red
+  box flush in the lower-left corner, ~200 px tall on their 2000x1125 screen: "the red square is where i want it".
+  Measured the v3 result: border 54 px from the left, 86 from the bottom, 232 px box at 1080p - so the offsets are
+  measured to the FRAME texture's box (1.25x the map), the border 0.084 of it further in (30 + 23.6 = 53.6). Preset v4:
+  MinimapSize 184 (border box ~190), OffsetX / OffsetY -11 (border ~8 px from both edges; if the mod clamps negatives
+  to 0 it stops at ~19 px). Rupee counter to x 0.216, y 0.97 (beside it, bottom-aligned). Applied to the MO2 overwrite
+  _User.ini (backup .before-v4), marker Look=4. The first build hit C1041 (another session building at once); rebuilt
+  clean after it finished, deployed (e9f9deb6a94c). Mock-up redrawn. Not seen in game.
+- 2026-11-30 ~00:20 Fourth test: it climbed with follow on (user: "i actually managed to trigger it with follow mode on,
+  the issue that LB pauses oot because its used for the weapon menu, i also noticed during the climbing animation link
+  was clipping into the cliff"; then "can you rebind freeclimb to something else"). FreeClimb log 00:07:16: Entry input
+  begin device=gamepad chord=LB+Y gate 'ready for entry validation' -> Motion 0->8->2->1->2->42 -> "Released: top-out
+  complete"; it took the player during normal follow (the chord pressed on the run, before any handover), so OoT saw LB
+  too (the reader's exclusive input hold only runs during a handover). Its motions are pack slot NUMBERS (1 hang, 2 up,
+  3 down, 4 left, 5 right, 8 reach, 9-11 hops, 15 drop, 16 jumpCatch, 18 dropBack, 19 ledgeCatch, 20-26/34-36 run*,
+  27-29 kick*, 37 backFlipOut, 39-41 contextHop*, 42 contextMantle): freeclimb_pose.inl SlotName maps them (42 had shown
+  Move_Fast_U, now Up_Ed). Clipping: "wall 65 u, model +48 u toward it" - one chest-height ray met the cliff where it
+  leans back; now the nearest of knee / chest / head rays, and the model moves at most 12 u toward the wall (60 away).
+  FreeClimbAutoGrab=1 (new): during a handover (and the hookshot hold) the bridge presses FreeClimb's keyboard chord
+  ([Controls] Entry, W+A+D+Space, parsed to scan codes) with SendInput while Skyrim is foreground - the keys but the
+  last at 0.15 s, the last at 0.25 s, all up at 0.6 s, a second try from 1.3 s; released on catch / End. FreeClimb reads
+  the keyboard with GetAsyncKeyState; no pad button, so OoT sees nothing. HUD "Climbing..." / "Hookshot: grabbing the
+  wall...". Fixed: End cleared caught before the hook result was taken (a hook catch read as a miss).
+  FreeClimb.ini [Gamepad] Entry=LB+Y -> LS (user's pick; backup .before-lsentry); Diagnostics=1 kept for now (the motion
+  lines the pose reads only come with it). Built clean, deployed (backup .before-autograb). Not tested in game.
+- ~00:50 Fifth test: the auto-grab works - 00:44:29 FreeClimb "Entry input: phase=begin device=keyboard chord=W+A+D+Space
+  gate='ready for entry validation'", Motion 0 -> 16 (jumpCatch) -> 1 (hang), the bridge "caught the wall 1.52 s after
+  the handover" on the chord's 2nd try. User: "pressing L3 again doesnt deactivate climb it should" - FreeClimb answered
+  L3 on the wall with gate 'already attached' (Entry only starts; Drop=B lets go). FreeClimb.ini [Gamepad] Drop=B -> LS
+  (backup .before-lsdrop), so L3 grabs off the wall and lets go on it. Also: auto-grabs #2 / #3 had been ended by the
+  bridge itself - the chord's A + D read as the stick hard sideways ("the stick turned away from the wall" 0.5 s in);
+  the stick-away check now skips while the chord keys are down and 0.3 s after (chordUpAt). Built, deployed
+  (.before-lsdrop). Not tested in game: whether FreeClimb takes the same button for Entry and Drop.
+
+## 2026-11-30 - Navi's light only round her
+- User: "the light source around navi is too big can you make the light source around her only".
+- Her point light (NaviLightFrame) reached NaviLightRadius 220 units (~3 m) and swelled +40% with her flicker, so it lit
+  the area round Link. Default + repo/deployed INI NaviLightRadius 220 -> 40 (~0.6 m; indoors x0.75 = 30), flicker swell
+  0.4 -> 0.15. Strength, colour and her glow sprites (navi.nif) unchanged.
+- Deployed (Skyrim closed): DLL B5432655 (.before-navismalllight; DLL+PDB in work/crash_builds), INI
+  (.before-navismalllight). Not tested in game.
+
+## 2026-11-30 ~00:55 - Child aim pose (torso), boomerang aim shake, aim camera check
+- User: "the young link aiming stuff from last time is still not fixed". The 00:39 log: the RT item no longer
+  flickers and the aim view stays on from RT down to release, so the reader fix held; the pose fault was mine: the
+  standing-legs overlay of 2026-11-29 (ChildAimStandOverlay) also replaced Spine_1, which the remake's aim clips turn
+  26 deg (Boomerang_Charge) / 53 deg (Sling_Attack_Charge) to point the arms - so they aimed off to the side. Skl_Root's
+  branches are Spine_1 (torso) and Waist (legs): swim::LowerBodyBone now covers Skl_Root (height), Waist and the legs only.
+- Child_Boomerang_Charge's clavicle tracks dropped as the slingshot clips' are (the arm probe: Clavicle_R 12-26 deg of
+  travel per 0.5 s, net ~0, while the stream stood still).
+- Aim camera: logs once per aim, 0.4 s in: Skyrim's camera state, how often the third-person hook moved it, how far
+  the drawn camera is from the aim spot ("aim camera: in place? ...") - the log says "on" while the user sees none.
+- Built and deployed with Skyrim closed: DLL 59f48d026fd0; backup .before-childaim2. Not tested in game.
+
+## 2026-11-30 ~01:30 - Voiced NPC remarks: xVASynth's Skyrim voices, spoken through Skyrim's own dialogue
+- User: "is there any way to make these comments voiced?" -> not TTS, "skyrims actual voices" -> "i want it to be my
+  custom voicelines" -> "xVASynth Skyrim voices". (A catalog of Skyrim's 43,755 voiced lines - text + voice types, from
+  Interface.bsa's ILSTRINGS and Voices_en0.bsa - was made first, work/voices/catalog.tsv, not committed; vanilla lines
+  only fit thinly: "milk drinker ... go home to your mother" has 4 voice types, nothing about fairies.)
+- tools/make_remark_voices.py: `export` writes work/remark_voices/xvasynth_batch.csv (game_id skyrim, voice_id
+  sk_<voicetype>, out_path wav/<voicetype>/<id>.wav; 1551 rows for 40 voice types from the remarks' speaker / sex / race;
+  beast races only for their own lines). `build [--install <mod>]` takes the clips that exist (.fuz, or .wav + .lip;
+  missing .lip made by the CK's Tools\LipGen\LipGenerator.exe from wav + text - tested), writes OoTBridgeRemarks.esp
+  (light; quest OoTBridgeRemarks 0x800 flags 0x11 like ORF's, per voiced remark a CUST topic + one INFO with the text and
+  GetIsVoiceType (426) OR-ed for the voice types with a clip), Sound\Voice\OoTBridgeRemarks.esp\<VoiceType>\
+  OoTBridgeR_OoTRemarkNNNN_<info>_1.* (quest 10 / topic 15 chars, as ORF's files), Scripts\OoTBridgeRemarkSay.pex
+  (mod/scripts/source/OoTBridgeRemarkSay.psc, CK's PapyrusCompiler against Data\Scripts.zip's sources - compiled OK) and
+  SKSE\Plugins\OoTBridgeRemarkVoices.json (id -> topic, voice types, clip seconds).
+- src/outfit_look.inl: the map is read with the remarks (re-read when it changes); a remark is voiced for an NPC when
+  its topic's INFO conditions pass for them (their voice type has a clip). Voiced lines weigh NpcRemarkVoicedWeight x
+  more (NpcRemarkVoicedOnly=1: nothing else); the NPC speaks via DispatchStaticCall OoTBridgeRemarkSay.Speak ->
+  ObjectReference.Say (Skyrim's voice, lip sync, head tracking); the balloon stays up for the clip's length. The quest is
+  started if it isn't running. Log: "outfit remarks: ... (voiced)" / "(text only)".
+- Built clean, DLL deployed (3ede18ee997c), INI keys added to the deployed INI. No clips exist yet (xVASynth not
+  installed), so nothing voiced has been heard in game.
+
+## 2026-11-30 - Zelda audio overhaul: the remake's UI sounds, Zelda music on Skyrim's music types
+
+User: "can you work on a zelda based music/sound/ui sound overhaul for skyrim", "feel free to use actual music tracks
+from OOT", then their BotW / TotK soundtrack downloads (.m4a / .opus) with "try and place the tracks appropriately".
+
+- `tools/make_oot_audio.py` writes `mod/OoTBridgeAudio.esp` (ESL, master Skyrim.esm, from the user's own Skyrim.esm):
+  42 SNDR overrides (UI sounds -> `sound/oot/ui/*.wav`, the remake's `SE_Sys_*` / `SE_UI_*` streams, brought to a
+  -2 dBFS peak: the remake mixes them ~-18 dBFS), 31 MUSC overrides (flags / priority / fade kept, TNAM replaced) and
+  one MUST per track + condition. Conditions: day = GetCurrentTime (func 18) >= 6 AND < 19, night = >= 19 OR < 6;
+  normal / boss = the CTDA copied from MUSCombat01 (0x34186) / MUSCombatBoss01 (0x3418B). Silence = Skyrim's
+  `_MUSExploreSILENT30TypeSpacer` (0xC7027). Music ANAM is `Data\Music\oot\<track>.wav` while the file is .xwm: the
+  same as Skyrim.esm (its records say .wav, `Skyrim - Sounds.bsa` holds mus_*.xwm).
+- `tools/oot_music.py`: the sources, the renderer and `MUSIC_MAP` (which track plays where). The remake's BGM table
+  `romfs/Sound/Bgm/bgm.Product.111.byml.zs` is a **big-endian** BYML v7 (byml5.py reads LE only; parsed inline): per
+  BGM a node graph (Start / Asset / Switch / Random / Fork / Wait / WriteProperty). Segmented pieces (Kakariko, Market,
+  Kokiri, Gerudo, Hyrule Field's BGM_SEQ_FIELDRA0-11) chain by each Asset node's `Duration` (seconds or beats at
+  BgmDefaultTempo), the segment's tail overlapping the next. BWAV loop points: channel info +0x3C loop end, +0x40
+  loop start (0xFFFFFFFF end = no loop). A looping stream with no outgoing transition loops until the BGM stops (the
+  dungeon pad, the Ice Cavern base): without that the layered dungeon went silent at 130 s.
+- Downloads decoded with ffmpeg (MediaHuman Audio Converter's copy here), everything levelled to -20 dBFS RMS over
+  the loud parts (peak <= -0.5 dBFS), encoded by the Creation Kit's `Tools\Audio\xwmaencode.exe -b 192000`. 127
+  tracks, 607 MB, ~4 min to build on 11 workers; a manifest skips unchanged tracks. ootr_paths.json keys
+  `music_botw`, `music_totk`, `ffmpeg` (build_assets `--music-botw` / `--music-totk` / `--ffmpeg`).
+- `src/ui_sounds.inl`: the bridge's own windows had no sounds. It watches the item menu / quick select / Thu'um /
+  Settings / dialogue state each frame (no edits to those files) and plays `OoTBridgeUISounds.txt`'s clips 2D through
+  BSAudioManager on Skyrim's 2D output model (0xB75FB); OoT's low-health beep at LifeMeter_IsCritical's thresholds.
+  INI `[Sounds]`.
+- No other active plugin in the profile overrides these MUSC / SNDR records (scanned). The user confirmed the music
+  plays in game (2026-11-30); the UI sounds and the low-health beep not reported on yet.
+
+## 2026-11-30 ~01:30 - Map tab: Skyrim's maps in the remake's tapestry style
+- User: "can you resdesign skyrims map in OOT style and add it to a menu tab in our custom back menu?" (+ screenshots of
+  the remake's world map: the tapestry in a soft cloud frame, compass rose, Navi for Link, Move/Zoom/Current
+  Location/Back; zoomed in, names on scroll banners), "zooming in should give us more info like town locations like
+  in oot", "dont forget solestheim and the other DLC areas it should also swap to those maps when it needs to".
+- New tools/make_skyrim_map.py (build_assets weapons step; needs --skyrim-data): per worldspace (Tamriel, Blackreach,
+  DLC01FalmerValley, DLC01SoulCairn, DLC2SolstheimWorld) reads LAND heights (VHGT), water (CELL XCLW; FLT_MAX = the
+  world's DNAM water), base textures (BTXT -> LTEX editor ids -> biomes), road chunk REFRs (STAT "*RoadChunk*", joined
+  to neighbours < 3000 units), map markers (REFR of 0x10 with XMRK: TNAM 3 city, 2 town as the ESM stores them), form
+  ids resolved through each plugin's masters. Renders on the remake map's own parchment margin, the remake's palette,
+  soft north-west light + slope hatching, inked shores, wave strokes, pines / round trees, inked peaks at summits
+  (local maxima, never on woods, glyphs scaled for small worlds), little red-roofed towns. Tamriel cropped to cells
+  -50..58 x -34..47 (the WRLD MNAM is the map camera's), Solstheim framed round its markers (its worldspace also holds
+  Skyrim's coast), Soul Cairn without water and tinted. Out: textures\oot\ui\map_<name>.dds, OoTBridgeMap.txt.
+- New src/map_ui.inl: the tab (Map | Equipment | Items | Shouts | Powers | Settings; settings_tab.inl's frame call
+  moved to 5): the player's worldspace's map (a worldspace with PNAM use-map-data shows its parent's: the walled
+  cities), indoors the last outdoor place; LS pans, RS zooms (1-6x), X centres on Link; discovered markers
+  (ExtraMapMarker kVisible, the game's names) as the remake's door icon, and from 1.8x every name on the remake's scroll
+  banner (towns already from 1.25x); Navi + the facing arrow; the cloud frame (make_oot_menu.py "map clouds"), the
+  compass rose; the menu header over it (menu_ui.inl DrawFrame split into DrawHeader).
+- Built clean; deployed with Skyrim closed: DLL, menu.dds, menu_icons.dds, OoTBridgeMenuUI/Text.txt, OoTBridgeMap.txt,
+  map_*.dds (backups *.before-maptab). NOT seen in game yet.
+
+## 2026-11-30 ~01:50 - Crash on a boomerang throw (enemy effects)
+- User: "skyrim crashed as soon as i threw my boomerang". 01:40:10 log: access violation writing 0x9 at
+  OoTBridgeSkyrim.dll+0x1884D0; symbolized against the deployed build c85eb1c9a3fb (another session's 01:27 deploy,
+  now archived in work/crash_builds): ootenemies::CarryFx (oot_enemies.inl:489-490) storing ApplyEffectShader's result
+  in a NiPointer - the engine returned 0x1, the ref count increment wrote to 0x9. oot_enemies.inl: RealFx() treats any
+  value under 0x10000 as no effect, at CarryFx and both StartFx calls (ApplyArtObject too).
+- Built and deployed with Skyrim closed: DLL b839055c75ab; backup .before-fxguard. Not tested in game.
+- ~02:00 Sixth test (user: "L3 didnt let me let go"). FreeClimb's startup line this run: "Experimental controller:
+  entry=LB+Y ... drop=B" although its INI said Entry=LS / Drop=LS - it refuses one pad button for both and silently fell
+  back to its defaults for the whole pad section. Auto-grab still worked (01:53:11 keyboard chord, caught in 0.59 s,
+  Motion 0 -> 8 -> 1; model 2-4 u toward a wall 30 u off - no clipping lines). One handover saw FreeClimb's gate
+  'player sneaking': L3 is Skyrim's Sneak, and Skyrim has the pad during a handover.
+  Now: FreeClimb.ini Drop=B again (Entry=LS stays); the bridge reads L3 (XInput 0x0040) while FreeClimb holds Link
+  (>= 0.4 s after the catch, a click held from the grab ignored) and presses FreeClimb's keyboard push-off - [Controls]
+  Backward (S), then Hop (Space) 0.08 s later, both up at 0.4 s (SendInput; released on End). Skyrim's SneakHandler
+  refuses input while freeclimb::Holding() (PlayerHandlerHook N == 11). Built, deployed (.before-l3letgo). Unknown:
+  whether FreeClimb takes the keyboard push-off while the pad is its selected device.
+
+## 2026-11-30 ~02:05 - The aim camera never moved the camera
+- User: "the young link aiming stuff still isnt fixed". The new check in the 01:44 / 01:52 log: "camera state 9 (third
+  person), hook moved it 0 times, drawn camera 106-415 u from the aim spot" - for child AND adult aims. The
+  ThirdPersonState::GetTranslation vtable hook (slot 5) is never called during play on this setup, so the bow /
+  slingshot / boomerang / hookshot aim view has never actually moved Skyrim's camera (matches the 2026-11-27 note "no
+  aim view ever came"). aim_camera.inl now also wraps ThirdPersonState::Update (slot 3): after it runs, its translation
+  is moved toward the aim spot by the blend. The check line now also counts the Update calls ("N camera updates").
+- Fluid Motion: its player camera is vanilla here (bPlayerMotion=false), not the cause.
+- Built and deployed with Skyrim closed: DLL 3057958a4a66; backup .before-aimcamupdate. Not tested in game.
+
+## 2026-11-30 - Epona keeps out of fights
+- User: "Epona is too brave, she should run away from enemies and never be hostile to link". epona_horse.inl Temper(): on Epona (the song's horse) Aggression 0, Confidence 0 (cowardly), Assistance 0, and PlayerFaction - she starts no fights, flees any she's in, joins none of Link's, and Link's enemies are hers to run from. If she ever targets the player her combat and alarm are dropped. INI EponaTimid=1 (0 = a Skyrim horse's temper). The values sit on her reference (saved with her).
+- DLL 819db37fd207 deployed (backup OoTBridgeSkyrim.dll.before-timid).
+
+## 2026-11-30 ~02:20 - Hookshot aim bobbing; what changed in child aiming
+- User: "also link is still bobbing up and down when aiming the hookshot". 01:52 log: no sword draw any more (the
+  HookBusy mask held), the player's position steady to 0.1 u - the bob was in the model: footplant re-measured the
+  ground under each foot every frame and moved the body to the lower foot's ground; turning with the aim on terrain
+  swept the feet over different heights. footplant::Apply now keeps its offsets while aimcam::Aiming() and Link stands
+  still (measured once as the aim starts), eases over ~0.2 s instead of ~0.08 s, and ignores root changes under 2 u.
+- User: "what happened exactly a few builds ago it was working fine". aim_camera.inl and FollowCamera are unchanged
+  since commit 6aaf097 except today's additions. What did change for child aiming since the 19:48 test: (1) my 19:58
+  standing-legs overlay also replaced Spine_1 (arms aimed off to the side) - fixed 00:55; (2) the reader's items publish
+  held the block mid-write while it read boots / tunics from OoT, so the RT item read "none" every ~0.4 s and the aim
+  view kept dropping - fixed 00:20 (reader restarted 00:30); (3) the aim view's camera hook is not called now (0 calls
+  in every aim since the check exists, 01:44) - whether it was before can't be told from older logs. The 19:48-era DLL
+  is in the deploy folder as OoTBridgeSkyrim.dll.before-hookcollide for a side-by-side test if needed.
+- Built and deployed with Skyrim closed: DLL 44f2e19de661; backup .before-footaim. Not tested in game.
+
+## 2026-11-30 ~02:45 - Child sword not drawing; aim camera placed on the camera root
+- User: "child link not drawing weapon on skyrim side". 02:16-02:20 log: the reader read young Link's sword out
+  (02:17:43, 02:18:03, 02:18:22, 02:18:37...) but the plugin's gear showed it in hand once, for 0.3 s; after each
+  boomerang catch "put away his sword -> sheathed" three times. ChildToolBusy (the child sword mask) counted the caught
+  boomerang's 3.5 s hold plus a 1 s tail. Now: only a tool really in hand / in flight (ChildToolWhy: stick, slingshot,
+  boomerang readied or flying, bomb/bombchu in hand), 0.4 s tail; PutChildToolsAway (an OoT sword swing) also ends the
+  boomerang hold and the tail. New log: "swing: OoT's sword reads out but stays hidden: <tool>" if it still happens.
+  (Before the first catch, 02:17:43-59, the sword also never showed - the new line will name what held it.)
+- Aim camera: the Update hook moved ThirdPersonState::translation 14-17 times an aim, yet the drawn camera stayed
+  280-410 u off. The hook now also puts PlayerCamera::cameraRoot there (in its parent's frame) and updates it; the check
+  line adds where the root was right after ("camera root N u right after the hook").
+- Built and deployed with Skyrim closed: DLL 529d041ea56e; backup .before-childsword. Not tested in game.
+
+## 2026-11-30 ~03:15 - Aim view distance and tilt, slingshot aimed sideways, jar on RT, infinite ammo, child sword diagnostics
+- User screenshot: the aim view now really moves the camera ("drawn camera 0 u from the aim spot"), but too close (the
+  hood filling the screen) and "i cannot control it with the thumbstick". aim_camera.inl: the spot 1.9 m back, 0.55 m
+  right, 1.75 m up (x0.72 for child Link); the right stick's vertical axis (InputSink thumbstick -> aimcam::OnRightStick)
+  tilts the view +-1 rad at 1.6 rad/s, level at each aim start; FollowCamera takes that tilt while aiming (the OoT
+  camera the reader finds isn't OoT's aim camera - its pitch stayed -0.174 through a 7 s aim). Yaw stays Link's facing.
+- "link aim his slingshot to the side": the stance overlay (lowerOnly) also replaced Skl_Root's rotation, the body root
+  both the torso and the legs hang from; now it takes only Skl_Root's height (swim_pose.inl).
+- "i had the jar equipped in oot when it should be the slingshot": 02:51:50 the RT write (SlingShot) was done, but
+  _apply_live found OoT's pause counter not at 0 (its own quick select closing on the same RB press) and returned
+  silently - OoT kept the pick its quick select put on. Now it logs "OoT is pausing; telling it to take its gear ...
+  once that ends" and pulse_pending retries the pulse when the counter is back at 0 ("(retried)").
+- "infinite ammo on the skyrim side": the ledger opened 02:50:54 and saw no seed used for 6 min - with the jar live on
+  OoT's RT, OoT never fired a seed, so the ledger (which counts OoT's own shots) never dropped. Expected to follow the
+  RT fix; the Skyrim-side slingshot itself takes no seed.
+- "young link is still not drawing weapons when attacking": the reader read the sword out from 02:50:37 through ~20
+  slashes and the "stays hidden" line never fired, so the tool mask isn't it. Two new lines: "OoT's sword out, Skyrim's
+  not drawn for 1 s: <each draw condition>" and "young Link's sword state unknown (flags, status)".
+- Built and deployed with Skyrim closed: DLL 26e970e79962; backup .before-aimstick. Reader restarted (tab "OoT bridge
+  reader"). Not tested in game.
+
+## 2026-11-30 - Navi's ball of glow shrunk to her body
+- User screenshot (dusk, outdoors): "navi's brightness is correct but the size of the ball of light is too big" - a white
+  disc ~2/3 of her wingspan. It is her inner glow Navi_GlowIn (0.06 m, brightness 2.0, so pure white), wider than her
+  body (0.045 m radius), inside the outer Navi_GlowOut (0.11 m); NaviHalo also swelled +30% with her flicker.
+- export_navi_nif.py: Navi_GlowIn 0.06 -> 0.035 m (0.045 -> 0.03 m toward the camera), Navi_GlowOut 0.11 -> 0.065 m;
+  brightness unchanged (checked in the rebuilt NIF: half widths 0.035 / 0.065 m). Plugin: NaviHalo swell 0.3 -> 0.15,
+  new INI [LockOn] NaviGlowSize=1.0 (x the halo, repo + deployed INI).
+- Deployed (Skyrim closed): DLL D09F6CF8 (.before-navismallglow; DLL+PDB in work/crash_builds), navi.nif
+  (.before-navismallglow; repo copy in work/navi.nif.before-navismallglow) + navi textures, INI (.before-navismallglow).
+  Not tested in game.
+
+## 2026-11-30 ~03:35 - Child sword out on attacks; RT pick into shortcut slot 1; aim measurements
+- User: "nothing was fixed". 03:13 log (build 26e970e79962 loaded): the aim view sits on its spot (0 u); none of the
+  three child sword diagnostics fired - the plugin got "sword known, away". The reader: every child slash logged "sword
+  check: attack pose not learned as child Link's grip (43-60 deg off the reference; a tool in hand?)" - mid-swing his
+  shield hand is far from the standing grip, so the check said away through all the slashes. Reader: an OoT sword
+  attack (attack watch kind != 0; tool swings are 0) now keeps young Link's sword out for 2.5 s (last_sword_attack),
+  like the Biggoron Sword's 3 s.
+- Jar on RT: OoT's own quick select (and the pause pulse after an RT write) puts shortcut slot 1 on RT; the restore put
+  slot 1 back to its old value (the jar at 02:51:50), so the pulse made OoT wear the jar. _restore_shortcuts now puts the
+  Skyrim pick into slot 1 on every RT write (slot 2 still put back only after OoT's own quick select). Log "(the RT
+  pick)". The infinite seeds are expected to follow (the ledger counts OoT's own shots, and OoT had the jar).
+- Aim camera: INI AimCameraBack / AimCameraRight / AimCameraUp (metres at adult size, x0.72 child; defaults 1.9 / 0.55
+  / 1.75; deployed INI only - the repo INI has no aim keys). New line once per aim, 1 s in: "hands point N deg from
+  the camera's look (+ = right), right stick max, tilt, child" - measures the sideways aim and whether the stick arrives.
+- Built and deployed with Skyrim closed: DLL b6c42e1860a7; backup .before-aimmeasure. Reader restarted. Not tested.
+
+## 2026-11-30 ~03:45 - The right stick turns the aim view too
+- User: "but i couldnt control the camera either". The aim view's left / right came only from OoT turning Link; the
+  right stick drove only the tilt. aim_camera.inl: the right stick's X turns the view (2.2 rad/s, +-3.1 rad off Link's
+  facing, straight ahead at each aim start); the spot behind Link and FollowCamera's yaw both take the turn, and the
+  camera eases twice as fast while aiming. Shots follow the camera's ray. The aim check line adds the turn and the count
+  of right-stick events seen ("N stick events") - 0 would mean the stick never reaches the plugin.
+- Built and deployed with Skyrim closed: DLL d66ba634056b; backup .before-aimturn. Not tested in game.
+
+## 2026-11-30 - LT brings up the shield only
+- User: "make it so lt doesnt draw the sword and shield in skyrim, just the shield. for 2h weapons since there is no
+  shield it would just activate z targeting when applicable". OoT's guard (the remake's ZL) went to GuardTick, which
+  drew Skyrim's whole weapon to block, and young Link's gear (his sword state often unknown) followed Skyrim's drawn
+  state: sword in hand plus shield.
+- item_tools.inl GuardTick: when the guard goes up, the sword's state is noted (OoT's when known, else Skyrim's). While
+  the guard is up, the sword wasn't out and no swing has started since, GuardNoSword() / ShieldOnly() are on. Skyrim
+  still draws underneath (it blocks only with the weapon out); when the guard ends, a weapon drawn only for the block
+  goes back, unless Link swung or OoT has its sword out. A swing during the guard brings the sword out for real.
+- plugin.cpp UpdateLinkGear: during it the sword stays on Link's back and only the shield goes to his arm. The OoT
+  sword sync skips the guard and 0.5 s after it, because the shield hand's grip can read as "sword out". BigHold (the
+  two-handed stance) is off then, so LT with a two-hander does only the lock-on: no block, no draw.
+- Known: OoT's own guard pose still plays on adult Link with a two-hander (nothing written to OoT).
+- Built with Skyrim closed; the DLL in OoT Bridge (test) carries the change. Not tested in game.
+
+## 2026-11-30 ~04:00 - Glowing eyes are lights; the Stalchild's tunnelling clip shows
+- User: "stalchild eyes arent like a glowing light source like they should be, all glowing eyes should be a light
+  source". tools/export_enemy_nifs.py eye_light: the lit vertices of each eye glow map (sampled at their UVs), their
+  centre in the frame of the head joint (not an eyeball), the glow's mean colour -> SKSE\Plugins\OoTBridgeEnemyEyes_<key>.json
+  (gitignored: game-derived). `--no-export --eyes-only` writes just those. 18 enemies glow (Stalchild red on Head;
+  Like Like, ReDead, Iron Knuckle none). oot_enemies.inl EyeFrame: one NiPointLight between the eyes, registered with
+  the ShadowSceneNode as a dynamic shadowless light (as Navi's), radius 110 x size, strength 1.4, the nearest 12 within
+  4500 units (actors now handled nearest first), out as it dies, at once in the smoke puff. JSON "eye_light", INI
+  OoTEnemyEyeLight=1. Log "eyes lit".
+- User: "the stalchild coming up from the ground animation doesnt play". The night spawner holds the actor's AI off
+  while it climbs out, and (most likely) with the AI the engine stops updating its 3D: the model stayed frozen in the Appear clip's
+  first frame (under the ground) and popped up standing when the AI came back. The model root is now updated by hand
+  during Appear / Disappear (and whenever the AI is off). Log "tunnels out of the ground".
+- Built 32fa939b6a3b with Skyrim running: data files deployed; the DLL swapped in once Skyrim closed
+  (backup OoTBridgeSkyrim.dll.before-eyelight). Not seen in game.
+
+## 2026-11-30 ~03:55 - Aim camera back to the follow camera (as the adult bow)
+- User: "the camera is zoomed in too much", "i can control the camera but i cannot control young links movement
+  direction when drawn", "the way the camera functions should be exactly like adult links bow camera". The adult bow's
+  camera the user knows is the follow camera turned with Link (the aim view's camera move never ran until today's
+  Update hook, 02:45) plus Skyrim's own bow zoom from the real Skyrim bow. Now: AimCameraMove (default 0) - the hooks
+  place nothing, Link isn't hidden for OoT's first-person view, the right stick's turn is gone (Link's facing from OoT
+  steers, the camera follows him); the right stick's tilt stays (aim up / down; shots follow the camera ray).
+  AimCameraMove=1 brings the over-the-shoulder spot back (AimCameraBack / Right / Up).
+- Built and deployed with Skyrim closed: DLL 3352d0741139; backup .before-aimfollow; deployed INI got AimCameraMove=0. Not tested.
+
+## 2026-11-30 ~05:00 - The Poe as in the remake (haze, lantern, cyan eyes); other creatures' glows; Iron Knuckle to Dwemer ruins
+- User's remake screenshot ("see how the poe looks ... with the purple glow to it?"): a nearly solid pink-purple body
+  inside a purple haze reaching well past it, cyan eyes. export_enemy_nifs.py: Poe / Big Poe alpha 0.85 (was 0.6),
+  self-glow (0.78, 0.36, 1.0) x 0.55, cyan eye glow (0.45, 0.95, 1.0); "haze": node OoTHaze under the joint nearest the
+  body's middle with two planes (BSEffectShader, soft): the outer one an alpha-blended purple veil (radius 1.0 x height,
+  opacity 0.85 of a generated wispy radial texture ghost_haze_d.dds), the inner one added light (0.45 x height). The
+  plugin turns OoTHaze to the camera each frame and hides it when the Poe dies.
+- "it should have a lantern in its hand": the remake's lantern is its own model, Enemy_PoeCantera ("kantera"),
+  0.84 m, a 4-joint chain. attach_lantern merges it into poe.nif: its joints under Weapon_R, its meshes skinned to them,
+  solid (not ghost) material, the lamp's emission mask lit pink-red (the screenshot's). The plugin keeps Cantera_1
+  hanging straight down (JSON "hang") with its rest turn. Its own light: OoTBridgeEnemyEyes_poe.json "extra" (lamp
+  joint Cantera_4, radius 2.2 m, strength 1.6) - the light code now handles several lights per enemy.
+- "what about the visual effects of the other creatures?": the remake's emission on parts other than eyes now glows
+  (BODY_GLOW): Dodongo crystals / body / rock, Armos' active cracks, Tektite crystals and lenses, Moblin lens, Bubble
+  skull, Wolfos weak spot, Dinolfos armour / body / spikes, Gohma larva body. "Fake_Specular" / "Refract" maps are
+  reflections, no longer counted as glow: the Gibdo's eyes stop glowing (they only had a reflection map). Eye lights take
+  eye / lens materials only.
+- "take iron knuckle out of the nordic tombs spawn area and move it to the dwemer ruins": out of LCharDraugrBoss 042480
+  / LCharDraugrBossNoDragonPriest 0DD9D8, into LCharDwarvenCenturion 10FCE5 (level 20) and LCharDwarvenAutomaton 01E783
+  (level 24). Relics' own lists never held it (checked its LVLN records).
+- Render: work/renders/enemies/poe_effects_-18.png (front, day / night; software preview). Built d1fa76c4189e and
+  deployed with Skyrim closed (backup OoTBridgeSkyrim.dll.before-lantern), meshes / textures / JSON copied. Not seen in
+  game.
+- (~05:20) User: "you applied the same effects for the great poe correct?" - the haze, cyan eyes and solid body yes, the
+  lantern not: now the Big Poe (Relics' Greater / Master Poes) holds the same Enemy_PoeCantera on its Weapon_R, scaled
+  1.9x (its arm and hand are ~1.9x the Poe's), lamp light radius 3.6 m, strength 1.8, JSON "hang" too. Render
+  work/renders/enemies/poe_big_effects_-18.png. NIFs / JSON deployed (no plugin change).
+
+## 2026-11-30 ~05:40 - Eye lights kept to the eyes
+- User's screenshot (two night Stalchildren): the red eye lights lit their whole bodies and a wide patch of the slope -
+  "the glow is far too intense ... it should be contained to the eyeballs". OoTBridgeEnemies.json "eye_light": radius
+  110 -> 25 units (x the enemy's size: ~40 on a big Stalchild), strength 1.4 -> 0.7 (repo and deployed). The lanterns'
+  own lights (extra, per light) unchanged. JSON only; read at game start.
+- (~05:50) Next test: "still a bit too bright" (the Stalchild's head lit red) -> radius 25 -> 18 units, strength
+  0.7 -> 0.35 (repo and deployed JSON).
+
+## 2026-11-30 ~05:15 - Child sheathe delay; Business Scrub seed pick held
+- User: "young link isnt sheathing weapons right away there is a slight delay". The reader's 2.5 s "sword out after an
+  attack" (03:35) held it out after OoT put it away: now 0.8 s (a slash is over in ~0.5 s).
+- User: "cannot select business scrub in the menu it instantly deselects". 05:04:38 log: picked, then 0.26 s later "OoT's
+  RT changed to FireArrow: the Business Scrub seed is off Skyrim's RT" - OoT's own quick select (same RB press) closing
+  on its cursor's item before the reader emptied OoT's RT. item_tools.inl: a Skyrim-side RT pick (scrub seed, Ocarina,
+  Thu'um) ignores OoT's RT changes for its first 3 s.
+- Built and deployed with Skyrim closed: DLL b23fa2ca4d86; backup .before-scrubgrace. Reader restarted (OoT was not
+  running; it waits for OoT and restores OoT's frame settings when it connects). Not tested in game.
+
+## 2026-11-30 ~05:35 - Item get: "You found X!" drawn; the held item built like gear, on the Head joint
+- User: "when finding a new item the text prompt in oot style still doesnt show up and link doesnt hold the item above
+  his head". 04:38 / 04:47 log: the item gets ran (Red Mountain Flower, Rock Warbler Egg; "held at ... 16 above Link's
+  head, drawn radius 16").
+- Text: ootdialogue::Tick turned g_dialogueWanted off on every frame without a Skyrim conversation, so the system line
+  ShowSystemLine set was never drawn. Tick now keeps the window drawn while a line of ours is up.
+- Held item: made with LoadSkyrimModelCopy (fade root swapped for a plain node) and hung from Link's root - the same
+  route as the Skyrim ammo nock that was "attached, counted as drawn, never seen" four rounds (item_models.inl). Skyrim's
+  weapons / shields on Link (MakeGearCopy, fade root kept, hung from his joints) do show. The held item is now made with
+  MakeGearCopy(kind 4) and hung from his Head joint (placed in its frame, upright in the world, same size). Log adds
+  LogModelState ("item get: the held item: ... N shapes (M hidden)").
+- Built and deployed with Skyrim closed: DLL 44d00d6e02c6; backup .before-itemget2. Not tested in game.

@@ -31,6 +31,21 @@ bool g_active = false;
 bool g_bed = false;      // under the surface: on the bottom in the Iron Boots, or floating up after them
 float g_surface = 0.0f;
 constexpr float kSinkSpeed = 260.0f, kRiseSpeed = 220.0f;  // Skyrim units/s
+// The swim dash (Y; 2026-11-29): a 0.5 s burst forward at kDashSpeed for kDashStamina stamina.
+// The dive (A; 2026-11-29, "a dive function like in oot"): down to kDiveDepth under the surface (or the bed) at
+// kDiveSpeed, a moment there, then up as after the Iron Boots. Under the surface his stamina drains (kAirDrain a second;
+// "link being underwater should also drain stamina"), and with none left his health (kDrownDamage a second).
+constexpr float kDashSpeed = 650.0f, kDashStamina = 15.0f, kDiveDepth = 220.0f, kDiveSpeed = 320.0f;
+// The Zora Tunic (src/tunics.inl sets these every tick; 1 = no tunic): swimming pace x g_speedMult, dash cost x
+// g_dashCostMult
+float g_speedMult = 1.0f, g_dashCostMult = 1.0f;
+constexpr float kAirDrain = 10.0f, kDrownDamage = 4.0f, kHeadUnder = 70.0f;
+std::atomic<bool> g_dashRequest{false}, g_diveRequest{false};
+std::chrono::steady_clock::time_point g_dashUntil{}, g_diveHoldUntil{};
+float g_diveZ = 0.0f;
+void RequestDash() { g_dashRequest = true; }
+void RequestDive() { g_diveRequest = true; }
+float DashSpeed() { return std::chrono::steady_clock::now() < g_dashUntil ? kDashSpeed : 0.0f; }
 constexpr float kBedRise = 45.0f;  // the most the bottom may rise in one step (more: a bank, CheckStep's)
 
 bool Iron() { return itemtools::Boots() == 1; }  // (child Link: OoT never has them on)
@@ -181,6 +196,22 @@ void UnderWaterTick(RE::PlayerCharacter* player, RE::NiPoint3& at, float dt) {
         spdlog::info("swim: out of the water from under it at ({:.0f}, {:.0f}, {:.0f})", at.x, at.y, at.z);
         return;
     }
+    // his head under: his breath is his stamina - unless he breathes water (the Zora Tunic, src/tunics.inl; an
+    // Argonian, a potion or a spell of Waterbreathing)
+    if (surface - at.z > kHeadUnder &&
+        player->AsActorValueOwner()->GetActorValue(RE::ActorValue::kWaterBreathing) <= 0.0f) {
+        auto* av = player->AsActorValueOwner();
+        if (av->GetActorValue(RE::ActorValue::kStamina) > 0.5f) {
+            av->DamageActorValue(RE::ActorValue::kStamina, kAirDrain * dt);
+        } else {
+            av->DamageActorValue(RE::ActorValue::kHealth, kDrownDamage * dt);
+            static std::chrono::steady_clock::time_point warned{};
+            if (std::chrono::steady_clock::now() - warned > std::chrono::seconds(3)) {
+                warned = std::chrono::steady_clock::now();
+                spdlog::info("swim: out of breath under the water: health draining");
+            }
+        }
+    }
     if (iron) {
         if (at.z > bottom + 0.5f) {
             at.z = std::max(bottom, at.z - kSinkSpeed * dt);
@@ -188,6 +219,8 @@ void UnderWaterTick(RE::PlayerCharacter* player, RE::NiPoint3& at, float dt) {
         } else {
             at.z = bottom;  // the bed under his feet
         }
+    } else if (std::chrono::steady_clock::now() < g_diveHoldUntil) {
+        at.z = std::max(g_diveZ, at.z - kDiveSpeed * dt);  // diving
     } else {
         at.z = std::min(surface, at.z + kRiseSpeed * dt);
         if (at.z >= surface - 1.0f) {
@@ -205,6 +238,27 @@ void Tick(RE::PlayerCharacter* player, RE::NiPoint3& at, float linkSpeed, bool f
                          : std::clamp(std::chrono::duration<float>(now - g_last).count(), 0.0f, 0.1f);
     g_last = now;
     bool want = false;
+    if (g_dashRequest.exchange(false) && following && player && g_active && now >= g_dashUntil) {
+        auto* av = player->AsActorValueOwner();
+        const float cost = kDashStamina * g_dashCostMult;
+        if (av->GetActorValue(RE::ActorValue::kStamina) >= cost) {
+            av->DamageActorValue(RE::ActorValue::kStamina, cost);
+            g_dashUntil = now + std::chrono::milliseconds(500);
+            spdlog::info("swim: dash (-{:.0f} stamina)", cost);
+        } else {
+            spdlog::info("swim: dash refused (not enough stamina)");
+        }
+    }
+    if (g_diveRequest.exchange(false) && following && player && g_active && !Iron()) {
+        float surface = 0.0f, bottom = 0.0f;
+        if (BedAt(player, at, surface, bottom)) {
+            g_diveZ = std::max(bottom + 10.0f, surface - kDiveDepth);
+            g_diveHoldUntil = now + std::chrono::milliseconds(1800);
+            g_bed = true;
+            g_active = false;
+            spdlog::info("swim: dive to {:.0f} under the surface", surface - g_diveZ);
+        }
+    }
     if (following && player) UnderWaterTick(player, at, dt);
     if (following && player && !g_bed) {
         float surface = 0.0f;
@@ -221,12 +275,16 @@ void Tick(RE::PlayerCharacter* player, RE::NiPoint3& at, float linkSpeed, bool f
             itemtools::PutHammerAway("swimming");
         }
     }
-    g_blend = std::clamp(g_blend + (g_active ? dt : -dt) / kBlendSeconds, 0.0f, 1.0f);
+    // under the surface without the Iron Boots (diving, or floating up) he swims too (2026-11-29: "can you fix link
+    // standing when under the surface"); in the Iron Boots he walks on the bottom, as in OoT
+    const bool underSwim = g_bed && !Iron();
+    g_blend = std::clamp(g_blend + ((g_active || underSwim) ? dt : -dt) / kBlendSeconds, 0.0f, 1.0f);
     // OoT's pace (m/s, its own walking field) -> treading water or swimming, and the stroke speed
-    const float mixWant = std::clamp((linkSpeed - 0.4f) / 1.2f, 0.0f, 1.0f);
+    // (diving down: the stroke)
+    const float mixWant = now < g_diveHoldUntil && g_bed ? 1.0f : std::clamp((linkSpeed - 0.4f) / 1.2f, 0.0f, 1.0f);
     g_moveMix += (mixWant - g_moveMix) * std::min(1.0f, dt * 6.0f);
     g_tWait += dt;
-    g_tMove += dt * std::clamp(0.6f + linkSpeed * kSwimSpeed / 1.8f, 0.6f, 1.6f);  // Swim_Move covers 1.8 m a stroke
+    g_tMove += dt * std::clamp(0.6f + linkSpeed * kSwimSpeed * g_speedMult / 1.8f, 0.6f, 1.6f) * (now < g_dashUntil ? 2.0f : 1.0f);  // Swim_Move covers 1.8 m a stroke
 }
 
 }  // namespace swim

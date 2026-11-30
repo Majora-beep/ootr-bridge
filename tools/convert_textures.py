@@ -1,6 +1,10 @@
 """Convert the remake's PBR textures for one Link model into Skyrim diffuse/normal DDS pairs.
 
-usage: python -I convert_textures.py <exported model dir> <out textures dir>
+usage: python -I convert_textures.py <exported model dir> <out textures dir> [<matdump.txt>]
+
+With a MatDump.exe listing of the model's bfres (third argument; the Zora / Goron tunics, Armor_Adult_*), the materials
+and their textures come from it (sampler _a0 albedo, _n0 normal, _rgh0 roughness, _ao0 AO, _mt0 metalness; alpha-tested
+materials cut out), for the materials the model's .dae uses, instead of the tables below.
 
 Per material:
   <mat>_d.dds  albedo with ambient occlusion baked in; alpha kept for cut-out materials (DXT5), else DXT1
@@ -9,6 +13,7 @@ Specular is deliberately low (matte cloth, leather and skin); only metal parts g
 Writes materials.json describing each material for the Blender/NIF step.
 """
 import json
+import re
 import sys
 from pathlib import Path
 import numpy as np
@@ -77,6 +82,36 @@ CHILD = 'Player_Child' in src.name
 if CHILD:
     MATERIALS = CHILD_MATERIALS
     SKIP = {'Mt_Eye_Outer', 'Mt_EyeShadow_test'}
+
+
+def armor_materials(matdump: Path, dae: Path) -> dict:
+    """MatDump listing -> {material: {alb, nrm, rgh, ao, mtl_tex, cutout, mtl}} for the materials the .dae uses."""
+    used = set(re.findall(r'material="(Mt_\w+)"', dae.read_text(errors="replace"))) if dae.exists() else None
+    mats, cur = {}, None
+    keys = {'_a0': 'alb', '_n0': 'nrm', '_rgh0': 'rgh', '_ao0': 'ao', '_mt0': 'mtl_tex'}
+    for line in matdump.read_text(encoding='utf-8', errors='replace').splitlines():
+        m = re.match(r'== (\S+)', line)
+        if m:
+            cur = mats.setdefault(m.group(1), {})
+            continue
+        m = re.match(r'\s+tex\[\d+\] (\S+)\s+sampler (\S+)', line)
+        if m and cur is not None and m.group(2) in keys:
+            cur[keys[m.group(2)]] = m.group(1)
+        if cur is not None and 'ns_enable_alpha = True' in line:
+            cur['cutout'] = True
+    out = {}
+    for k, o in mats.items():
+        if 'alb' not in o or (used is not None and k not in used):
+            continue
+        o['mtl'] = 'mtl_tex' in o
+        out[k] = o
+    return out
+
+
+if len(sys.argv) > 3:
+    MATERIALS = armor_materials(Path(sys.argv[3]), src / f"{src.name.split('.', 1)[-1]}.dae")
+    SKIP = set()
+    print(f"materials from {sys.argv[3]}: {', '.join(sorted(MATERIALS))}")
 AO_STRENGTH = 0.7
 SPEC_CLOTH = 0.12    # max specular for non-metal surfaces (low = matte)
 SPEC_METAL = 0.55
@@ -189,7 +224,7 @@ for mat, o in MATERIALS.items():
     smooth = (1 - rgh) if rgh is not None else np.full(nsize[::-1], 0.3, np.float32)
     spec = SPEC_CLOTH * smooth ** 2
     if o.get('mtl'):
-        mtl = load(f'{pre}_Mtl', nsize, gray=True)
+        mtl = load(o.get('mtl_tex') or f'{pre}_Mtl', nsize, gray=True)
         if mtl is not None:
             spec = spec * (1 - mtl) + SPEC_METAL * smooth * mtl
     n = np.dstack([(x + 1) / 2, (y + 1) / 2, (z + 1) / 2, spec])

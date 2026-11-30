@@ -409,6 +409,32 @@
     ],
     "notes": "Hover Boots, right toe: rigid piece of the skinned boot, vertices moved into joint Toe_R's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
    }
+  ],
+  "glasstruth_adult": [
+   {
+    "nif": "oot\\items\\glasstruth_adult.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.108,
+     0.172,
+     0.218
+    ],
+    "notes": "Lens of Truth (adult), worn while OoT's Lens is on (PlayerStatus.IsActiveGlassTruth). Rigid piece of the skinned Armor_Adult_GlassTruth, vertices moved into joint Head_2's bind frame."
+   }
+  ],
+  "glasstruth_child": [
+   {
+    "nif": "oot\\items\\glasstruth_child.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.106,
+     0.161,
+     0.218
+    ],
+    "notes": "Lens of Truth (child), as the adult's: Armor_Child_GlassTruth on Head_2."
+   }
   ]
  },
  "hook_parts": {
@@ -427,7 +453,6 @@
  "drops": {
   "arrows": "oot\\items\\drop_arrows.nif",
   "bomb": "oot\\items\\drop_bomb.nif",
-  "grass_bits": "oot\\items\\drop_grass_bits.nif",
   "heart": "oot\\items\\drop_heart.nif",
   "magic_large": "oot\\items\\drop_magic_large.nif",
   "magic_small": "oot\\items\\drop_magic_small.nif",
@@ -437,7 +462,8 @@
   "rupee_red": "oot\\items\\drop_rupee_red.nif",
   "seeds": "oot\\items\\drop_seeds.nif",
   "stick": "oot\\items\\drop_stick.nif",
-  "about": "OoT pickups (tools/export_drop_nifs.py): Z up, origin at the bottom centre."
+  "about": "OoT pickups (tools/export_drop_nifs.py): Z up, origin at the bottom centre.",
+  "scrub_seed": "oot\\items\\drop_scrub_seed.nif"
  },
  "nocked_arrow": "oot\\items\\nocked_arrow.nif"
 }

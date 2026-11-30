@@ -9,6 +9,9 @@ Axes stay OoT's (Y up, Link faces +Z); the plugin's root node turns that into Sk
 
     python -I tools/export_oot_skeleton_nif.py [out.nif]
 default out: mod/meshes/oot/link/bridge/linkadult_oot.nif
+
+The Zora and Goron tunics go into the same NIF (see TUNICS below): every tunic's shapes are named Tunic_<Kind>_*, the
+plugin shows one tunic at a time (src/tunics.inl).
 """
 from __future__ import annotations
 
@@ -50,6 +53,21 @@ MAX_BONES = 77
 # Hood_Angin_Parts) - every clothing geometry comes from that DAE, whichever of these materials it has.
 CLOTHING_MATERIALS = {"Mt_Vest", "Mt_Angin", "Mt_Angin_Acs", "Mt_Leater_Upper", "Mt_Angin_Acs_AlphaMask", "Mt_Feather"}
 CLOTHING_DROPPED: set = set()
+# The tunics (user, 2026-11-29: "add in the zora and gorgon tunic ... use the same rigging and animation stuff you did for
+# the adult link tunic so you have the correct cloth physics"). The remake draws them as Armor_Adult_Goron / _Zora
+# models on Player_Adult's own skeleton (every joint they are skinned to is one of Link's, their Ph_* cloth bones are
+# the Kokiri tunic's: Ph_SkirtAdult_*, Ph_Collar_*, Ph_Belt_*, Ph_Cap_*...), and they replace all of Link's clothing
+# (shirt and pants, tunic and cap, belts); face, hair, hands, gloves and boots stay. So each tunic's geometry is skinned
+# here exactly like the Kokiri one, and the plugin's cloth (OoTBridgeCloth_Adult.json, driven by those bones) moves it
+# the same. Shapes: Tunic_Kokiri_* (Link's own clothing materials below), Tunic_Goron_*, Tunic_Zora_*.
+# DAEs: env OOTR_TUNIC_GORON_DAE / OOTR_TUNIC_ZORA_DAE (the author's: the "Simple Tunic - Goron / Zora Tunic" Longshot
+# mods, work/tunics/extract.py), else the remake's own (exported/Armor_Adult_<Kind>..., tools/build_assets.py).
+# Textures: textures/oot/link/adult/<kind>/ (convert_textures.py <export> <dir> <matdump>). OOTR_TUNICS=0 = none.
+KOKIRI_MATERIALS = CLOTHING_MATERIALS | {"Mt_Inner", "Mt_Leather_Upper_Metal"}
+TUNICS = {k: Path(os.environ.get(f"OOTR_TUNIC_{k.upper()}_DAE") or
+                  ROOT / "exported" / f"Armor_Adult_{k}.Armor_Adult_{k}" / f"Armor_Adult_{k}.dae")
+          for k in ("Goron", "Zora")} if os.environ.get("OOTR_TUNICS", "1") != "0" else {}
+TUNIC_TEX_DIR = ROOT / "mod" / "textures" / "oot" / "link" / "adult"
 
 NS = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
 
@@ -98,8 +116,8 @@ def xform_buf(m: np.ndarray, units: float = UNITS) -> TransformBuf:
     return tb
 
 
-def read_dae():
-    root = ET.parse(DAE).getroot()
+def read_dae(path=None):
+    root = ET.parse(path or DAE).getroot()
     geoms = {}
     for g in root.findall(".//c:library_geometries/c:geometry", NS):
         name = g.get("name")
@@ -116,7 +134,9 @@ def read_dae():
         if not all((p[:, o] == p[:, 0]).all() for o, _ in inputs.values()):
             raise SystemExit(f"{name}: inputs use different indices; the exporter assumes one index per vertex")
         nrm = src[inputs["NORMAL"][1]].reshape(-1, 3)
-        uv = src[inputs["TEXCOORD0"][1]].reshape(-1, 2)
+        # a mesh without UVs (Item_GlassTruth's lens glass, 2026-11-29): zero UVs (one texel of its map)
+        uv = (src[inputs["TEXCOORD0"][1]].reshape(-1, 2) if "TEXCOORD0" in inputs
+              else np.zeros((len(nrm), 2)))
         # a mod mesh with a collapsed UV0 (the Simple Tunic's Hood_B: 4558 of 5800 triangles zero-area; its garment
         # layout is UV1, which stock models carry identical to UV0): take UV1
         if "TEXCOORD1" in inputs:
@@ -186,6 +206,18 @@ def main():
                 print("clothing:", v["name"], "from the clothing DAE")
                 geoms["clothing_" + gid] = v
                 skins["clothing_" + gid] = cs[gid]
+    tunic_tex = {}
+    for kind, path in TUNICS.items():
+        mj = TUNIC_TEX_DIR / kind.lower() / "materials.json"
+        if not path.exists() or not mj.exists():
+            print(f"tunic {kind}: no {path if not path.exists() else mj}; left out")
+            continue
+        tunic_tex[kind] = json.loads(mj.read_text())
+        tg, ts = read_dae(path)
+        for gid, v in tg.items():
+            geoms[f"tunic{kind}_{gid}"] = dict(v, tunic=kind)
+            skins[f"tunic{kind}_{gid}"] = ts[gid]
+        print(f"tunic {kind}: {len(tg)} geometries from {path}")
 
     names = [j["name"] for j in SKEL]
     index = {n: i for i, n in enumerate(names)}
@@ -205,10 +237,13 @@ def main():
         parent = names[j["parent"]] if j["parent"] >= 0 else None
         nif.add_node(j["name"], xform_buf(local[i]), parent)
 
-    report = {"shapes": [], "max_inv_bind_err": 0.0}
+    report = {"shapes": [], "max_inv_bind_err": 0.0, "tunics": {}}
     for gid, g in geoms.items():
         mat = g["material"]
-        if mat in TEX["skip"] or mat not in TEX["materials"]:
+        kind = g.get("tunic")
+        tex = tunic_tex[kind] if kind else TEX
+        prefix = TEX_PREFIX + (kind.lower() + "\\" if kind else "")
+        if mat in tex["skip"] or mat not in tex["materials"]:
             print("skip", g["name"], mat)
             continue
         sk = skins[gid]
@@ -217,7 +252,11 @@ def main():
         # The shape's bind must be the skeleton's bind, or setting OoT's joint transforms would tear it.
         for jn, ib in zip(sk["names"], sk["inv_bind"]):
             err = float(np.abs(ib @ world[index[jn]] - np.eye(4)).max())
-            report["max_inv_bind_err"] = max(report["max_inv_bind_err"], err)
+            # (the tunics' own binds of a few skirt bones differ from Link's by a few degrees / cm - Goron
+            # Ph_SkirtAdult_*_Back_A_R, Zora Ph_SkirtAdult_*_Back; they are skinned to Link's bind like the rest, so
+            # they rest as modelled and follow the same cloth: counted apart)
+            key = "tunic_max_inv_bind_err" if kind else "max_inv_bind_err"
+            report[key] = max(report.get(key, 0.0), err)
         # per-vertex weights: strongest 4, renormalised
         nv = len(g["pos"])
         W = np.zeros((nv, len(sk["names"])))
@@ -236,13 +275,20 @@ def main():
             g = dict(g, pos=shrink_thighs(g["pos"], W, sk["names"], {n: world[index[n]] for n in names}))
             print(f"thighs: Mt_Inner pulled in up to {THIGH_SHRINK * 100:.1f} cm under the skirt")
         base_name = mat.replace("Mt_", "Link_") + "_" + g["name"].split("__")[0].replace("_low", "")
+        if kind or (tunic_tex and mat in KOKIRI_MATERIALS):  # one tunic's shapes, shown one tunic at a time
+            kind_ = kind or "Kokiri"
+            base_name = f"Tunic_{kind_}_" + base_name[len("Link_"):]
+            report["tunics"].setdefault(kind_, [])
         all_used = [b for b in range(len(sk["names"])) if (W[:, b] > 0).any()]
         parts = [np.arange(len(g["tris"]))] if len(all_used) <= MAX_BONES else split_by_bones(g["tris"], W, MAX_BONES)
         if len(parts) > 1:
             print(f"{base_name}: {len(all_used)} bones > {MAX_BONES}: written as {len(parts)} shapes")
         for pi, tri_ids in enumerate(parts):
-            write_shape(nif, g, sk, W, tri_ids, base_name if pi == 0 else f"{base_name}_{pi + 1}", mat, names, index,
-                        world, local, skin_tmpl, cloth_tmpl, alpha_tmpl, report)
+            shape_name = base_name if pi == 0 else f"{base_name}_{pi + 1}"
+            write_shape(nif, g, sk, W, tri_ids, shape_name, mat, names, index,
+                        world, local, skin_tmpl, cloth_tmpl, alpha_tmpl, report, tex["materials"][mat], prefix)
+            if base_name.startswith("Tunic_"):
+                report["tunics"][base_name.split("_")[1]].append(shape_name)
 
     nif.save()
     report["joints"] = len(SKEL)
@@ -251,7 +297,7 @@ def main():
 
 
 def write_shape(nif, g, sk, W, tri_ids, shape_name, mat, names, index, world, local, skin_tmpl, cloth_tmpl,
-                alpha_tmpl, report):
+                alpha_tmpl, report, spec=None, prefix=TEX_PREFIX):
     """One BSTriShape from the triangles `tri_ids` of geometry g (its own vertices, renumbered)."""
     tris_all = g["tris"][tri_ids]
     vids = np.unique(tris_all)
@@ -280,15 +326,15 @@ def write_shape(nif, g, sk, W, tri_ids, shape_name, mat, names, index, world, lo
         sh.setShapeWeights(jn, [(vi, float(W[vi, b])) for vi in np.nonzero(W[:, b])[0]])
     sh.set_partitions([pynifly.SkyPartition(part_id=32, flags=0, namedict=nif.dict)], [0] * len(tris))
 
-    spec = TEX["materials"][mat]
+    spec = spec or TEX["materials"][mat]
     src = skin_tmpl if spec["skin"] else cloth_tmpl
     for f, _ in type(src.shader.properties)._fields_:
         setattr(sh.shader.properties, f, getattr(src.shader.properties, f))
     sh.shader.properties.Glossiness = 40.0 if spec["metal"] else 12.0
     sh.shader.name = shape_name
     sh.save_shader_attributes()
-    sh.set_texture("Diffuse", TEX_PREFIX + spec["diffuse"])
-    sh.set_texture("Normal", TEX_PREFIX + spec["normal"])
+    sh.set_texture("Diffuse", prefix + spec["diffuse"])
+    sh.set_texture("Normal", prefix + spec["normal"])
     if spec["cutout"]:
         sh.has_alpha_property = True
         sh.alpha_property.properties.flags = alpha_tmpl.alpha_property.properties.flags

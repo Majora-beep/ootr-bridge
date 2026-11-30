@@ -25,7 +25,20 @@ bool FaceBone(const std::string& n) {
     return false;
 }
 
-void Overlay(int ci, float t, float w, bool keepRootHeight = true, bool upperOnly = false, bool eyelidsOnly = false) {
+// lowerOnly (2026-11-29): only the hips' height, the waist and legs (a stance for the legs under another clip's arms).
+// Not Spine_1 (2026-11-30, "the young link aiming stuff from last time is still not fixed"): Skl_Root's two branches
+// are Spine_1 (the torso) and Waist (the legs); the aim clips turn Spine_1 26-53 deg to point the arms, and the Wait
+// stance's Spine_1 had them aiming off to the side.
+bool LowerBodyBone(std::string_view n) {
+    for (const char* k : {"Skl_Root", "Waist", "Leg_", "Ankle_", "Toe_", "Ph_Knee", "Ph_Leg_Support", "Ph_Ankle_Assist",
+                          "Ph_Pred_Ankle"}) {
+        if (n.rfind(k, 0) == 0) return true;
+    }
+    return false;
+}
+
+void Overlay(int ci, float t, float w, bool keepRootHeight = true, bool upperOnly = false, bool eyelidsOnly = false,
+             bool lowerOnly = false) {
     const auto& a = g_mantleAnims;
     if (ci < 0 || w <= 0.0f) return;
     const auto nb = a.bones.size();
@@ -56,6 +69,7 @@ void Overlay(int ci, float t, float w, bool keepRootHeight = true, bool upperOnl
         auto* node = ji >= 0 ? g_link.joints[ji] : nullptr;
         if (!node) continue;
         if (upperOnly && !UpperBodyBone(a.bones[b])) continue;
+        if (lowerOnly && !LowerBodyBone(a.bones[b])) continue;
         if (eyelidsOnly && a.bones[b].rfind("Eyelid_", 0) != 0) continue;
         // adult clips on child Link leave his face alone (2026-11-28: "weird eye thing happens when young link starts
         // swimming": the adult swim clips' eye/lid/brow/mouth turns on child Link's differently built face)
@@ -80,6 +94,12 @@ void Overlay(int ci, float t, float w, bool keepRootHeight = true, bool upperOnl
             pc = a.bones[b] == "Skl_Root" ? pc * kChildClipScale : node->local.translate;
         }
         auto& lt = node->local;
+        // lowerOnly: Skl_Root keeps OoT's turn, only its height is the clip's (2026-11-30 screenshot: young Link aiming the
+        // slingshot well to the right of the reticle - OoT turns Skl_Root toward the aim, and the stance had undone it)
+        if (lowerOnly && a.bones[b] == "Skl_Root") {
+            lt.translate.y += (pc.y - lt.translate.y) * w;
+            continue;
+        }
         lt.rotate = QuatToMat(Nlerp(MatToQuat(lt.rotate), qc, w));
         lt.translate = lt.translate + (pc - lt.translate) * w;
     }
