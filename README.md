@@ -188,6 +188,8 @@ show up in the skill tree like any other perk.
   glows before it blows, bombchus blink red as in OoT, the blast is OoT's with a real light, and bomb blasts and the
   boomerang cut grass and break breakables. The Deku Nut bursts at Link's feet with the remake's own flash. *New:* the remake's own tool sounds
   (bow draw and release, hammer swing and ground hit, slingshot, stick).
+
+  <img src="docs/img/bomb_blast.gif" width="360" alt="OoT's bomb: it pulses red faster and faster as the fuse runs down, then the blast: flash, fireball, smoke cloud, ground ring and light">
 - **Iron Boots** (no stagger, sink and walk on lake beds) and **Hover Boots** (walk on air for a moment). The boots
   follow what OoT has on.
 - *New:* **Goron and Zora tunics** for adult Link, chosen in the item menu's Equipment tab under the boots (OoT Link
@@ -374,8 +376,10 @@ With Relics of Hyrule installed:
 ![Epona](docs/img/epona.jpg)
 *Epona, on her own skeleton with cloth physics for her mane, tail and saddle flaps.*
 
-*Software renders (not in-game captures). The game-derived models themselves are never in this repo: the asset build
-makes them from your own files.*
+*Software renders (not in-game captures). The weapons and the Mirror Shield are shown with their new material look
+(the remake's roughness and metal maps: specular, steel reflections, metal tinted by its colour), lit the way Community
+Shaders lights them, approximated; in game the steel reflects its surroundings. The game-derived models themselves are
+never in this repo: the asset build makes them from your own files.*
 
 ### OoT side: the "Safe Field"
 - A Longshot mod, generated from **your own** game files by `tools/build_assets.py --safe-field`: Hyrule Field (adult
