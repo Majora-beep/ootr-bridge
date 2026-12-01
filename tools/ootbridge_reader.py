@@ -50,6 +50,9 @@ HOST_FOLLOWING = 2  # host_flags::kFollowing: follow mode drives the host; the p
 HOST_STICK_TURN = 4  # host_flags::kStickTurn: host.stickTurn is valid; turn the left stick by it for OoT
 HOST_UNLIMITED = 8  # host_flags::kUnlimited: with kFollowing, keep OoT's ammo / magic / life full (ItemWatch._unlimited)
 HOST_SNEAK_WALK = 16  # host_flags::kSneakWalk: the host sneaks; feed OoT the left stick capped to a walk (StickTurn)
+HOST_TALK_FOCUS = 32  # host_flags::kTalkFocus: Z focuses a friendly NPC; OoT gets only the left stick (StickTurn), not ZL
+HOST_TALK_READY = 128  # host_flags::kTalkReady: a Z now would be a talk focus; hold OoT's input as LT starts to move
+HOST_STICK_HOLD = 64  # host_flags::kStickHold: a beam on the Mirror Shield; OoT gets a neutral stick, its buttons stay (R up)
 
 
 class BackWatch:
@@ -1127,12 +1130,17 @@ class ItemsBlockC(ctypes.Structure):
                 ("shortcut2", ctypes.c_char * 24),
                 # appended 2026-11-29: Link's tunic (items.h)
                 ("tunicsValid", ctypes.c_uint8), ("tunic", ctypes.c_uint8), ("tunicsOwned", ctypes.c_uint8),
-                ("tunicPad", ctypes.c_uint8 * 5)]
+                ("tunicPad", ctypes.c_uint8 * 5),
+                # appended 2026-12-01: d-pad up's head armor, the remake's mask system (items.h)
+                ("headValid", ctypes.c_uint8), ("headArmor", ctypes.c_uint8), ("headActive", ctypes.c_uint8),
+                ("headPad", ctypes.c_uint8), ("masksOwned", ctypes.c_uint16), ("headPad2", ctypes.c_uint8 * 2)]
 
 
-assert ctypes.sizeof(ItemSlotC) == 112 and ctypes.sizeof(ItemsBlockC) == 3744 and ItemsBlockC.requestSeq.offset == 3640
+assert ctypes.sizeof(ItemSlotC) == 112 and ctypes.sizeof(ItemsBlockC) == 3752 and ItemsBlockC.requestSeq.offset == 3640
 assert ItemsBlockC.songLock.offset == 3680 and ItemsBlockC.shortcut1.offset == 3688
-assert ItemsBlockC.tunicsValid.offset == 3736
+assert ItemsBlockC.tunicsValid.offset == 3736 and ItemsBlockC.headValid.offset == 3744
+# the remake's masks, items.h kMaskKinds order (Armor_Child_Mask_<kind>; Amiibo0 its Link mask, Amiibo1 Zelda's)
+MASK_KINDS = ("Keaton", "Skull", "Spooky", "Bunny", "Goron", "Zora", "Gerudo", "Truth", "Amiibo0", "Amiibo1")
 
 
 def map_items_block(name: str = ITEMS_SHM_NAME) -> ItemsBlockC:
@@ -1259,6 +1267,16 @@ class ItemWatch:
         self.equip_armor_i = s64.index(h) if h in s64 else None
         self.armor_get_i = {k: idx["Bool"].get(mm3(f"IsGet.Armor_Adult_{k}".encode())) for k in self.TUNICS[1:]}
         self.tunic_prev, self.tunic_saved = None, None
+        # d-pad up's head armor, the remake's mask system (user, 2026-12-01: "port over the mask system from oot ... a
+        # menu that lets me unequip the lens of truth so it will be triggered with dpad up"): PlayerStatus.EquipHeadArmor
+        # names what d-pad up puts on (Armor_GlassTruth, Armor_Child_Mask_<kind>; "" nothing), IsActiveHeadArmor is set
+        # while it is on. The host's "head <kind>" request writes EquipHeadArmor once it is off, as for the boots.
+        h = mm3(b"PlayerStatus.EquipHeadArmor")
+        self.equip_head_i = s64.index(h) if h in s64 else None
+        self.head_active_i = idx["Bool"].get(mm3(b"PlayerStatus.IsActiveHeadArmor"))
+        self.mask_get_i = [idx["Bool"].get(mm3(f"IsGet.Armor_Child_Mask_{k}".encode())) for k in MASK_KINDS]
+        self.lens_get_i = idx["Bool"].get(mm3(b"IsGet.Armor_GlassTruth"))
+        self.head_pending, self.head_prev, self.head_child_mask = None, None, None
         # the song lock (tools/make_song_lock.py, Longshot mod "OoTBridge Song Lock"): while the host follows, this
         # Bool is held on so OoT's songs only play (no warp, no Sun's Song...) and Farore's Wind is refused; OoT then
         # writes the song it heard to the Int (song + 1), which is passed to the host and zeroed
@@ -1686,6 +1704,7 @@ class ItemWatch:
                 mask |= 1 << bit
         boots = self._boots(c, bval)
         tunics = self._tunics(c, bval, adult, game)
+        head = self._head(c, bval, adult, game)
         caps = [self._slot_cap(r[0], bval) if r is not None else 0 for r in rows[:MAX_ITEM_SLOTS]]
         blk = self.blk
         blk.seq += 1
@@ -1696,6 +1715,7 @@ class ItemWatch:
         blk.songsLo, blk.songsHi, blk.songsValid = mask & 0xFF, (mask >> 8) & 0xFF, 1
         blk.boots, blk.bootsValid = boots
         blk.tunic, blk.tunicsOwned, blk.tunicsValid = tunics
+        blk.headArmor, blk.headActive, blk.masksOwned, blk.headValid = head
         for k, r in enumerate(rows[:MAX_ITEM_SLOTS]):
             s = blk.slots[k]
             if r is None:
@@ -1799,6 +1819,57 @@ class ItemWatch:
                 f"{bool(owned & 1)}, Zora {bool(owned & 2)}")
             self.tunic_prev = (tunic, owned)
         return tunic, owned, 1
+
+    def _head_index(self, name: str) -> int:
+        """EquipHeadArmor value -> the block's headArmor (0 nothing, 1 Lens of Truth, 2 + k MASK_KINDS[k])."""
+        if name == "Armor_GlassTruth":
+            return 1
+        if name.startswith("Armor_Child_Mask_") and name[17:] in MASK_KINDS:
+            return 2 + MASK_KINDS.index(name[17:])
+        return 0
+
+    def _head(self, c, bval, adult: bool, game: dict) -> tuple[int, int, int, int]:
+        """d-pad up's head armor -> (headArmor, active, masks owned bits, valid). Writes a pending host choice once it is
+        off; Longshot's age toggle skips OoT's own checks, so adult Link never keeps a mask there (the child's comes
+        back when he is a child again)."""
+        if self.equip_head_i is None or self.head_active_i is None or not self.bases.get("String64"):
+            return 0, 0, 0, 0
+        active = bool(bval(self.head_active_i))
+        owned = sum(1 << k for k, i in enumerate(self.mask_get_i) if i is not None and bval(i))
+        cur = self._read_s64(c, self.equip_head_i)
+        if cur is None:
+            return 0, 0, owned, 0
+        settled = game.get("age") in ("adult", "child") and not game.get("loading") and not game.get("event")
+        if not active and self.head_pending:
+            want, self.head_pending = self.head_pending, None
+            if want != cur:
+                ok = self._write_s64(c, self.equip_head_i, want)
+                log(f"item watch: d-pad up: {cur or 'nothing'} -> {want} (host asked): {'done' if ok else 'FAILED'}")
+                if ok:
+                    cur = want
+        if not active and settled:
+            lens_owned = self.lens_get_i is not None and bool(bval(self.lens_get_i))
+            if adult and cur.startswith("Armor_Child_Mask_"):
+                fix = "Armor_GlassTruth" if lens_owned else ""
+                ok = self._write_s64(c, self.equip_head_i, fix)
+                log(f"item watch: adult Link with {cur} on d-pad up -> {fix or 'nothing'} (masks are child Link's; it "
+                    f"comes back when he is a child again): {'done' if ok else 'FAILED'}")
+                if ok:
+                    self.head_child_mask, cur = cur, fix
+            elif not adult and self.head_child_mask and cur in ("Armor_GlassTruth", ""):
+                back, self.head_child_mask = self.head_child_mask, None
+                ok = self._write_s64(c, self.equip_head_i, back)
+                log(f"item watch: child Link again: {back} back on d-pad up: {'done' if ok else 'FAILED'}")
+                if ok:
+                    cur = back
+            elif not adult:
+                self.head_child_mask = None  # he chose something else as a child meanwhile
+        armor = self._head_index(cur)
+        if (armor, active, owned) != self.head_prev:
+            log(f"item watch: d-pad up: {cur or 'nothing'}{' (on)' if active else ''}; masks owned: "
+                f"{', '.join(k for b, k in enumerate(MASK_KINDS) if owned & (1 << b)) or 'none'}")
+            self.head_prev = (armor, active, owned)
+        return armor, int(active), owned, 1
 
     def _write_s64(self, c, i, value: str) -> bool:
         """String64 record i := value (value at +0x74 and its copy at +0xC4, NUL-padded over the old string); tag
@@ -2090,6 +2161,31 @@ class ItemWatch:
                     f"{'done' if ok else 'FAILED'}")
             else:
                 log(f"item watch: host asked for the {name!r} tunic -> refused (child {not adult}, owned {owned})")
+            blk.reserved = 0
+            blk.ackResult = 1 if ok else 0
+            blk.ackSeq = seq
+            return
+        if want.startswith("head "):
+            # what OoT's d-pad up puts on (user, 2026-12-01: the mask system, "a menu that lets me unequip the lens of
+            # truth so it will be triggered with dpad up"): PlayerStatus.EquipHeadArmor, written by _head once d-pad up's
+            # armor is off. "GlassTruth" = the Lens; "Mask_<kind>" = a mask, child Link only (as in OoT), owned.
+            kind = want[5:].strip()
+            _, bval, _ = self._snapshot(c)
+            adult = bool(self.blk.adult)
+            if kind == "GlassTruth":
+                value, owned, ok_age = "Armor_GlassTruth", self.lens_get_i is not None and bool(bval(self.lens_get_i)), True
+            elif kind.startswith("Mask_") and kind[5:] in MASK_KINDS:
+                i = self.mask_get_i[MASK_KINDS.index(kind[5:])]
+                value, owned, ok_age = f"Armor_Child_{kind}", i is not None and bool(bval(i)), not adult
+            else:
+                value, owned, ok_age = "", False, False
+            ok = bool(value) and owned and ok_age and self.equip_head_i is not None
+            if ok:
+                self.head_pending = value
+                self.head_child_mask = None  # an explicit choice wins over the age switch's put-back
+                log(f"item watch: host asked for {value} on d-pad up (EquipHeadArmor, once d-pad up's armor is off)")
+            else:
+                log(f"item watch: host asked for {kind!r} on d-pad up -> refused (owned {owned}, age ok {ok_age})")
             blk.reserved = 0
             blk.ackResult = 1 if ok else 0
             blk.ackSeq = seq
@@ -2398,6 +2494,16 @@ class StickTurn:
     SNEAK_WALK = 0.4           # stick cap while the host sneaks (kSneakWalk): Link walks, never runs
     RENEW = 0.08               # resend an unchanged stick this often (it lasts FRAMES game frames)
     FRAMES = 12
+    # Pipelined (2026-12-01: during a talk focus OoT's shield flicked up for one frame every ~0.43 s - each 12-frame
+    # stick was sent only after the last one's reply, and in that gap OoT read the real pad: ZL). Now QDEPTH sticks of
+    # QFRAMES frames are always queued, a new one sent as each finishes, so the exclusive hold never runs dry.
+    QFRAMES = 4
+    QDEPTH = 2
+    PREHOLD_LT = 6 / 255.0     # the trigger counts as moving from here (Longshot's ZL needs it further down)
+    PREHOLD_WAIT = 0.35        # seconds a trigger pre-hold waits for the host's kTalkFocus
+    _ready = False
+    _prehold_since = 0.0
+    _prehold_blocked = False
 
     def __init__(self, blk, back: "BackWatch"):
         import threading
@@ -2425,9 +2531,53 @@ class StickTurn:
             return None
         turn = (h.hostFlags & HOST_STICK_TURN) != 0
         sneak = (h.hostFlags & HOST_SNEAK_WALK) != 0
-        if not turn and not sneak:
+        # talk focus (2026-12-01: Z on a friendly NPC "without bringing up my shield"): the exclusive stick holds OoT's
+        # input as the menu hold does (kWantsPad), so ZL never reaches OoT and its shield stays down; the stick still walks
+        talk = (h.hostFlags & HOST_TALK_FOCUS) != 0
+        if talk != getattr(self, "_talk", False):
+            self._talk = talk
+            log("stick turn: talk focus " + ("on - OoT's buttons held, left stick passed on" if talk else "off"))
+        # stick hold (2026-12-01: "when redirecting the beam link should do the correct animation and should be stuck in
+        # place"): a neutral exclusive stick while OoT's own buttons pass, so R keeps OoT's guard pose and Link stays put
+        hold = (h.hostFlags & HOST_STICK_HOLD) != 0
+        if hold != getattr(self, "_hold", False):
+            self._hold = hold
+            log("stick turn: stick hold " + ("on - Link holds the beam on his shield, stick neutral, buttons passed on"
+                                             if hold else "off"))
+        # talk-ready (2026-12-01: "link attempts to draw his shield once as soon as pressed" - OoT saw ZL before the host
+        # had decided on a talk focus): while the host says a Z now would be one, the trigger is watched here (~500 Hz)
+        # and the hold starts as it begins to move, before OoT counts it as ZL; the host's kTalkFocus then follows. If it
+        # doesn't within PREHOLD_WAIT (an enemy after all...), the hold lets go and OoT gets ZL until the trigger is up.
+        self._ready = (h.hostFlags & HOST_TALK_READY) != 0
+        lt = self._lt()
+        if lt < self.PREHOLD_LT:
+            self._prehold_blocked = False
+        if talk:
+            self._prehold_since = 0.0
+        elif self._prehold_since:
+            if lt < self.PREHOLD_LT:
+                self._prehold_since = 0.0
+            elif now - self._prehold_since > self.PREHOLD_WAIT:
+                log("stick turn: trigger pre-hold let go (no talk focus followed)")
+                self._prehold_since = 0.0
+                self._prehold_blocked = True
+        elif self._ready and lt >= self.PREHOLD_LT and not self._prehold_blocked:
+            self._prehold_since = now
+            log(f"stick turn: trigger moving ({lt:.2f}) with a talk focus ready - OoT's input held before it sees ZL")
+        if self._prehold_since and not talk:
+            talk = True
+        if not turn and not sneak and not talk and not hold:
             return None
+        if hold:
+            return 0.0, 0.0
         return (float(h.stickTurn) if turn else 0.0), (self.SNEAK_WALK if sneak else 1.0)
+
+    def _lt(self):
+        st = self._State()
+        for i in range(4):
+            if self.dll.XInputGetState(i, ctypes.byref(st)) == 0:
+                return st.Gamepad.bLeftTrigger / 255.0
+        return 0.0
 
     def _stick(self):
         st = self._State()
@@ -2441,20 +2591,61 @@ class StickTurn:
                 return x * k, y * k
         return 0.0, 0.0
 
+    def _send(self, c, x, y):
+        c.f.write((json.dumps({"id": "st", "cmd": "stick", "stick": "L", "x": x, "y": y, "frames": self.QFRAMES,
+                               "exclusive": True}) + "\n").encode())
+        self._inflight += 1
+
+    def _await_one(self, c):
+        """Wait for the oldest queued stick to finish; note any frame the queue ran dry (its finish frames should be
+        QFRAMES apart while it stays full)."""
+        while True:
+            msg = json.loads(c._read_line())
+            if msg.get("id") != "st":
+                continue
+            self._inflight = max(0, self._inflight - 1)
+            if not msg.get("ok", True):
+                self._refused += 1
+                if self._refused <= 5:
+                    log(f"stick turn: Longshot refused a queued stick: {str(msg)[:160]}")
+            fr = msg.get("frame")
+            if isinstance(fr, int):
+                if self._last_frame is not None and self._full:
+                    gap = fr - self._last_frame - self.QFRAMES
+                    if gap > 0:
+                        self._gaps += 1
+                        self._gap_frames += gap
+                self._last_frame = fr
+            return
+
+    def _drain(self, c):
+        while self._inflight > 0:
+            self._await_one(c)
+        self._last_frame = None
+        self._full = False
+
     def _run(self):
         c = None
         last, last_at = None, 0.0
+        self._inflight, self._refused, self._last_frame, self._full = 0, 0, None, False
+        self._gaps, self._gap_frames, self._gap_log = 0, 0, time.perf_counter()
         while True:
             try:
                 want = self._turn()
                 if want is None:
                     if self.active and c is not None:
+                        self._drain(c)
                         # hand the stick back: a neutral, non-exclusive stick for one frame, then OoT reads the pad
                         c.call("stick", stick="L", x=0, y=0, frames=1, exclusive=False)
                         log("stick turn: off (OoT reads the stick itself)")
                     self.active = False
                     last = None
-                    time.sleep(0.05)
+                    if self._ready and c is None:  # connect ahead, so a trigger pre-hold goes out at once
+                        spec = importlib.util.spec_from_file_location("longshot_control", HERE / "longshot_control.py")
+                        mod = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(mod)
+                        c = mod.Control()
+                    time.sleep(0.002 if self._ready else 0.05)
                     continue
                 if c is None:
                     spec = importlib.util.spec_from_file_location("longshot_control", HERE / "longshot_control.py")
@@ -2469,18 +2660,30 @@ class StickTurn:
                 cd, sd = math.cos(turn), math.sin(turn)
                 tx, ty = round(x * cd - y * sd, 3), round(y * cd + x * sd, 3)
                 now = time.perf_counter()
-                if (tx, ty) != last or now - last_at > self.RENEW:
-                    c.call("stick", stick="L", x=tx, y=ty, frames=self.FRAMES, exclusive=True)
-                    last, last_at = (tx, ty), now
+                # keep the queue full; the oldest finishing paces the loop (no sleep needed)
+                while self._inflight < self.QDEPTH:
+                    self._send(c, tx, ty)
+                last, last_at = (tx, ty), now
+                self._await_one(c)
+                self._full = self._inflight >= self.QDEPTH - 1
+                if now - self._gap_log > 5.0:
+                    self._gap_log = now
+                    if self._gaps:
+                        log(f"stick turn: the queue ran dry {self._gaps} times ({self._gap_frames} frames of the real "
+                            f"pad reached OoT) in the last 5 s")
+                    elif getattr(self, "_talk", False):
+                        log("stick turn: queue held for the last 5 s (no frame of the real pad reached OoT)")
+                    self._gaps, self._gap_frames = 0, 0
                 if not self.active or cap != getattr(self, "_cap", cap):
                     log(f"stick turn: on (left stick turned {math.degrees(turn):.0f} deg for OoT, host camera free"
-                        + (f", capped to {cap:.2f}: sneaking" if cap < 1.0 else "") + ")")
+                        + (f", capped to {cap:.2f}: sneaking" if 0.0 < cap < 1.0 else "")
+                        + (", held neutral: beam on the shield" if cap == 0.0 else "") + ")")
                 self._cap = cap
                 self.active = True
-                time.sleep(0.01)
             except Exception as e:  # incl. EOFError when OoT restarts
                 log(f"stick turn: {e.__class__.__name__}: {e}; retrying")
                 self.active = False
+                self._inflight, self._last_frame, self._full = 0, None, False
                 c = None
                 time.sleep(1.0)
 

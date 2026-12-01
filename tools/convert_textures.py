@@ -11,7 +11,14 @@ Per material:
   <mat>_n.dds  normal map with blue rebuilt from the two-channel source; alpha = specular (DXT5)
 Specular is deliberately low (matte cloth, leather and skin); only metal parts get some sheen.
 Writes materials.json describing each material for the Blender/NIF step.
+
+Look "hard" (the default since 2026-12-01, approved from renders; OOTR_LINK_LOOK=cloth = the old numbers; the user asked
+for the tools' material fixes on Link and his outfits): the outfit's materials (not skin, face, hair, eyes, brows, lashes, teeth, feather) get the tools' recipe
+(tools/export_item_nifs.py look="hard"): specular from the remake's roughness on a steeper curve (cloth stays matte,
+leather gets a sheen), and a <mat>_m.dds env mask - a Community Shaders complex material (R env, G glossiness scale,
+B metalness 0.8 x the remake's Mtl, A 0) - with "env_mask" / "gloss" in materials.json for the NIF step.
 """
+import os
 import json
 import re
 import sys
@@ -115,6 +122,22 @@ if len(sys.argv) > 3:
 AO_STRENGTH = 0.7
 SPEC_CLOTH = 0.12    # max specular for non-metal surfaces (low = matte)
 SPEC_METAL = 0.55
+LOOK = os.environ.get("OOTR_LINK_LOOK", "strong")   # "strong" approved 2026-12-01; "hard" / "cloth" = the earlier looks
+# look "hard" (see the module notes): the tools' numbers, with a steeper dielectric curve (smooth ** 2.5) so Link's
+# rough cloth (smoothness ~0.25-0.4) stays matte while leather and fittings (0.5-0.6) pick up a sheen
+SPEC_HARD, SPEC_HARD_METAL = 0.85, 1.0
+ENV_HARD, ENV_HARD_METAL = 0.45, 0.95
+GLOSS_MIN, GLOSS_MAX = 15.0, 140.0
+METAL_MAX = 0.8
+NOT_HARD = ('Eye', 'Eyebrow', 'Eyelash', 'Hairs', 'Teeth', 'Feather')   # material name parts kept as they are
+# look "strong" (the default since the user's OK, 2026-12-01: "yes render stronger but dont apply until i OK it",
+# then "Yes, apply it"): the same, pushed - surfaces read
+# a quarter of the way smoother than the remake's roughness says, a gentler dielectric curve, stronger reflections
+# env for leather and cloth kept at the deployed look's 0.45 x smooth^2.5 (0.8 x smooth^1.6 washed the leather's colour out:
+# user, 2026-12-01 "the leather on adult links outfit is loosing its color a little bit"); its highlight stays stronger
+STRONG = dict(smooth_lift=0.25, dielectric_pow=1.6, env=0.45, env_pow=2.5, env_metal=1.0) if LOOK == 'strong' else None
+# woven cloth that tools/bake_cloth_tile.py bakes afterwards (the tile on UV1): matte, and its textures are not ours
+TILE_BAKED = {('adult', 'Mt_Angin'), ('child', 'Mt_Cloth'), ('child', 'Mt_Cloth_Pants')}
 
 
 def load(name, size=None, gray=False):
@@ -222,15 +245,34 @@ for mat, o in MATERIALS.items():
     z = np.sqrt(np.clip(1 - x * x - y * y, 0, 1))
     rgh = load(o.get('rgh') or f'{pre}_Rgh', nsize, gray=True) if (o.get('rgh') or pre) else None
     smooth = (1 - rgh) if rgh is not None else np.full(nsize[::-1], 0.3, np.float32)
-    spec = SPEC_CLOTH * smooth ** 2
+    mtl = None
     if o.get('mtl'):
         mtl = load(o.get('mtl_tex') or f'{pre}_Mtl', nsize, gray=True)
+    hard = (LOOK in ('hard', 'strong') and not o.get('skin') and not any(k in mat for k in NOT_HARD)
+            and (out.name, mat) not in TILE_BAKED)
+    extra = {}
+    if hard:
+        mt = mtl if mtl is not None else np.zeros_like(smooth)
+        dpow, env_d, env_m = 2.5, ENV_HARD, ENV_HARD_METAL
+        if STRONG:
+            smooth = smooth + (1 - smooth) * STRONG['smooth_lift']
+            dpow, env_d, env_m = STRONG['dielectric_pow'], STRONG['env'], STRONG['env_metal']
+        spec = SPEC_HARD * smooth ** dpow * (1 - mt) + SPEC_HARD_METAL * smooth * mt
+        g = GLOSS_MIN + (GLOSS_MAX - GLOSS_MIN) * smooth ** 2
+        gloss = float(np.percentile(g, 90))
+        epow = STRONG['env_pow'] if STRONG else dpow
+        env = env_d * smooth ** epow * (1 - mt) + env_m * (0.25 + 0.75 * smooth) * mt
+        gscale = np.clip(g / gloss, 8 / 255, 1)
+        save_dds(np.dstack([env, gscale, METAL_MAX * mt, np.zeros_like(env)]), out / f'{mat}_m.dds', alpha=True)
+        extra = dict(env_mask=f'{mat}_m.dds', gloss=round(gloss, 1))
+    else:
+        spec = SPEC_CLOTH * smooth ** 2
         if mtl is not None:
             spec = spec * (1 - mtl) + SPEC_METAL * smooth * mtl
     n = np.dstack([(x + 1) / 2, (y + 1) / 2, (z + 1) / 2, spec])
     save_dds(n, out / f'{mat}_n.dds', alpha=True)
     report[mat] = dict(diffuse=f'{mat}_d.dds', normal=f'{mat}_n.dds', cutout=bool(o.get('cutout')),
-                       skin=bool(o.get('skin')), metal=bool(o.get('mtl')))
+                       skin=bool(o.get('skin')), metal=bool(o.get('mtl')), **extra)
     print(f'{mat}: {size[0]}x{size[1]} diffuse, {nsize[0]}x{nsize[1]} normal')
 
 json.dump({'materials': report, 'skip': sorted(SKIP)}, open(out / 'materials.json', 'w'), indent=1)

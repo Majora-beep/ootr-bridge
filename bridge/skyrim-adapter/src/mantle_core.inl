@@ -12,7 +12,7 @@
 // The player follows the root motion (so the camera rises with Link); the model's Root bone is zeroed meanwhile.
 
 constexpr float kMantleMaxM = 2.6f;        // highest ledge Link grabs (OoT adult: hanging root 1.93 m below the top + a jump)
-constexpr float kMantlePushSeconds = 0.2f;  // walking into a ledge this long starts the climb (a jump starts it at once)
+// walking into a ledge g_settings.mantlePushSeconds (MantlePushSeconds) starts the climb; out of combat a jump at once
 constexpr float kMantleWallGapM = 0.30f;
 // Young Link (2026-11-28, user: "child link mantling not working"): the climbs are adult Link's clips, posed on his own
 // bone lengths (mantle_pose.inl). His reach, the clip thresholds, the wall gap and the forward travel are scaled by
@@ -287,7 +287,14 @@ int MantleConsider(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const R
     g_mantle.pushTime = gap < 0.15f ? g_mantle.pushTime + gap : 0.0f;
     g_mantle.pushSeen = now;
     const bool runningVault = vault && g_linkSpeed > 3.0f;  // SkyParkour vaults on the run: no stop at the fence
-    if (!jumping && !runningVault && g_mantle.pushTime < kMantlePushSeconds) return 1;
+    // 2026-12-01 ("the regular oot mantle activates too easy, sometime in combat i am accidentally triggering the animation
+    // to walk up on a ledge near me, you should have me intentonally walk into the object for a short amount of time"):
+    // OoT's sidesteps, backflips and jump attacks lift Link, and any lift beside a ledge read as a jump at it. Now a
+    // deliberate push of MantlePushSeconds (0.5, was 0.2) starts it; a jump or a running vault start it at once only out
+    // of combat (sword away, no Z-target).
+    const bool combat = swordOut || g_lock.active;
+    const bool quick = !combat && (jumping || runningVault);
+    if (!quick && g_mantle.pushTime < g_settings.mantlePushSeconds) return 1;
 
     const float s = g_settings.scale, k = MantleSize(), hm = height / s / k;  // in adult-Link metres
     auto& m = g_mantle;

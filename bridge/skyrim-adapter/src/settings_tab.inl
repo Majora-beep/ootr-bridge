@@ -15,7 +15,7 @@
 
 namespace settingstab {
 
-enum class Kind { Bool, Float, Pause };
+enum class Kind { Bool, Float, Pause, Choice };  // Choice: an int picked from names (fmt: "A|B|C")
 
 struct Item {
     const char* group;    // heading it sits under
@@ -26,7 +26,7 @@ struct Item {
     Kind kind;
     void* ptr;
     float lo = 0.0f, hi = 1.0f, step = 0.1f;
-    const char* fmt = "{:.2f}";
+    const char* fmt = "{:.2f}";  // Float: the value's format; Choice: the choices' names, '|' between
 };
 
 const std::vector<Item>& Items() {
@@ -50,8 +50,14 @@ const std::vector<Item>& Items() {
          Kind::Bool, &g_settings.showGear},
         {"Link and HUD", "Combat", "OoTHud", "OoT HUD", "The remake's HUD while following: buttons, magic, rupees, d-pad.",
          Kind::Bool, &g_settings.ootHud},
-        {"Link and HUD", "Combat", "StaminaWheel", "Stamina wheel", "A BotW-style stamina wheel beside Link instead of Skyrim's stamina bar. Off for another stamina mod.",
+        {"Link and HUD", "Combat", "StaminaWheel", "Stamina wheel", "A Zelda stamina wheel by Link instead of Skyrim's stamina bar (its look: the next setting). Off for another stamina mod.",
          Kind::Bool, &g_settings.staminaWheel},
+        {"Link and HUD", "Combat", "StaminaWheelStyle", "Stamina wheel style", "Breath of the Wild: a green ring beside Link's head. Skyward Sword: a lime-slice gauge in a gold rim by his waist, flashing red when nearly empty.",
+         Kind::Choice, &g_settings.staminaWheelStyle, 0.0f, 1.0f, 1.0f, "Breath of the Wild|Skyward Sword"},
+        {"Link and HUD", "Combat", "FloatingHealthBars", "Floating health bars", "Small health bars over hurt enemies' heads, as in Breath of the Wild (bosses get the boss bar instead). Skyrim's enemy bar stays hidden while this or the boss bar is on.",
+         Kind::Bool, &enemybars::g_cfg.floating},
+        {"Link and HUD", "Combat", "BossHealthBar", "Boss health bar", "Bosses and dragons get a large gold-trimmed health bar at the bottom of the screen for the whole fight, and no floating bar.",
+         Kind::Bool, &enemybars::g_cfg.boss},
         {"Link and HUD", "Hearts", "ShowHearts", "Hearts", "Hearts instead of Skyrim's health bar while following.",
          Kind::Bool, &g_settings.showHearts},
         {"Link and HUD", "Hearts", "HeartSize", "Heart size", "Heart height, as a share of the screen.",
@@ -67,12 +73,30 @@ const std::vector<Item>& Items() {
 
         {"Combat", "Combat", "SwingAttacks", "OoT's swings hit", "OoT's sword swings deal Skyrim damage when their hitbox goes live.",
          Kind::Bool, &g_settings.swingAttacks},
+        {"Combat", "Combat", "HitEffects", "Hit effects", "The remake's sparks where the blade lands, the big flare on a killing blow, a white-blue flash when the hit is blocked.",
+         Kind::Bool, &g_settings.hitEffects},
+        {"Combat", "Combat", "HitSounds", "OoT hit sounds", "The remake's sounds when the sword hits, kills, is blocked or strikes a wall.",
+         Kind::Bool, &g_settings.hitSounds},
+        {"Combat", "Combat", "ReplaceImpactSounds", "Replace Skyrim's impact sounds", "Skyrim's own impact sounds are muted on Link's sword hits, so only OoT's hit sounds play (needs OoT hit sounds on).",
+         Kind::Bool, &g_settings.replaceImpactSounds},
+        {"Combat", "Combat", "WallSparks", "Sparks on walls", "The blade striking a wall throws sparks and smoke, with the stone clink.",
+         Kind::Bool, &g_settings.wallSparks},
         {"Combat", "LockOn", "LockOn", "Z-targeting", "Lock on to Skyrim enemies with OoT's Z-target.",
          Kind::Bool, &g_settings.lockOn},
+        {"Combat", "LockOn", "TalkFocus", "Talk focus", "Z with no enemy around focuses someone to talk to: the lock-on camera, Navi in green, no shield and no arrows.",
+         Kind::Bool, &g_settings.talkFocus},
         {"Combat", "LockOn", "LockNPCs", "Z-target anyone", "Neutral NPCs can be targeted too, not only enemies.",
          Kind::Bool, &g_settings.lockNPCs},
         {"Combat", "LockOn", "LockArrows", "Lock-on arrows", "The remake's arrows over the target.",
          Kind::Bool, &g_settings.lockArrows},
+        {"Combat", "LockOn", "LockCamera", "Z-target camera", "The remake's lock-on camera: Link and the target framed from beside him, reframing as the fight moves.",
+         Kind::Bool, &lockcam::g_cfg.camera},
+        {"Combat", "LockOn", "LockDOF", "Z-target depth of field", "What is behind the target blurs while locked on.",
+         Kind::Bool, &lockcam::g_cfg.dof},
+        {"Combat", "LockOn", "LockDOFStrength", "Depth of field strength", "How strong the blur behind the target is.",
+         Kind::Float, &lockcam::g_cfg.dofStrength, 0.0f, 1.0f, 0.05f, "{:.2f}"},
+        {"Combat", "LockOn", "LockVignette", "Z-target vignette", "The remake's dark screen edges while locked on (0 = none).",
+         Kind::Float, &lockcam::g_cfg.vignette, 0.0f, 1.0f, 0.05f, "{:.2f}"},
         {"Combat", "Shield", "Deflect", "Shield deflect", "A timed block staggers the attacker, as OoT's shield does.",
          Kind::Bool, &deflect::g_cfg.on},
         {"Combat", "Shield", "DeflectReflect", "Deflect sends arrows back", "Arrows met by a timed block fly back at whoever shot them.",
@@ -81,6 +105,8 @@ const std::vector<Item>& Items() {
          Kind::Bool, &greatspin::g_cfg.on},
         {"Combat", "DoubleDefense", "DoubleDefense", "Double Defense perk", "Half damage taken, gold-rimmed hearts.",
          Kind::Bool, &doubledefense::g_cfg.on},
+        {"Combat", "HitReacts", "DamageFlash", "Red flash when hurt", "Link pulses red for a moment after he takes damage, as in OoT.",
+         Kind::Bool, &damageflash::g_cfg.on},
 
         {"Navi", "LockOn", "ShowNavi", "Navi", "Navi flies with Link and marks the target.",
          Kind::Bool, &g_settings.showNavi},
@@ -160,11 +186,24 @@ int PauseShown() {
 
 std::atomic<int> g_cur{0};
 
+std::vector<std::string_view> ChoiceNames(const Item& it) {
+    std::vector<std::string_view> out;
+    std::string_view s = it.fmt;
+    for (size_t at; (at = s.find('|')) != std::string_view::npos; s.remove_prefix(at + 1)) out.push_back(s.substr(0, at));
+    out.push_back(s);
+    return out;
+}
+
 std::string ValueText(const Item& it) {
     switch (it.kind) {
         case Kind::Bool: return *static_cast<bool*>(it.ptr) ? "On" : "Off";
         case Kind::Float: return fmt::format(fmt::runtime(it.fmt), *static_cast<float*>(it.ptr));
         case Kind::Pause: return "";
+        case Kind::Choice: {
+            const auto names = ChoiceNames(it);
+            const int v = *static_cast<int*>(it.ptr);
+            return v >= 0 && v < static_cast<int>(names.size()) ? std::string(names[v]) : std::to_string(v);
+        }
     }
     return "";
 }
@@ -209,6 +248,15 @@ void Tick(int dx, int dy, bool select) {
             const int nv = ((PauseShown() + (select ? 1 : dx)) % 3 + 3) % 3;
             itemmenu::g_menuPauseUi = nv;
             Save(it, std::to_string(nv));
+            return;
+        }
+        case Kind::Choice: {  // left / right step through, A goes round
+            auto& v = *static_cast<int*>(it.ptr);
+            const int count = static_cast<int>(ChoiceNames(it).size());
+            const int nv = select ? (v + 1) % count : std::clamp(v + dx, 0, count - 1);
+            if (nv == v) return;
+            v = nv;
+            Save(it, std::to_string(v));
             return;
         }
     }

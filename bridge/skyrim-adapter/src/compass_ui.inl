@@ -272,7 +272,6 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
         if (!g_snap.show) return;
         s = g_snap;
     }
-    (void)W;
     const float a = s.alpha;
     const float cx = (s.x0 + s.x1) * 0.5f, cy = (s.y0 + s.y1) * 0.5f, mw = s.x1 - s.x0;
     // 2026-11-29 thinner again ("make the compass thinner"): 0.035H / 0.8 of the window -> 0.026H / 0.6
@@ -316,6 +315,8 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     }
     const float nh = bh * 0.45f;
     b.Draw(r.tex.Get(), rect(cx - nh * 0.5f, cy - bh * 0.5f - nh * 0.55f, nh, nh), &kNotch, c);
+    // the Map tab's waypoint, on the bar and over the world (map_ui.inl)
+    menumap::DrawHud(b, device, W, H, s.x0, s.x1, cy, bh, s.deg0, s.deg360, a);
 }
 
 void DrawCallback(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {

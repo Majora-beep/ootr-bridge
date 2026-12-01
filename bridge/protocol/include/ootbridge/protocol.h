@@ -72,6 +72,15 @@ inline constexpr std::uint8_t kUnlimited = 1u << 3;  // (2026-11-28) with kFollo
 inline constexpr std::uint8_t kSneakWalk = 1u << 4;  // (2026-11-29) the host's character sneaks: the brain feeds OoT the
                                                      // pad's left stick capped to a walk (guest status kStickTurned), so
                                                      // Link walks instead of running in place at the host's sneak pace
+inline constexpr std::uint8_t kTalkFocus = 1u << 5;  // (2026-12-01) the host focuses a friendly NPC on OoT's Z button:
+                                                     // the brain holds OoT's buttons (ZL would raise its shield) and
+                                                     // feeds it only the pad's left stick, as for kSneakWalk uncapped
+inline constexpr std::uint8_t kStickHold = 1u << 6;  // (2026-12-01) Link holds a beam on the Mirror Shield: the brain feeds
+                                                     // OoT a neutral left stick (exclusive) and passes its buttons, so R
+                                                     // keeps the shield up in OoT's own guard pose and he can't step away
+inline constexpr std::uint8_t kTalkReady = 1u << 7;  // (2026-12-01) a Z press now would be a talk focus: the brain starts
+                                                     // the kTalkFocus hold the moment the pad's left trigger starts to
+                                                     // move, before OoT counts it as ZL; kTalkFocus follows, or it lets go
 }  // namespace host_flags
 
 struct GuestState {

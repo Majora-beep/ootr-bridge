@@ -43,7 +43,10 @@ void DrawEquipment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float
 namespace menumap {  // src/map_ui.inl: the Map tab
 void Track(RE::PlayerCharacter* p);
 void Open(RE::PlayerCharacter* p);
-void Tick(int dx, int dy, float lx, float ly, float ry, bool locate, long long nowNs);
+RE::TESObjectREFR* Tick(RE::PlayerCharacter* p, int dx, int dy, float lx, float ly, float ry, bool locate, bool select,
+                        bool waypoint, long long nowNs);
+bool Cancel();
+void FastTravel(RE::TESObjectREFR* dest);
 void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H);
 }
 namespace itemmenu {
@@ -154,6 +157,7 @@ ootbridge::ItemsBlock* g_items = nullptr;
 bool g_itemsHasSongLock = false;  // the mapping reaches the song lock fields (a reader from 2026-11-28 on)
 bool g_itemsHasDpad = false;      // ...and the unlimited / boots / shortcut fields
 bool g_itemsHasTunics = false;    // ...and Link's tunic (a reader from 2026-11-29 on)
+bool g_itemsHasHead = false;      // ...and d-pad up's head armor (a reader from 2026-12-01 on; older ones read 0 = unknown)
 
 ootbridge::ItemsBlock* MapItems() {
     if (g_items) return g_items;
@@ -165,7 +169,7 @@ ootbridge::ItemsBlock* MapItems() {
     if (!h) return nullptr;
     // an older reader's block is shorter (the fields appended on 2026-11-28 missing): the longest view that maps
     void* view = ::MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ootbridge::ItemsBlock));
-    g_itemsHasTunics = g_itemsHasDpad = g_itemsHasSongLock = view != nullptr;
+    g_itemsHasHead = g_itemsHasTunics = g_itemsHasDpad = g_itemsHasSongLock = view != nullptr;
     if (!view) {
         view = ::MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, offsetof(ootbridge::ItemsBlock, tunicsValid));
         g_itemsHasDpad = g_itemsHasSongLock = view != nullptr;
@@ -258,7 +262,61 @@ std::atomic<int> g_bootWanted{0};  // the pair just chosen here (1 Iron, 2 Hover
 // The tunics (2026-11-29: "add them to the boots tab"): a second row under the boots. equipCursor 0-1 boots, 2-4 the
 // Kokiri / Goron / Zora tunic. Choosing one asks the reader to put it on in OoT (PlayerStatus.EquipArmor); Link's model
 // and the tunic's ability follow the reader's answer (src/tunics.inl). Adult only.
-constexpr int kEquipCells = 5, kTunicCell0 = 2;
+// D-pad up (user, 2026-12-01: "port over the mask system from oot, it will also need a menu that lets me unequip the
+// lens of truth so it will be triggered with dpad up"): the remake's head armor slot, PlayerStatus.EquipHeadArmor.
+// equipCursor 5 = the Lens of Truth, 6 + k = the mask ootbridge::kMaskKinds[k]. Choosing one asks the reader to put it
+// on d-pad up (written once d-pad up's armor is off, as the boots); masks are child Link's, as in OoT.
+constexpr int kTunicCell0 = 2, kHeadCell0 = 5, kHeadCells = 1 + ootbridge::kMaskCount;
+constexpr int kEquipCells = kHeadCell0 + kHeadCells;
+std::atomic<int> g_headWanted{-1};  // chosen here (block headArmor value) until the reader says so (or 4 s pass)
+std::atomic<long long> g_headWantedNs{0};
+bool HeadKnown();             // below
+int DpadHead();               // below: what d-pad up puts on, 0 nothing, 1 Lens, 2 + k mask k; -1 unknown
+bool HeadOn();                // below: it is on now (IsActiveHeadArmor)
+bool MaskOwned(int k);        // below
+bool RequestHead(int armor);  // below
+// The Equipment tab's cells, in menu units (3840 x 2160, centre origin) and rows: the boots and the tunics side by side on
+// row 0, d-pad up's Lens and masks on rows 1 and 2 (six to a row). Drawn by menu_ui.inl, walked by the d-pad here.
+constexpr float kEqStep = 380.0f, kEqX0 = -1500.0f, kEqTunicX0 = -560.0f, kEqRow0Y = -480.0f;
+constexpr float kEqHeadStep = 350.0f, kEqHeadRowY[2] = {110.0f, 470.0f};
+void EquipCellPos(int c, int& row, float& x, float& y) {
+    if (c < kTunicCell0) {
+        row = 0, x = kEqX0 + c * kEqStep, y = kEqRow0Y;
+    } else if (c < kHeadCell0) {
+        row = 0, x = kEqTunicX0 + (c - kTunicCell0) * kEqStep, y = kEqRow0Y;
+    } else {
+        const int h = c - kHeadCell0;
+        row = 1 + h / 6, x = kEqX0 + (h % 6) * kEqHeadStep, y = kEqHeadRowY[h / 6];
+    }
+}
+// One d-pad step on the Equipment tab: along the row, or to the nearest cell in the next row up / down.
+int EquipStep(int c, int dx, int dy) {
+    int row;
+    float x, y;
+    EquipCellPos(c, row, x, y);
+    if (dx) {
+        const int n = c + dx;
+        if (n >= 0 && n < kEquipCells) {
+            int nrow;
+            float nx, ny;
+            EquipCellPos(n, nrow, nx, ny);
+            if (nrow == row) c = n;
+        }
+    }
+    if (dy) {
+        int best = -1;
+        float bestD = 1e9f;
+        for (int n = 0; n < kEquipCells; ++n) {
+            int nrow;
+            float nx, ny;
+            EquipCellPos(n, nrow, nx, ny);
+            if (nrow != row + (dy > 0 ? 1 : -1)) continue;
+            if (std::abs(nx - x) < bestD) bestD = std::abs(nx - x), best = n;
+        }
+        if (best >= 0) c = best;
+    }
+    return c;
+}
 constexpr const char* kTunicValues[3] = {"Normal", "Goron", "Zora"};
 constexpr const char* kTunicIcons[3] = {"Armor_Adult_Normal", "Armor_Adult_Goron", "Armor_Adult_Zora"};
 constexpr const char* kTunicNames[3] = {"Kokiri Tunic", "Goron Tunic", "Zora Tunic"};
@@ -278,6 +336,7 @@ std::atomic<int> pageFlips{0};  // tab steps not handled yet (signed)
 std::atomic<float> stickX{0.0f}, stickY{0.0f};
 std::atomic<float> rstickY{0.0f};  // the right stick: the Map tab's zoom
 std::atomic<int> locates{0};       // X: the Map tab's "Current Location"
+std::atomic<int> waypoints{0};     // Y: the Map tab's waypoint (set / remove)
 // The RB quick select (user, 2026-11-29, through the "Passthrough method attempt" session: "can you make an RB menu for
 // skyrim like in OOT so it works better", "whatever gear item is selected in the skyrim side should be auto equipped
 // on the oot side"): the remake's ShortCut carousel. RB pressed while following opens it, the left stick / d-pad
@@ -362,6 +421,7 @@ bool OnInput(RE::InputEvent* e) {
             case 0x1000: ++selects; break;  // A
             case 0x2000: ++closes; break;   // B
             case 0x4000: ++locates; break;  // X (the Map tab: back to where Link is)
+            case 0x8000: ++waypoints; break;  // Y (the Map tab: the waypoint)
             case 0x100: --pageFlips; break; // LB: the tab before
             case 0x200: ++pageFlips; break; // RB: the next tab
             default: break;
@@ -684,21 +744,27 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         return;
     }
     if (closes.exchange(0) > 0) {
-        Close("closed by the player");
-        return;
+        if (!(page.load() == kTabMap && menumap::Cancel())) {  // B on the map's travel question only closes that
+            Close("closed by the player");
+            return;
+        }
     }
     if (const int flips = pageFlips.exchange(0); flips % kTabs) {
         page = ((page.load() + flips) % kTabs + kTabs) % kTabs;
         if (ThuumTab(page.load())) thuum::Refresh(player, page.load() == kTabShouts);  // the shouts' or powers' list
         if (page.load() == kTabMap) {
             menumap::Open(player);  // the map of where Link is, the places found
-            locates = 0;
+            locates = selects = waypoints = 0;
         }
     }
     if (page.load() == kTabMap) {  // the map moves with the sticks themselves (no step repeat)
-        menumap::Tick(navX.exchange(0), navY.exchange(0), stickX.load(), stickY.load(), rstickY.load(),
-                      locates.exchange(0) > 0, now);
-        selects = 0;
+        auto* dest = menumap::Tick(player, navX.exchange(0), navY.exchange(0), stickX.load(), stickY.load(),
+                                   rstickY.load(), locates.exchange(0) > 0, selects.exchange(0) > 0,
+                                   waypoints.exchange(0) > 0, now);
+        if (dest) {  // A on "Travel to ...?": the menu closes (Skyrim unpauses), then Skyrim's fast travel
+            Close("fast travel");
+            menumap::FastTravel(dest);
+        }
         return;
     }
     // d-pad steps, then the stick with OoT-like repeat (first step at once, then after 0.35 s every 0.12 s)
@@ -725,13 +791,38 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
     }
     if (page.load() == kTabEquipment) {
         int c = std::clamp(equipCursor.load(), 0, kEquipCells - 1);
-        if (dy) {  // two rows: the boots (0-1) over the tunics (2-4), the column kept as far as it goes
-            const int row = c >= kTunicCell0 ? 1 : 0, col = row ? c - kTunicCell0 : c;
-            c = std::clamp(row + dy, 0, 1) ? kTunicCell0 + std::min(col, 2) : std::min(col, 1);
+        if (dx || dy) {
+            c = EquipStep(c, dx, dy);
+            notice = 0;
         }
-        if (dx) c = c >= kTunicCell0 ? kTunicCell0 + std::clamp(c - kTunicCell0 + dx, 0, 2) : std::clamp(c + dx, 0, 1);
         equipCursor = c;
-        if (c >= kTunicCell0 && selects.exchange(0) > 0) {
+        if (c >= kHeadCell0 && selects.exchange(0) > 0) {  // d-pad up: the Lens or a mask
+            const int h = c - kHeadCell0;  // 0 Lens, 1 + k mask k
+            const ootbridge::ItemSlot* lens = nullptr;
+            for (std::uint32_t i = 0; i < std::min<std::uint32_t>(snap.slotCount, ootbridge::kMaxItemSlots); ++i) {
+                if (std::strcmp(snap.slots[i].value, "GlassTruth") == 0) lens = &snap.slots[i];
+            }
+            const bool owned = h == 0 ? lens && lens->owned : MaskOwned(h - 1);
+            if (!HeadKnown()) {
+                spdlog::info("item menu: d-pad up can't be changed: the reader doesn't publish it (restart the reader)");
+                notice = 5;
+                noticeUntilNs = now + 2500000000LL;
+            } else if (!owned) {
+                notice = 3;
+                noticeUntilNs = now + 1500000000LL;
+            } else if (h > 0 && !g_linkChild) {  // the masks are child Link's, as in OoT
+                notice = 1;
+                noticeUntilNs = now + 1500000000LL;
+            } else if (DpadHead() == 1 + h) {
+                Close("already on d-pad up");
+                return;
+            } else if (RequestHead(1 + h)) {
+                Close("d-pad up chosen");
+                return;
+            }
+            return;
+        }
+        if (c >= kTunicCell0 && c < kHeadCell0 && selects.exchange(0) > 0) {
             const int k = c - kTunicCell0;
             if (g_linkChild) {  // the Goron and Zora tunics are adult-only, as in OoT (user, 2026-11-29)
                 notice = 2;
@@ -754,7 +845,7 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
             }
             return;
         }
-        if (selects.exchange(0) > 0) {
+        if (c < kTunicCell0 && selects.exchange(0) > 0) {
             const int k = std::clamp(equipCursor.load(), 0, 1);
             const ootbridge::ItemSlot* slot = nullptr;
             for (std::uint32_t i = 0; i < std::min<std::uint32_t>(snap.slotCount, ootbridge::kMaxItemSlots); ++i) {
@@ -907,6 +998,50 @@ bool RequestBoot(const char* value) {
     return true;
 }
 
+// ---- d-pad up's head armor: the Lens of Truth or a mask (the remake's mask system, 2026-12-01) ----
+bool HeadKnown() {
+    auto* b = g_items;
+    return b && g_itemsHasHead && b->valid && b->headValid;
+}
+
+// What OoT's d-pad up puts on: 0 nothing, 1 the Lens of Truth, 2 + k the mask kMaskKinds[k]; -1 unknown (an older
+// reader). The one just chosen here shows at once, until the reader agrees (or 4 s pass: it said no, or it waits for
+// d-pad up's armor to come off - the HUD then shows what OoT really has).
+int DpadHead() {
+    if (!HeadKnown()) return -1;
+    const int now = g_items->headArmor;
+    if (const int want = g_headWanted.load(); want >= 0) {
+        if (now == want || NowNsI() - g_headWantedNs.load() > 4000000000LL) g_headWanted = -1;
+        else return want;
+    }
+    return now;
+}
+
+bool HeadOn() { return HeadKnown() && g_items->headActive != 0; }
+
+bool MaskOwned(int k) {
+    return k >= 0 && k < ootbridge::kMaskCount && HeadKnown() && ((g_items->masksOwned >> k) & 1);
+}
+
+// "head <GlassTruth|Mask_<kind>>": the reader writes OoT's PlayerStatus.EquipHeadArmor once d-pad up's armor is off.
+bool RequestHead(int armor) {
+    auto* b = g_items;
+    if (!b || !HeadKnown() || armor < 1 || armor > 1 + ootbridge::kMaskCount) return false;
+    if (g_add.seq || (g_pending.seq && b->ackSeq.load() != g_pending.seq)) return false;  // one request at a time
+    char req[sizeof(b->requestValue)]{};
+    if (armor == 1) std::snprintf(req, sizeof(req), "head GlassTruth");
+    else std::snprintf(req, sizeof(req), "head Mask_%s", ootbridge::kMaskKinds[armor - 2]);
+    std::memcpy(b->requestValue, req, sizeof(req));
+    const auto seq = b->requestSeq.load() + 1;
+    b->requestSeq.store(seq, std::memory_order_release);
+    g_pending = {seq, Clock::now(), req};
+    g_headWantedNs = NowNsI();
+    g_headWanted = armor;
+    spdlog::info("item menu: {} -> d-pad up (request {}{})", req + 5, seq,
+                 HeadOn() ? "; OoT's d-pad up armor is on: it changes once that comes off" : "");
+    return true;
+}
+
 // ---- the tunics (Equipment tab's second row; src/tunics.inl dresses Link and gives the tunic's ability) ----
 // The tunic Link wears: 0 Kokiri, 1 Goron, 2 Zora. Child Link: always 0 (the reader keeps OoT's child in the Kokiri
 // tunic too). The one just chosen here shows at once, until the reader's tunic agrees (or 4 s without it: refused).
@@ -996,6 +1131,7 @@ void CheckAck() {
             g_rtJustPutAt = Clock::now();
         }
         if (r != 1 && g_pending.value.rfind("tunic ", 0) == 0) g_tunicWanted = -1;  // Link keeps the tunic he had
+        if (r != 1 && g_pending.value.rfind("head ", 0) == 0) g_headWanted = -1;     // d-pad up keeps what it had
         if (r != 1 && g_pending.value.rfind("lens ", 0) == 0) {
             spdlog::info("item menu: the reader couldn't put OoT's Lens back ({})", g_pending.value);  // lens_truth.inl copes
         } else if (r != 1) {

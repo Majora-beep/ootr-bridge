@@ -76,10 +76,25 @@ struct ItemsBlock {
                                         // child in the Kokiri tunic and gives the adult his tunic back)
     std::uint8_t tunicsOwned;           // bit 0 Goron Tunic found, bit 1 Zora Tunic (the Kokiri tunic always)
     std::uint8_t tunicPad[5];
+    // appended 2026-12-01, reader -> host: d-pad up's head armor, the remake's mask system. PlayerStatus.EquipHeadArmor
+    // (String64) names what OoT's d-pad up puts on - "Armor_GlassTruth" (the Lens of Truth) or "Armor_Child_Mask_<kind>"
+    // - and PlayerStatus.IsActiveHeadArmor is set while it is on. Host -> reader request "head <GlassTruth|Mask_<kind>>"
+    // puts it on d-pad up (written once it is off, as the boots; masks: owned, child Link only, as in OoT).
+    std::uint8_t headValid;             // 1 = headArmor / headActive / masksOwned are known
+    std::uint8_t headArmor;             // what d-pad up puts on: 0 nothing, 1 the Lens of Truth, 2 + k the mask kMaskKinds[k]
+    std::uint8_t headActive;            // 1 = it is on now (PlayerStatus.IsActiveHeadArmor)
+    std::uint8_t headPad;
+    std::uint16_t masksOwned;           // bit k = IsGet.Armor_Child_Mask_<kMaskKinds[k]>
+    std::uint8_t headPad2[2];
 };
-static_assert(sizeof(ItemsBlock) == 56 + 32 * 112 + 104);  // slots at +56, requestSeq at +3640, songLock at +3680
+// The remake's masks (Armor_Child_Mask_<kind>: romfs Model/, UI/Tex/Icon); Amiibo0 is its Link mask, Amiibo1 Zelda's.
+inline constexpr int kMaskCount = 10;
+inline constexpr const char* kMaskKinds[kMaskCount] = {"Keaton", "Skull", "Spooky", "Bunny", "Goron",
+                                                       "Zora",   "Gerudo", "Truth", "Amiibo0", "Amiibo1"};
+static_assert(sizeof(ItemsBlock) == 56 + 32 * 112 + 112);  // slots at +56, requestSeq at +3640, songLock at +3680
 static_assert(offsetof(ItemsBlock, songLock) == 3680);
 static_assert(offsetof(ItemsBlock, shortcut1) == 3688);
 static_assert(offsetof(ItemsBlock, tunicsValid) == 3736);
+static_assert(offsetof(ItemsBlock, headValid) == 3744);
 
 }  // namespace ootbridge

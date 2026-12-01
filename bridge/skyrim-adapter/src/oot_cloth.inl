@@ -16,7 +16,8 @@
 //     local matrix, made orthonormal (polar decomposition); verified offline to give the bind pose exactly
 // The simulation runs in Skyrim world space, so the cloth feels Link's real movement through Skyrim; the data is OoT
 // model space (metres, Y up) and goes through the model's root node. Pieces run in file order, so the skirt sees the
-// belt's result (Ph_WaistBelt_1). INI: ClothOoT (1 = this, 0 = the old springs), ClothExtraDamping.
+// belt's result (Ph_WaistBelt_1). INI: ClothOoT (1 = this, 0 = the old springs), ClothExtraDamping, ClothWalkFollow /
+// ClothRunFollow (how much of Link's movement the cloth ignores at walk / run speed; sprint gets OoT's full swing).
 // The solver works on any model's joints (State: joints, root): Link's is `g`; Epona's mane, tail and saddle flaps
 // (OoTBridgeCloth_Epona.json, src/epona_horse.inl, 2026-11-29) run through LoadInto / Run with their own State.
 
@@ -83,6 +84,11 @@ struct State {
     int settle = 0;           // frames since loading
     bool firstStepLogged = false;
     std::uint64_t lastLog = 0;
+    // inertia follow (User, 2026-12-01: walking indoors blew the hair back and swung the sleeves; that much is for
+    // running): the share of the root's frame-to-frame move the free particles take along with it
+    RE::NiTransform lastRoot;
+    bool haveLastRoot = false;
+    float follow = 0.0f;
 } g;
 
 int JointIndex(const std::string& name) {
@@ -410,16 +416,34 @@ void ApplyBones(State& g, Cloth& c, const RE::NiTransform& rootInv) {
 
 // One frame of a loaded setup on its model (root: the node its joints hang under), after the pose went onto the
 // nodes. Shared by Link (Simulate) and Epona (src/epona_horse.inl).
-bool Run(State& g, RE::NiNode* root, float dt) {
+// follow: 0 = the cloth feels all of the model's movement (OoT's own numbers), 1 = none of it (moves rigidly with
+// the root; the pose's own swings and gravity still act). Moves free particles (and their previous positions, so no
+// velocity is added) by that share of the root's change since last frame, rotation included.
+bool Run(State& g, RE::NiNode* root, float dt, float follow = 0.0f) {
     if (!g.ok || !root) return false;
     // a fresh model (age switch, reload): let its pose settle a few frames before the cloth starts
     if (g.settle < 10) {
         ++g.settle;
+        g.haveLastRoot = false;
         return true;
     }
     const RE::NiTransform rootW = root->world;
     const RE::NiTransform rootInv = rootW.Invert();
     const float u = kModelUnits * rootW.scale;  // world units per OoT metre
+    if (g.haveLastRoot && follow > 0.0f && (rootW.translate - g.lastRoot.translate).Length() < 2.0f * u) {
+        const RE::NiTransform D = rootW * g.lastRoot.Invert();
+        const float f = std::min(follow, 1.0f);
+        for (auto& c : g.cloths) {
+            if (!c.live || c.x.size() != c.parts.size()) continue;
+            for (std::size_t i = 0; i < c.parts.size(); ++i) {
+                if (c.parts[i].im <= 0.0f) continue;
+                c.x[i] += (D * c.x[i] - c.x[i]) * f;
+                c.prev[i] += (D * c.prev[i] - c.prev[i]) * f;
+            }
+        }
+    }
+    g.lastRoot = rootW;
+    g.haveLastRoot = true;
     constexpr float kStep = 1.0f / 60.0f;
     g.acc = std::min(g.acc + std::clamp(dt, 0.0f, 0.25f), 4.0 * kStep);
     RebuildModel(g);
@@ -460,7 +484,20 @@ bool Simulate(float dt, bool poseValid) {
         Load(g_linkChild);
     }
     if (!g.ok) return false;
-    return Run(g, g_link.root.get(), dt);
+    // walking (and standing): the cloth mostly rides along with Link; running: less; past running speed (sprint): OoT's
+    // full swing. Smoothed so starting / stopping doesn't pop.
+    const float run = g_settings.runSpeed;
+    const float walkTop = 0.45f * run, sprintFrom = 1.15f * run;
+    float want;
+    if (g_linkSpeed <= walkTop) {
+        want = g_settings.clothWalkFollow;
+    } else if (g_linkSpeed <= run) {
+        want = std::lerp(g_settings.clothWalkFollow, g_settings.clothRunFollow, (g_linkSpeed - walkTop) / (run - walkTop));
+    } else {
+        want = std::lerp(g_settings.clothRunFollow, 0.0f, std::clamp((g_linkSpeed - run) / (sprintFrom - run), 0.0f, 1.0f));
+    }
+    g.follow += (want - g.follow) * std::min(1.0f, std::clamp(dt, 0.0f, 0.25f) * 5.0f);
+    return Run(g, g_link.root.get(), dt, g.follow);
 }
 
 }  // namespace ootcloth

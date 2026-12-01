@@ -83,16 +83,25 @@ def main() -> None:
             sh.setShapeWeights(PREFIX + jn, [(vi, float(W[vi, b])) for vi in np.nonzero(W[:, b])[0]])
         sh.set_partitions([pynifly.SkyPartition(part_id=32, flags=0, namedict=nif.dict)], [0] * len(g["tris"]))
         mode = E.material_mode(g["material"], m)
-        tex = E.material_textures(m, g["material"], mode)
+        tex = E.material_textures(m, g["material"], mode, "hard")   # same DDS files as slingshot.nif: same look
         for f, _ in type(cloth.shader.properties)._fields_:
             setattr(sh.shader.properties, f, getattr(cloth.shader.properties, f))
         q = sh.shader.properties
         q.Shader_Flags_1 = (q.Shader_Flags_1 | E.SF1_SKINNED | E.SF1_SPECULAR) & ~E.SF1_MODEL_SPACE_NORMALS
         q.Glossiness = 40.0 if tex["metal"] > 0.25 else 15.0
+        if mode in ("opaque", "cutout"):   # look="hard", as export_item_nifs.write_nif
+            q.Shader_Type = 1
+            q.Shader_Flags_1 |= E.SF1_ENVIRONMENT_MAPPING
+            q.Glossiness = tex["gloss"]
+            q.Spec_Str = 1.0
+            q.Env_Map_Scale = 1.0
         sh.shader.name = name
         sh.save_shader_attributes()
         sh.set_texture("Diffuse", E.TEX_PREFIX + tex["diffuse"])
         sh.set_texture("Normal", E.TEX_PREFIX + tex["normal"])
+        if mode in ("opaque", "cutout"):
+            sh.set_texture("EnvMap", E.CUBEMAPS.get(m["key"], E.DEFAULT_CUBEMAP))
+            sh.set_texture("EnvMask", E.TEX_PREFIX + tex["env_mask"])
         if mode == "cutout":
             sh.has_alpha_property = True
             sh.alpha_property.properties.flags = feather.alpha_property.properties.flags

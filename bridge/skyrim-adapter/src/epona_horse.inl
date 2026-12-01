@@ -33,6 +33,12 @@
 // the co-save round trip, culling the horse's geometry while its skeleton keeps animating (the rider sits on it), and
 // the "SaddleBone" node name used for the automatic size fit. The log says which ("epona horse:" lines).
 
+namespace childgear {  // src/child_gear.inl (included later): its record rides along in this co-save
+void SaveStores(SKSE::SerializationInterface* s);
+void LoadStores(SKSE::SerializationInterface* s, std::uint32_t version);
+void RevertStores();
+}  // namespace childgear
+
 namespace eponahorse {
 
 struct Cfg {
@@ -219,6 +225,8 @@ bool IsEpona(const RE::Actor* a) { return a && g.formId && a->GetFormID() == g.f
 // ingredients ('INGS', 2026-11-29). The revert also tells oot_drops.inl to forget its pickups.
 void OnSave(SKSE::SerializationInterface* s) {
     itemget::SaveSeen(s);
+    childgear::SaveStores(s);  // containers holding a Kokiri Sword / Deku Shield (child_gear.inl)
+    menumap::SaveWaypoint(s);  // the Map tab's waypoint (map_ui.inl)
     if (!g.formId) return;
     if (s->OpenRecord(kRecord, 1)) s->WriteRecordData(&g.formId, sizeof(g.formId));
 }
@@ -228,6 +236,14 @@ void OnLoad(SKSE::SerializationInterface* s) {
     while (s->GetNextRecordInfo(type, version, length)) {
         if (type == itemget::kSeenRecord) {
             itemget::LoadSeen(s, version);
+            continue;
+        }
+        if (type == 'KGST') {  // childgear::kStoreRecord
+            childgear::LoadStores(s, version);
+            continue;
+        }
+        if (type == menumap::kWaypointRecord) {
+            menumap::LoadWaypoint(s, version);
             continue;
         }
         if (type != kRecord || version != 1 || length != sizeof(RE::FormID)) continue;
@@ -241,6 +257,8 @@ void OnLoad(SKSE::SerializationInterface* s) {
 
 void OnRevert(SKSE::SerializationInterface*) {
     itemget::RevertSeen();
+    childgear::RevertStores();
+    menumap::ClearWaypoint();
     ootdrops::ForgetAll();  // pickups lying around belong to the old game (oot_drops.inl)
     g.formId = 0;
     g.host.reset();  // the 3D she hung on belongs to the old game
@@ -509,6 +527,11 @@ int PickGear(float v, int cur, float unit) {
     return gsel;
 }
 
+// Her forward speed this frame (barely smoothed; Frame). The gait's stride phase is driven by it, not by g.speed (eased
+// over 0.12 s): a Skyrim horse surges and eases within its own stride, and a phase that lags the surges leaves the planted
+// hooves sliding with the body (2026-12-01, user: "still kinda looks like shes gliding").
+float g_vFrame = 0.0f;
+
 void Locomote(RE::Actor* horse, float dt) {
     InitGears();
     const float size = C().scale > 0.0f ? C().scale : g.fitScale;
@@ -636,10 +659,11 @@ void Locomote(RE::Actor* horse, float dt) {
             g.mode = State::Mode::kGait;
         }
         g.gear = PickGear(v, g.gear, unit);
-        // never under 0.85x (2026-11-29, user: "epona's movement animations seems slower than they should be" - between
-        // her gaits' own speeds a Skyrim horse's pace played them down to half speed); a little hoof slide instead.
-        // At most 1.45x: a spurred gallop (900+ u/s against her 620) beyond it would be a blur of legs.
-        Gait(g.gear, std::clamp(v / natural(g.gear), 0.85f, 1.45f));
+        // played at exactly her speed over the gait's own (2026-12-01, user: "when she does a trot it looks like shes
+        // gliding when her legs go back" - a 0.85x floor ran the trot's legs faster than she moved below 175 u/s, so the
+        // planted hooves slid; the clips' root speed matches their planted hooves). Ridden, epona_ride.inl keeps her
+        // speed where each gait plays 0.85..1.25x (GaitBand), so the legs neither crawl nor slide. Past 1.6x: a blur.
+        Gait(g.gear, std::clamp(g_vFrame / natural(g.gear), 0.0f, 1.8f));
         return;
     }
 
@@ -875,6 +899,7 @@ void Frame(RE::PlayerCharacter* player, float dt) {
         if (std::abs(dz) > 3000.0f) dz = 0.0f;
         const float before = g.speed;
         g.speed += (v - g.speed) * Ease(dt, 0.12f);
+        g_vFrame += (v - g_vFrame) * Ease(dt, 0.03f);
         g.turn += (std::clamp(w, -6.0f, 6.0f) - g.turn) * Ease(dt, 0.15f);
         g.climb += (dz - g.climb) * Ease(dt, 0.3f);
         g.accel += ((g.speed - before) / dt - g.accel) * Ease(dt, 0.2f);

@@ -75,13 +75,35 @@ void CrimeAlarm(RE::PlayerCharacter* player, RE::TESObjectREFR* ref) {
     spdlog::info("smash: {:08X} is owned ({:08X}): theft alarm raised (seen: a bounty)", ref->GetFormID(), owner->GetFormID());
 }
 
+// Breaks round `centre`: within `reachIn`, in front of Link (SwordArc) or, `around`, all round. kind: OoT's attack kind
+// (0-4) or kBlastKind, a bomb's blast (2026-12-01, user: "bomb explosions should cut any grass and destroy any objects
+// that are breakable within its explosion radius" - item_tools.inl Explode queues it, Tick runs it).
+constexpr int kBlastKind = 5, kBoomerangKind = 6;   // the boomerang: its flight (2026-12-01, "apply both fixes to the boomerang")
+void Sweep(RE::PlayerCharacter* player, int kind, const RE::NiPoint3& centre, float reachIn, bool around);
+
 void Swing(RE::PlayerCharacter* player, int kind) {
+    const bool spin = kind == ootbridge::guest_action::kSpin;
+    Sweep(player, kind, player->GetPosition(), spin ? greatspin::SpinReach() : g_settings.swordReach, spin);
+}
+
+struct QueuedSweep {
+    RE::NiPoint3 at;
+    float radius;
+    int kind;
+};
+std::vector<QueuedSweep> g_blastQueue;  // blasts (and the boomerang's path) to break round on the next Tick (main thread)
+void QueueBlast(const RE::NiPoint3& at, float radius, int kind) {
+    if (g_blastQueue.size() < 16) g_blastQueue.push_back({at, radius, kind});
+}
+
+void Sweep(RE::PlayerCharacter* player, int kind, const RE::NiPoint3& centre, float reachIn, bool around) {
     auto* tes = RE::TES::GetSingleton();
     if (!tes) return;
-    const bool spin = kind == ootbridge::guest_action::kSpin;
-    const float reach = spin ? greatspin::SpinReach() : g_settings.swordReach;
+    const bool spin = around;
+    const float reach = reachIn;
     const float cosFront = std::cos(0.5f * g_settings.swordArcDeg * ootmap::kPi / 180.0f);
-    const auto pp = player->GetPosition();
+    const auto pp = centre;
+    const float fromLink = std::hypot(pp.x - player->GetPosition().x, pp.y - player->GetPosition().y);
     const float heading = player->GetAngleZ();
     const float fx = std::sin(heading), fy = std::cos(heading);
     // broken lately (its debris may linger): once. Hit again later, a broken one is at its last stage already - the
@@ -96,8 +118,9 @@ void Swing(RE::PlayerCharacter* player, int kind) {
         float dist;
     };
     std::vector<Hit> hits;
-    tes->ForEachReferenceInRange(player, reach + 200.0f, [&](RE::TESObjectREFR* ref) {
-        if (!ref || ref == player || hits.size() >= 8 || ref->IsDisabled() || ref->IsDeleted() || !ref->Is3DLoaded())
+    const std::size_t maxHits = kind == kBlastKind ? 24 : 8;
+    tes->ForEachReferenceInRange(player, fromLink + reach + 200.0f, [&](RE::TESObjectREFR* ref) {
+        if (!ref || ref == player || hits.size() >= maxHits || ref->IsDisabled() || ref->IsDeleted() || !ref->Is3DLoaded())
             return RE::BSContainer::ForEachResult::kContinue;
         if (recent.contains(ref->GetFormID())) return RE::BSContainer::ForEachResult::kContinue;
         auto* base = ref->GetBaseObject();
@@ -118,7 +141,7 @@ void Swing(RE::PlayerCharacter* player, int kind) {
         return RE::BSContainer::ForEachResult::kContinue;
     });
 
-    static constexpr const char* kKinds[] = {"attack", "slash", "stab", "spin attack", "jump attack"};
+    static constexpr const char* kKinds[] = {"attack", "slash", "stab", "spin attack", "jump attack", "bomb blast", "boomerang"};
     for (auto& h : hits) {
         auto* ref = h.ref;
         auto* base = ref->GetBaseObject();
@@ -128,7 +151,7 @@ void Swing(RE::PlayerCharacter* player, int kind) {
         CrimeAlarm(player, ref);
         // the whole DEST health (and a little): from any damage it was at, the last stage - broken
         ref->DamageObject(static_cast<float>(h.dest->health) + 1.0f, true);
-        spdlog::info("smash: OoT {} breaks {:08X} ({} {:08X}, {}, {:.0f} u)", kKinds[kind >= 0 && kind < 5 ? kind : 0],
+        spdlog::info("smash: OoT {} breaks {:08X} ({} {:08X}, {}, {:.0f} u)", kKinds[kind >= 0 && kind < 7 ? kind : 0],
                      ref->GetFormID(), RE::FormTypeToString(base->GetFormType()), base->GetFormID(), model, h.dist);
     }
 }
@@ -137,8 +160,13 @@ void Swing(RE::PlayerCharacter* player, int kind) {
 void Tick(RE::PlayerCharacter* player, bool loaded) {
     if (!g_cfg.loaded) LoadSettings();
     const int pending = g_pending.exchange(-1);
-    if (pending < 0 || !g_cfg.on || !player || !loaded || !g_engaged || player->IsDead()) return;
-    Swing(player, pending);
+    if (!g_cfg.on || !player || !loaded || !g_engaged || player->IsDead()) {
+        g_blastQueue.clear();
+        return;
+    }
+    if (pending >= 0) Swing(player, pending);
+    for (auto& q : g_blastQueue) Sweep(player, q.kind, q.at, q.radius, true);
+    g_blastQueue.clear();
 }
 
 }  // namespace ootsmash

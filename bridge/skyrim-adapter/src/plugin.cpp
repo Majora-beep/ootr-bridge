@@ -34,6 +34,7 @@
 #pragma comment(lib, "winmm.lib")
 #include <psapi.h>
 #include <cstring>
+#include <bit>
 
 #include <spdlog/sinks/basic_file_sink.h>
 
@@ -74,6 +75,7 @@ void SetupLog() {
 }
 
 #include "crash_report.inl"  // faults with their call stack into this log (2026-11-27)
+#include "bridge_light.inl"  // the bridge's point lights with True Light's inverse-square falloff (2026-12-01)
 
 // Skyrim may run elevated (MO2 as admin) while the brain side does not, or the other way round. A mapping made with
 // the default DACL of an elevated token admits only admins, so give it one that admits this Windows user (same SID
@@ -203,6 +205,11 @@ struct Settings {
     float maxPitchDeg = 89.0f;    // tilt limit; OoT's camera was measured from -89 to +84 degrees
     float maxStepUp = 45.0f;      // Skyrim units a single step may climb
     float maxStepDown = 300.0f;   // ground further below than this counts as a drop: the step is refused
+    // Steep ground (user, 2026-12-01: "link can seemingly just jog up mountains"): the step check only refused walls
+    // and risers, and a hillside rises a few units per step, so any slope was walkable. Ground steeper than this
+    // (degrees from level) refuses steps that climb it, as Skyrim's character controller does; 0 = off.
+    float maxSlopeDeg = 50.0f;
+    bool slopeSlide = true;       // standing on ground steeper than MaxSlopeDegrees slides Link down it
     int animMode = 2;             // starting animation mode (see kAnimModeNames)
     std::uint32_t animKey = 0x42; // F8: cycle animation modes
     float runSpeed = 5.4f;        // Link's running speed in OoT metres/s (measured): full stick
@@ -238,6 +245,11 @@ struct Settings {
     // left the child's hat swinging while he stood still, offline test).
     bool clothOoT = true;
     float clothExtraDamping = 2.0f;
+    // User, 2026-12-01: walking indoors blew Link's hair back and swung his sleeves; that is for running/sprinting.
+    // Share of Link's movement the OoT cloth ignores (rides along rigidly) at walk speed and at run speed; past run
+    // speed (sprint) it fades to 0 = OoT's full swing. src/oot_cloth.inl.
+    float clothWalkFollow = 0.8f;
+    float clothRunFollow = 0.35f;
     // Skirt lift for leg poses OoT didn't make (foot IK on slopes, overlays): the skirt's top ring turns with the extra
     // thigh swing as OoT's own clips key it (skirtlift below). 0 = off.
     bool skirtLift = true;
@@ -252,6 +264,19 @@ struct Settings {
     // data "OoTBridgeGear" = "true-scale") are held at their real size instead, with no GearScale / ShieldScale /
     // ChildGearScale: the Kokiri Sword and Deku Shield are already child-sized, the Mirror Shield adult-sized.
     float childGearScale = 0.72f;
+    // ...but only on these (user, 2026-12-01: "remove swords and shields scaling to young links size unless its the
+    // kokiri sword, the razor sword ..., the phantom sword ... or the gilded sword from relics of hyrule"): a weapon or
+    // shield whose name holds one of these (any case) gets ChildGearScale; everything else keeps its own size on young
+    // Link. Relics of Hyrule's names: Kokiri Sword (+ Duplicate, Reforged), Razor Sword (+ Duplicate), Phantom Sword /
+    // True Phantom Sword (not Phantom's Battlesword), Gilded Sword (+ Duplicate). Then (same day: "termian shield, spirit
+    // shield, shield of antiquity, shield of four swords, mirror shield of the well, mirror shield of termina"): Terminan
+    // Shield (not Terminan Hero's Shield), Spirit Shield, Shield of Antiquity, Shield of Four Souls (Relics of Hyrule's
+    // name for the Four Swords one), Mirror Shield of the Well, Mirror Shield of Termina. Shields keep ShieldScale on top.
+    // INI ChildScaledGear, comma-separated.
+    std::vector<std::string> childScaledGear{"kokiri sword",        "razor sword",          "phantom sword",
+                                             "gilded sword",        "terminan shield",      "spirit shield",
+                                             "shield of antiquity", "shield of four souls", "mirror shield of the well",
+                                             "mirror shield of termina"};
     // OoT swings -> real Skyrim attacks while following (user, 2026-11-23: "make Link's swings with follow on actually
     // equip the sword and do damage"). OoT's sword button on the pad: 0x4000 = Xbox X (seen in the log 2026-11-23;
     // B = 0x2000 is OoT's sprint/dodge here).
@@ -290,6 +315,10 @@ struct Settings {
     // The BotW stamina wheel beside Link (oot_hud.inl). User, 2026-11-29: "disable the custom stamina wheel as i
     // downloaded a mod that already does that" - off: no wheel, and Skyrim's stamina meter is left to that mod.
     bool staminaWheel = false;
+    // Its look (user, 2026-11-30: "make another stamina wheel but in the style of skyward sword, and let you switch
+    // between styles in the menu"): 0 = BotW (green ring beside Link's head), 1 = Skyward Sword (a lime-slice disc in
+    // a gold rim by his waist, draining right to left).
+    int staminaWheelStyle = 0;
     // User, 2026-11-26: "can you do something with the compass" -> "Restyle the compass bar" (src/compass_ui.inl).
     bool ootCompass = true;
     // User, 2026-11-27: "can we get oot bow camera and UI into skyrim when the bow is drawn": while OoT's camera is
@@ -313,6 +342,17 @@ struct Settings {
     float swordReach = 130.0f;
     float spinReach = 170.0f;
     float swordArcDeg = 150.0f;   // a slash or jump attack reaches this wide in front; a spin attack all around
+    // 2026-11-30 (user: "the hitbox should be links actual weapon not a radius", "exactly like" Precision): Precision's
+    // attack capsule on the sword in Link's hand, sized and timed by Precision's own settings (src/blade_hit.inl).
+    // Off = the reach cone above.
+    bool bladeHitbox = true;
+    bool bladeDebug = false;       // log every frame of the sweep
+    // 2026-12-01 (user: "porting the hit effects from links attacks to skyrim"): the remake's hit effects where the
+    // blade lands (src/hit_fx.inl), its hit sounds, and sparks when the blade strikes a wall
+    bool hitEffects = true;
+    bool hitSounds = true;
+    bool replaceImpactSounds = true;  // Skyrim's impact sounds muted on the blade's hits (the remake's play instead)
+    bool wallSparks = true;
     // Easing of what follow mode shows (seconds to cover ~63% of the way; 0 = off). User, 2026-11-23: "too shaky".
     float followSmoothing = 0.06f;   // position (and ground height)
     float headingSmoothing = 0.05f;  // the way the player faces
@@ -381,6 +421,12 @@ struct Settings {
     // OoT's guard flag, GuardTick in item_tools.inl, so it comes up either way).
     bool lockNPCs = false;
     bool lockTeammates = false;       // followers
+    // Talk focus (user, 2026-12-01: "like in oot where in can focus on a non hostile npc without bringing up my shield or
+    // the ztargetting arrows, mostly for conversation purposes" - on the same button as Z-targeting): Z with no enemy to
+    // target focuses someone Link can talk to (followers too): the lock-on camera and Navi in her talk colour, no arrows,
+    // no Skyrim block, no tool homing; host flag kTalkFocus has the reader hold OoT's buttons (the left stick still
+    // walks Link round them), so OoT never sees ZL and doesn't raise the shield. INI TalkFocus.
+    bool talkFocus = true;
     float lockLostSeconds = 1.5f;     // the lock breaks after this long without line of sight
     float lockTurnSmoothing = 0.08f;  // seconds: how fast Link swings round to face a new target
     bool lockPitch = true;            // the camera tilts toward the target
@@ -468,6 +514,7 @@ struct Settings {
     RE::NiPoint3 gliderPos{0.0f, 0.0f, 25.0f};  // GliderPos: x right, y forward, z up from the hands (Skyrim units)
     RE::NiPoint3 gliderRot{0.0f, 0.0f, 0.0f};   // GliderRot: degrees, Euler XYZ in the glider's own frame
     float gliderScale = 1.0f;
+    float mantlePushSeconds = 0.5f;  // MantlePushSeconds: pushing into a ledge this long starts the mantle
     bool mantleVault = true;       // MantleVault: low thin obstacles (fences, rails, low walls) climbed over, not onto
     bool mantleLedgeRules = true;  // MantleLedgeRules: SkyParkour's ledge checks (flat top, no invisible walls/trees)
 } g_settings;
@@ -517,6 +564,8 @@ bool ParseParkourKey(const std::string& key, const std::string& value) {
         g_settings.gliderScale = std::clamp(std::stof(value), 0.05f, 10.0f);
     } else if (key == "MantleVault") {
         g_settings.mantleVault = std::stoi(value) != 0;
+    } else if (key == "MantlePushSeconds") {
+        g_settings.mantlePushSeconds = std::clamp(std::stof(value), 0.0f, 3.0f);
     } else if (key == "MantleLedgeRules") {
         g_settings.mantleLedgeRules = std::stoi(value) != 0;
     } else {
@@ -536,6 +585,10 @@ bool ParseClothKey(const std::string& key, const std::string& value) {
         g_settings.skirtLift = std::stoi(value) != 0;
     } else if (key == "ClothExtraDamping") {
         g_settings.clothExtraDamping = std::clamp(std::stof(value), 0.0f, 50.0f);
+    } else if (key == "ClothWalkFollow") {
+        g_settings.clothWalkFollow = std::clamp(std::stof(value), 0.0f, 1.0f);
+    } else if (key == "ClothRunFollow") {
+        g_settings.clothRunFollow = std::clamp(std::stof(value), 0.0f, 1.0f);
     } else {
         return false;
     }
@@ -611,6 +664,14 @@ void LoadSettings() {
                 g_settings.navmeshGround = std::stoi(value) != 0;
                 continue;
             }
+            if (key == "MaxSlopeDegrees") {
+                g_settings.maxSlopeDeg = std::clamp(std::stof(value), 0.0f, 89.0f);
+                continue;
+            }
+            if (key == "SlopeSlide") {
+                g_settings.slopeSlide = std::stoi(value) != 0;
+                continue;
+            }
             if (ParseParkourKey(key, value)) {
                 continue;
             }
@@ -679,6 +740,18 @@ void LoadSettings() {
                 g_settings.spinReach = std::clamp(std::stof(value), 10.0f, 1000.0f);
             } else if (key == "SwordArc") {
                 g_settings.swordArcDeg = std::clamp(std::stof(value), 10.0f, 360.0f);
+            } else if (key == "BladeHitbox") {
+                g_settings.bladeHitbox = std::stoi(value) != 0;
+            } else if (key == "BladeDebug") {
+                g_settings.bladeDebug = std::stoi(value) != 0;
+            } else if (key == "HitEffects") {
+                g_settings.hitEffects = std::stoi(value) != 0;
+            } else if (key == "HitSounds") {
+                g_settings.hitSounds = std::stoi(value) != 0;
+            } else if (key == "ReplaceImpactSounds") {
+                g_settings.replaceImpactSounds = std::stoi(value) != 0;
+            } else if (key == "WallSparks") {
+                g_settings.wallSparks = std::stoi(value) != 0;
             } else if (key == "LinkVoices") {
                 g_settings.linkVoices = std::stoi(value) != 0;
             } else if (key == "AimCamera") {
@@ -705,6 +778,8 @@ void LoadSettings() {
                 g_settings.ootHud = std::stoi(value) != 0;
             } else if (key == "StaminaWheel") {
                 g_settings.staminaWheel = std::stoi(value) != 0;
+            } else if (key == "StaminaWheelStyle") {
+                g_settings.staminaWheelStyle = std::clamp(std::stoi(value), 0, 1);
             } else if (key == "OoTDialogue") {
                 g_settings.ootDialogue = std::stoi(value) != 0;
             } else if (key == "DialogueTextSpeed") {
@@ -729,6 +804,22 @@ void LoadSettings() {
                 g_settings.shieldScale = std::clamp(std::stof(value), 0.1f, 5.0f);
             } else if (key == "ChildGearScale") {
                 g_settings.childGearScale = std::clamp(std::stof(value), 0.1f, 2.0f);
+            } else if (key == "ChildScaledGear") {
+                g_settings.childScaledGear.clear();
+                std::string cur;
+                for (char c : value + ",") {
+                    if (c == ',' || c == ';') {
+                        const auto a = cur.find_first_not_of(" 	"), b = cur.find_last_not_of(" 	");
+                        if (a != std::string::npos) {
+                            std::string name = cur.substr(a, b - a + 1);
+                            for (auto& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                            g_settings.childScaledGear.push_back(std::move(name));
+                        }
+                        cur.clear();
+                    } else {
+                        cur += c;
+                    }
+                }
             } else if (ParseMountKey(key, value)) {
             } else if (ParseClothKey(key, value)) {
             } else if (key == "ClothMaxAngle") {
@@ -747,6 +838,8 @@ void LoadSettings() {
                 g_settings.sprintButton = static_cast<std::uint32_t>(std::stoul(value, nullptr, 0));
             } else if (key == "LockOn") {
                 g_settings.lockOn = std::stoi(value) != 0;
+            } else if (key == "TalkFocus") {
+                g_settings.talkFocus = std::stoi(value) != 0;
             } else if (key == "MenuButton") {
                 g_settings.menuButton = static_cast<std::uint32_t>(std::stoul(value, nullptr, 0));
             } else if (key == "ItemMenu") {
@@ -1090,6 +1183,9 @@ void PlaceAll();                  // the flying leaves shown where they are (Lin
 namespace ootsmash {              // src/smash.inl: OoT's swings break destructible things (Destructible Skyrim)
 void OnHitbox(std::uint8_t kind); // OoT's attack hitbox went live: break what it reaches
 }
+namespace oifhits {               // src/oif_hits.inl: Skyrim hits on objects for Object Impact Framework (2026-12-01)
+void OnHitbox(std::uint8_t kind); // OoT's attack hitbox went live: hit the objects in reach
+}
 namespace ootdrops {              // src/oot_drops.inl: OoT-style pickups
 void PlaceAll();                  // the pickups shown where they are (LinkModelFrame: Link's root is current)
 void ForgetAll();                 // another game loaded: the pickups go (at the next Tick)
@@ -1101,6 +1197,12 @@ float SpinReach();                // the current spin's reach (GreatSpinReach or
 float MagicMult();                // the Great Spin's magic damage, x a slash (0 for any other swing)
 void MagicHit(RE::PlayerCharacter* p, RE::Actor* target, float amount);  // that magic damage, as a spell
 float Stagger(float plain);       // ...and its stagger
+}
+namespace hitreact {              // src/hit_react.inl: OoT's hit reactions, OoT's knockdown in place of the ragdoll
+void OnFallDamage(RE::PlayerCharacter* player, float dmg);  // a landing that hurt: the hard landing
+bool PushStep(RE::NiPoint3& step);  // this frame's slide / throw away from a hit (follow applies it)
+void PushBlocked();                           // the throw met a wall
+void OnRollWall(RE::PlayerCharacter* player, float dx, float dy);  // a step refused by a wall: a roll bonks off it
 }
 namespace itemget {               // src/item_get.inl: OoT's item get (a key, quest item or new ingredient held up)
 bool Active();                    // playing: Link's gear goes on his back
@@ -1125,6 +1227,11 @@ struct Mark {                     // a secret the Lens shows
 bool Active();                    // the Lens is on (OoT's PlayerStatus.IsActiveGlassTruth, while following, magic left)
 float Blend();                    // 0..1: the overlay's fade in / out (0.25 s each way)
 const std::vector<Mark>& Marks(); // secret vampires / werewolves in view, nearest first (empty when off)
+}
+namespace masks {                 // src/masks.inl: the remake's masks on d-pad up (2026-12-01)
+int Worn();                       // the mask Link wears: ootbridge::kMaskKinds index, -1 none
+bool FromRelics();                // ...worn because the player put on a Relics of Hyrule mask (not OoT's d-pad up)
+float AdultScale();               // the remake's (child-sized) mask drawn this much larger on adult Link (MaskAdultScale)
 }
 namespace navihints {             // src/navi_hints.inl: Navi's hints on D-pad right (2026-11-28)
 bool OnInput(RE::InputEvent* e);  // counts the hint button / key; never swallows the event
@@ -1157,6 +1264,13 @@ namespace sprint {                // src/sprint.inl: B-sprint, faster steps and 
 bool Active();
 float StepScale();                // follow steps: multiple of OoT's pace
 void Tick(RE::PlayerCharacter* player, bool following, bool inEvent);
+}
+namespace ootlift {                        // src/lift_throw.inl: OoT's lift and throw (pots, barrels...) (2026-12-01)
+bool OnA(RE::PlayerCharacter* player);     // follow's A with OoT's action free: a hold lifts / carrying: put down or throw
+bool TakeRT(int presses);                  // item_tools' RT presses: true when they throw what Link carries
+void PoseOverlay();                        // the remake's lift / carry / throw clips on Link (after the live pose)
+void PlaceHeld();                          // the lifted thing in his hands and what flies (after the model's update)
+void OnSaveOrLoad(const char* why);        // the real reference back before a save
 }
 namespace itemmodels {
 void Update(RE::PlayerCharacter* player);  // src/item_models.inl: the remake's tool models on Link (after posing)
@@ -1270,6 +1384,7 @@ public:
 // Who has the controller is decided by follow mode, not by focus: with PadToOoTWhenFocused=1 Skyrim can stay focused
 // (fullscreen) while Longshot reads the pad in the background (Longshot option "Controller in background" = On).
 std::atomic<bool> g_blockMovement{false};  // follow mode: move, sprint, run, auto-move, jump refuse input
+std::atomic<bool> g_holdMovement{false};   // follow off: the Mirror Shield holds a beam (mirror_shield.inl) - same refusal
 std::atomic<bool> g_blockGameplay{false};  // OoT has the pad: every gameplay handler + menu opening refuses input
 std::atomic<bool> g_blockPadOnly{false};   // ...but only gamepad events (Skyrim focused: keyboard/mouse stay Skyrim's)
 int g_padBlockState = -1;                  // last applied: 0 none, 1 pad only, 2 everything
@@ -1297,6 +1412,14 @@ inline bool PadLookWhileSeated() {
     return state && state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
 }
 
+// Skyrim's free camera: the console's tfc, and Photo Mode (which also pauses the game). It flies on Skyrim's own movement
+// and look input, so follow stands aside while it is on (user, 2026-12-01: "when follow mode is on my keyboard functions
+// dont work for stuff like moving the camera in tfc", and Photo Mode "completely broken").
+inline bool SkyrimFreeCamera() {
+    auto* cam = RE::PlayerCamera::GetSingleton();
+    return cam && cam->IsInFreeCameraMode();
+}
+
 template <int N, bool Movement>
 struct PlayerHandlerHook {
     static bool CanProcess(RE::PlayerInputHandler* a_this, RE::InputEvent* a_event) {
@@ -1309,7 +1432,9 @@ struct PlayerHandlerHook {
         if constexpr (N == 11) {  // SneakHandler: L3 (Skyrim's Sneak) is FreeClimb's grab / the bridge's let-go while it
             if (freeclimb::Holding()) return false;  // holds Link - sneaking would make FreeClimb refuse (2026-11-30 log)
         }
-        if (RefuseGameplay(a_event) || (Movement && g_blockMovement.load(std::memory_order_relaxed))) {
+        if (RefuseGameplay(a_event) || (Movement && !SkyrimFreeCamera() &&
+                                        (g_blockMovement.load(std::memory_order_relaxed) ||
+                                         g_holdMovement.load(std::memory_order_relaxed)))) {
             return false;
         }
         return s_original(a_this, a_event);
@@ -1435,7 +1560,8 @@ void UpdateBackgroundBlock() {
     const bool foreground = SkyrimIsForeground();
     // A Skyrim menu that needs the controller (opened by activating something while following) always gets it.
     // ...and so does FreeClimb while follow has handed Link to it (stick, Y, LB, B climb; the OoT HUD stays up)
-    const bool menu = g_followWanted && (SkyrimMenuWantsPad() || freeclimb::WantsPad());
+    // ...and so does Skyrim's free camera (tfc, Photo Mode): the sticks fly it, OoT's Link holds still meanwhile
+    const bool menu = g_followWanted && (SkyrimMenuWantsPad() || freeclimb::WantsPad() || SkyrimFreeCamera());
     bool ootHasPad;
     if (foreground) {
         ootHasPad = g_settings.padToOoTWhenFocused && g_followWanted && !menu;
@@ -1491,6 +1617,7 @@ void StopFollow(const char* why) {
 }
 
 std::uint64_t g_refusedNoGround = 0, g_refusedWall = 0, g_refusedClimb = 0, g_refusedActor = 0, g_followSlides = 0;
+std::uint64_t g_refusedSteep = 0;  // uphill steps refused on ground steeper than MaxSlopeDegrees (counted as walls too)
 std::string g_lastWallHit;  // what the last wall ray hit (logged with the follow line)
 
 // Layers a walking character actually stands on or bumps into. Everything else is passed through: trigger volumes,
@@ -1680,6 +1807,24 @@ RE::NiPoint3 WaterCurrentAt(RE::PlayerCharacter* player, const RE::NiPoint3& at)
     return cached;
 }
 
+// Ground steeper than MaxSlopeDegrees (n: the ground's normal from a downward ray).
+bool TooSteep(const RE::NiPoint3& n, RE::COL_LAYER layer) {
+    if (g_settings.maxSlopeDeg <= 0.0f || layer == RE::COL_LAYER::kStairHelper) return false;
+    return n.z > 0.05f && n.z < std::cos(g_settings.maxSlopeDeg * ootmap::kPi / 180.0f);
+}
+
+// The ground's normal right under a standing point; false where nothing is hit close below.
+bool GroundNormalAt(RE::PlayerCharacter* player, const RE::NiPoint3& at, RE::NiPoint3& n, RE::COL_LAYER& layer) {
+    auto* cell = player->GetParentCell();
+    auto* world = cell ? cell->GetbhkWorld() : nullptr;
+    if (!world) return false;
+    RE::CFilter filter;
+    player->GetCollisionFilterInfo(filter);
+    if (CastIgnoringActors(world, filter, {at.x, at.y, at.z + 20.0f}, {at.x, at.y, at.z - 40.0f}, nullptr, &n) > 1.0f) return false;
+    layer = g_lastCastLayer;
+    return true;
+}
+
 // May the player take this step in Skyrim's world? On kOk, target.z is set to the ground there.
 StepCheck CheckStep(RE::PlayerCharacter* player, const RE::NiPoint3& pos, RE::NiPoint3& target) {
     auto* cell = player->GetParentCell();
@@ -1692,15 +1837,19 @@ StepCheck CheckStep(RE::PlayerCharacter* player, const RE::NiPoint3& pos, RE::Ni
 
     const float top = pos.z + g_settings.maxStepUp + 20.0f;
     const float bottom = pos.z - g_settings.maxStepDown;
-    const float f = CastIgnoringActors(world, filter, {target.x, target.y, top}, {target.x, target.y, bottom});
+    RE::NiPoint3 groundN{0.0f, 0.0f, 1.0f};  // the ground's normal under the step (navmesh rescue: taken as level)
+    const float f = CastIgnoringActors(world, filter, {target.x, target.y, top}, {target.x, target.y, bottom}, nullptr, &groundN);
+    RE::COL_LAYER groundLayer = g_lastCastLayer;
     float groundZ = top + (bottom - top) * f;
     if (f > 1.0f) {
+        groundN = {0.0f, 0.0f, 1.0f};
         // Nothing below: a drop, the void outside a room - or the ray started inside steep ground or a rock (a ray
         // doesn't hit a surface from behind). Look again from higher up before calling it a drop.
         const float high = pos.z + g_settings.maxStepUp + 250.0f;
-        const float f2 = CastIgnoringActors(world, filter, {target.x, target.y, high}, {target.x, target.y, bottom});
+        const float f2 = CastIgnoringActors(world, filter, {target.x, target.y, high}, {target.x, target.y, bottom}, nullptr, &groundN);
         if (f2 <= 1.0f) {
             groundZ = high + (bottom - high) * f2;
+            groundLayer = g_lastCastLayer;
         } else if (navground::SurfaceAt(player, target.x, target.y, top, bottom, groundZ)) {
             // no collision hit, but the navmesh has a floor here within a step (a seam between meshes): walk on it
             navground::LogRescue("step", target.x, target.y, groundZ, ++navground::g_rescuedSteps);
@@ -1710,6 +1859,16 @@ StepCheck CheckStep(RE::PlayerCharacter* player, const RE::NiPoint3& pos, RE::Ni
     }
     if (groundZ - pos.z > g_settings.maxStepUp) {
         return StepCheck::kClimb;
+    }
+    // Too steep to walk up (MaxSlopeDegrees): a step that climbs (grade over ~14 degrees, so walking across the slope
+    // or down it stays free) onto ground steeper than the limit is a wall - the slide below steers along it, and the
+    // mantle / FreeClimb get their look as at any wall. Stair helpers are ramps placed to be walked.
+    if (const float rise = groundZ - pos.z, run = std::hypot(target.x - pos.x, target.y - pos.y);
+        TooSteep(groundN, groundLayer) && rise > 0.25f * run + 0.5f) {
+        g_lastWallHit = std::format("steep ground ({:.0f} deg, limit {:.0f})",
+                                    std::acos(std::clamp(groundN.z, -1.0f, 1.0f)) * 180.0f / ootmap::kPi, g_settings.maxSlopeDeg);
+        ++g_refusedSteep;
+        return StepCheck::kWall;
     }
     // Walls: look a body-width past the step at knee and chest height, measured from the ground THERE. The rays used
     // to end at the step's own ground height, so on stairs and steep slopes the rising ground or the next riser 30
@@ -1770,10 +1929,14 @@ struct LockOnState {
     RE::ActorHandle target;
     bool active = false;
     bool hostile = false;
+    bool talk = false;     // talk focus: a friendly NPC, no shield / arrows / homing (Settings::talkFocus)
+    bool dialogue = false; // held through Skyrim's dialogue with the target (Z may be let go meanwhile)
     float bearing = 0.0f;  // Skyrim heading from the player to the target
     float look = 0.0f;     // camera tilt that frames it (Skyrim look angle, negative = up)
     Clock::time_point since{}, lastSeen{}, lastLosCheck{}, releasedAt{}, lastFrame{};
     RE::ActorHandle lastTarget;               // for OoT's quick re-press = next target
+    bool talkReady = false;                   // a Z now would be a talk focus (host flag kTalkReady: the reader holds
+                                              // OoT's input as soon as the trigger starts to move, before OoT sees ZL)
     int emptyPresses = 0;
 } g_lock;
 
@@ -1835,25 +1998,62 @@ RE::Actor* PickLockTarget(RE::PlayerCharacter* player, RE::Actor* exclude) {
     return nullptr;
 }
 
+// Talk focus candidates: not hostile, of a race the player can talk to, close and near the middle of the view.
+RE::Actor* PickTalkTarget(RE::PlayerCharacter* player, RE::Actor* exclude) {
+    auto* lists = RE::ProcessLists::GetSingleton();
+    if (!lists) return nullptr;
+    const float viewYaw = g_followCamYawValid ? g_followCamYaw : player->GetAngleZ();
+    const float maxOff = g_settings.lockAngleDeg * ootmap::kPi / 180.0f;
+    const auto pp = player->GetPosition();
+    std::vector<std::pair<float, RE::Actor*>> cands;
+    for (auto& handle : lists->highActorHandles) {
+        auto ptr = handle.get();
+        auto* a = ptr.get();
+        if (!a || a == exclude || a == player || a->IsDead() || a->IsDisabled() || !a->Is3DLoaded()) continue;
+        if (a->IsHostileToActor(player)) continue;
+        auto* race = a->GetRace();
+        if (!race || !race->data.flags.all(RE::RACE_DATA::Flag::kAllowPCDialogue)) continue;
+        const auto ap = a->GetPosition();
+        const float dist = (ap - pp).Length();
+        if (dist > g_settings.lockRange) continue;
+        const float off = AngleBetween(HeadingTo(pp, ap), viewYaw);
+        if (off > maxOff && dist > 150.0f) continue;
+        cands.emplace_back(dist * (1.0f + 1.5f * std::min(off / maxOff, 1.0f)), a);
+    }
+    std::sort(cands.begin(), cands.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    int checks = 0;
+    for (auto& [score, a] : cands) {
+        if (++checks > 8) break;
+        bool unused = false;
+        if (player->HasLineOfSight(a, unused)) return a;
+    }
+    return nullptr;
+}
+
 void LockRelease(const char* why) {
     if (!g_lock.active) return;
     const auto now = Clock::now();
-    spdlog::info("lock-on: released ({}) after {:.1f} s", why, std::chrono::duration<float>(now - g_lock.since).count());
+    spdlog::info("lock-on: released ({}) after {:.1f} s{}", why, std::chrono::duration<float>(now - g_lock.since).count(),
+                 g_lock.talk ? " (talk focus)" : "");
+    g_lock.talk = false;
+    g_lock.dialogue = false;
     g_lock.lastTarget = g_lock.target;
     g_lock.target = {};
     g_lock.active = false;
     g_lock.releasedAt = now;
 }
 
-void LockAcquire(RE::PlayerCharacter* player, RE::Actor* a, bool switched) {
+void LockAcquire(RE::PlayerCharacter* player, RE::Actor* a, bool switched, bool talk = false) {
     const auto now = Clock::now();
     g_lock.target = a->GetHandle();
     g_lock.active = true;
+    g_lock.talk = talk;
     g_lock.hostile = a->IsHostileToActor(player);
     g_lock.since = g_lock.lastSeen = g_lock.lastLosCheck = now;
     g_lock.bearing = HeadingTo(player->GetPosition(), a->GetPosition());
     spdlog::info("lock-on: {} {} ({:08X}, {}) at {:.0f} u", switched ? "switched to" : "locked on", a->GetName(),
-                 a->GetFormID(), g_lock.hostile ? "enemy" : "not hostile", (a->GetPosition() - player->GetPosition()).Length());
+                 a->GetFormID(), talk ? "talk focus" : g_lock.hostile ? "enemy" : "not hostile",
+                 (a->GetPosition() - player->GetPosition()).Length());
 }
 
 // Runs every frame in follow mode, before Link's step is mapped (so the step uses this frame's rotation).
@@ -1866,7 +2066,56 @@ void UpdateLockOn(RE::PlayerCharacter* player, const ootbridge::GuestState& gues
     const int presses = g_lockPresses.exchange(0);
     const bool held = g_lockHeld.load();
     namespace gs = ootbridge::guest_status;
+    // Skyrim's dialogue started while locked on (user, 2026-12-01: "i should be able to start a dialogue with the lock on
+    // camera, and then let go of the trigger and i should stay in that camera mode until the dialogue ends"): the lock
+    // goes to the speaker and holds - Z let go, the pad Skyrim's, range and sight aside - until the dialogue menu closes.
+    {
+        RE::Actor* speaker = nullptr;
+        RE::NiPointer<RE::TESObjectREFR> speakerRef;
+        auto* ui = RE::UI::GetSingleton();
+        auto* tm = RE::MenuTopicManager::GetSingleton();
+        if (g_settings.lockOn && g_engaged && ui && tm && ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME)) {
+            speakerRef = (tm->speaker ? tm->speaker : tm->lastSpeaker).get();
+            speaker = speakerRef ? speakerRef->As<RE::Actor>() : nullptr;
+            if (speaker == player || (speaker && (speaker->IsDead() || !speaker->Is3DLoaded()))) speaker = nullptr;
+        }
+        if (g_lock.active && speaker) {
+            auto cur = g_lock.target.get();
+            if (!g_lock.dialogue) {
+                g_lock.dialogue = true;
+                spdlog::info("lock-on: dialogue with {} - the lock-on camera holds until it ends (Z may be let go)",
+                             speaker->GetName());
+            }
+            if (cur.get() != speaker) {
+                spdlog::info("lock-on: the speaker is {}, not {} - the lock goes to them", speaker->GetName(),
+                             cur ? cur->GetName() : "nobody");
+                g_lock.target = speaker->GetHandle();
+                g_lock.hostile = speaker->IsHostileToActor(player);
+            }
+            g_lock.lastSeen = now;
+            g_lock.bearing = HeadingTo(player->GetPosition(), speaker->GetPosition());
+            return;  // Link's facing / the mapping stay as they were: OoT's input is held while Skyrim talks
+        }
+        if (g_lock.dialogue) {
+            LockRelease("dialogue over");
+            g_lock.emptyPresses = 0;
+            return;
+        }
+    }
     const bool allowed = g_settings.lockOn && g_engaged && g_ootHasPad && !(guest.status & (gs::kInEvent | gs::kLoading));
+    // talk-ready, 10 times a second while nothing is locked (2026-12-01: "link attempts to draw his shield once as soon as
+    // pressed" - OoT reads the pad itself and saw ZL before this side had decided on a talk focus)
+    {
+        static Clock::time_point lastReady{};
+        if (!allowed || g_lock.active || !g_settings.talkFocus || g_settings.lockNPCs) {
+            g_lock.talkReady = false;
+        } else if (now - lastReady > std::chrono::milliseconds(100)) {
+            lastReady = now;
+            const bool ready = !PickLockTarget(player, nullptr) && PickTalkTarget(player, nullptr) != nullptr;
+            if (ready != g_lock.talkReady) spdlog::info("talk focus: {}", ready ? "ready (someone to talk to, no enemy)" : "not ready");
+            g_lock.talkReady = ready;
+        }
+    }
     if (!allowed) {
         LockRelease("follow paused / OoT busy");
         return;
@@ -1888,8 +2137,16 @@ void UpdateLockOn(RE::PlayerCharacter* player, const ootbridge::GuestState& gues
         }
         RE::Actor* pick = PickLockTarget(player, exclude);
         if (!pick && exclude && LockScore(player, exclude, player->GetAngleZ()) >= 0.0f) pick = exclude;
+        // no enemy: someone to talk to (talk focus; Z-target anyone off - with it on they are ordinary targets)
+        RE::Actor* talkPick = nullptr;
+        if (!pick && g_settings.talkFocus && !g_settings.lockNPCs) {
+            talkPick = PickTalkTarget(player, exclude);
+            if (!talkPick && exclude && g_lock.talk) talkPick = exclude;  // nobody else: stay on them
+        }
         if (pick) {
             LockAcquire(player, pick, exclude != nullptr && pick != exclude);
+        } else if (talkPick) {
+            LockAcquire(player, talkPick, exclude != nullptr && talkPick != exclude, true);
         } else if (++g_lock.emptyPresses <= 20) {
             spdlog::info("lock-on: Z with nothing to target in range (OoT's free Z: Link keeps facing ahead)");
         }
@@ -1917,9 +2174,25 @@ void UpdateLockOn(RE::PlayerCharacter* player, const ootbridge::GuestState& gues
         return;
     }
     g_lock.hostile = a->IsHostileToActor(player);
-    if (!g_lock.hostile && !g_settings.lockNPCs) {
+    if (g_lock.talk && g_lock.hostile) {
+        g_lock.talk = false;  // they turned on Link: an ordinary Z-target now (OoT gets ZL back: the shield comes up)
+        spdlog::info("lock-on: {} turned hostile - talk focus becomes a Z-target", a->GetName());
+    } else if (!g_lock.talk && !g_lock.hostile && !g_settings.lockNPCs) {
         LockRelease("target no longer hostile");
         return;
+    }
+    if (g_lock.talk) {  // does the reader's hold keep ZL from OoT? (OoT's guard flag: its shield)
+        static bool lastGuard = false;
+        static Clock::time_point reportAt{};
+        namespace af = ootbridge::guest_action_flags;
+        const bool guard = (guest.status & ootbridge::guest_status::kAction) && (guest.actionFlags & af::kGuard);
+        const float in = std::chrono::duration<float>(now - g_lock.since).count();
+        if (guard != lastGuard || reportAt < g_lock.since) {  // every change, timed from the press
+            spdlog::info("talk focus: OoT's shield {} {:.0f} ms after the press (guest frame {})", guard ? "UP" : "down",
+                         in * 1000.0f, guest.tick);
+            lastGuard = guard;
+            reportAt = now;
+        }
     }
     g_lock.bearing = HeadingTo(pp, ap);
     // Link's facing (frozen by OoT while Z is held) maps onto the bearing: turn the whole OoT->Skyrim mapping. Steps
@@ -1956,6 +2229,8 @@ RE::NiPoint3 LockArcStep(const RE::NiPoint3& from, const ootmap::Vec2& d) {
     return {c.x + (ux * ca - uy * sa) * nr, c.y + (ux * sa + uy * ca) * nr, from.z};
 }
 
+#include "lock_camera.inl"  // the remake's Z-target camera: framing, reframing, DoF, vignette (2026-11-30)
+
 // Point Skyrim's third-person camera the way OoT's camera looks (same rotation as Link's facing).
 void FollowCamera(RE::PlayerCharacter* player, const ootbridge::GuestState& guest) {
     if (!g_settings.camera) {
@@ -1978,8 +2253,10 @@ void FollowCamera(RE::PlayerCharacter* player, const ootbridge::GuestState& gues
     // Locked on: look at the target from behind Link (OoT's Z camera), whatever OoT's own camera is still doing.
     // aiming (aim_camera.inl): the way OoT's camera faces, not the camera->Link direction
     const float ootYaw = aimcam::Aiming() ? aimcam::YawGuest() : guest.cameraYaw;
-    camYaw = ootmap::WrapAngle(EaseAngle(camYaw, g_lock.active ? g_lock.bearing : g_map.Heading(ootYaw) + aimcam::AimYaw(),
-                                         aimcam::Aiming() ? std::min(1.0f, k * 2.0f) : k));
+    // the remake's lock-on camera (lock_camera.inl): it looks from its orbit spot at the point between Link and the target
+    const bool lockCam = g_lock.active && lockcam::Active();
+    camYaw = ootmap::WrapAngle(EaseAngle(camYaw, lockCam ? lockcam::Yaw() : g_lock.active ? g_lock.bearing : g_map.Heading(ootYaw) + aimcam::AimYaw(),
+                                         lockCam || aimcam::Aiming() ? std::min(1.0f, k * 2.0f) : k));
     g_followCamYaw = camYaw;
     g_followCamYawValid = true;
     float rel = camYaw - player->GetAngleZ();
@@ -1999,7 +2276,10 @@ void FollowCamera(RE::PlayerCharacter* player, const ootbridge::GuestState& gues
 
     // Tilt: OoT's camera pitch (+ = looking up) read from its camera block by the reader. Skyrim's third-person
     // camera tilts with the player's look angle (rotation X, negative = up). Kept inside Skyrim's usual range.
-    if (g_lock.active && g_settings.lockPitch) {
+    if (lockCam) {
+        camPitch = first ? lockcam::Look() : camPitch + (lockcam::Look() - camPitch) * std::min(1.0f, k * 2.0f);
+        player->SetLooking(camPitch);
+    } else if (g_lock.active && g_settings.lockPitch) {
         camPitch = first ? g_lock.look : camPitch + (g_lock.look - camPitch) * k;
         player->SetLooking(camPitch);
     } else if (aimcam::Aiming()) {  // aiming: the right stick's tilt (aim_camera.inl)
@@ -2379,8 +2659,24 @@ bool SwingReachesNeutral(RE::PlayerCharacter* player, std::uint8_t kind) {
     return !EngineMeleeHit() && ScanSwing(player, kind).neutral > 0;
 }
 
+// What a hit lands (2026-11-30, the blade hitbox): kAll - the old reach cone (blade and the Great Spin's magic at once);
+// kBlade - the blade touched these bodies (Skyrim's hit, no magic); kMagic - the Great Spin's magic ring only.
+enum class SwordHitPart { kAll, kBlade, kMagic };
+void OoTSwordHitScan(RE::PlayerCharacter* player, std::uint8_t kind, const SwingScan& scan, SwordHitPart part,
+                     const char* how);
+namespace bladehit {
+bool Begin(RE::PlayerCharacter* player, std::uint8_t kind);  // src/blade_hit.inl: false = no blade to sweep
+}
+
 void OoTSwordHit(RE::PlayerCharacter* player, std::uint8_t kind) {
-    const SwingScan scan = ScanSwing(player, kind);
+    // the blade hits as it touches bodies (bladehit::Tick), the Great Spin's magic as the blade drawn out to
+    // GreatSpinReach sweeps over them (2026-11-30: "the damage area should be wherever the sword is at the time")
+    if (bladehit::Begin(player, kind)) return;
+    OoTSwordHitScan(player, kind, ScanSwing(player, kind), SwordHitPart::kAll, "hitbox live (reach)");
+}
+
+void OoTSwordHitScan(RE::PlayerCharacter* player, std::uint8_t kind, const SwingScan& scan, SwordHitPart part,
+                     const char* how) {
     const bool spin = kind == ootbridge::guest_action::kSpin, jump = kind == ootbridge::guest_action::kJump;
     float damage = 4.0f;  // fists
     float baseDamage = 0.0f;
@@ -2402,9 +2698,11 @@ void OoTSwordHit(RE::PlayerCharacter* player, std::uint8_t kind) {
     // do magic damage in skyrim"): within SpinReach the blade hits as a plain spin, and everything the Great Spin adds
     // on top (GreatSpinDamage - 1.5 x a slash) is magic damage - a spell cast on the target, so Magic Resistance and
     // Spell Absorption count; actors in the wider ring (SpinReach .. GreatSpinReach) take that magic damage only.
-    const bool great = spin && greatspin::Active();
+    // The blade hitbox (blade_hit.inl) lands the blade's hit (kBlade) and the magic ring (kMagic) apart.
+    const bool great = spin && greatspin::Active() && part != SwordHitPart::kBlade;
     const float magic = great ? damage * greatspin::MagicMult() : 0.0f;
     auto isOuter = [&](RE::Actor* a) {
+        if (part == SwordHitPart::kMagic) return true;  // the magic only: no blade hit
         return great && std::find(scan.outer.begin(), scan.outer.end(), a) != scan.outer.end();
     };
     const float spinMult = 1.5f;
@@ -2445,8 +2743,8 @@ void OoTSwordHit(RE::PlayerCharacter* player, std::uint8_t kind) {
             }
         }
         static constexpr const char* kKindsE[] = {"attack", "slash", "stab", "spin attack", "jump attack"};
-        spdlog::info("swing: OoT {} hitbox live -> Skyrim hit on {}{}{}{}{}; nearest actor {}",
-                     great ? "GREAT SPIN" : kKindsE[kind < 5 ? kind : 0],
+        spdlog::info("swing: OoT {} {} -> Skyrim hit on {}{}{}{}{}; nearest actor {}",
+                     great ? "GREAT SPIN" : kKindsE[kind < 5 ? kind : 0], how,
                      targets.size() - outerHits,
                      (extra > 0.0f ? std::format(" (+{:.1f})", extra) : std::string()) +
                          (great ? std::format(", {:.1f} magic on {} ({} by the magic only)", magic, targets.size(),
@@ -2475,12 +2773,12 @@ void OoTSwordHit(RE::PlayerCharacter* player, std::uint8_t kind) {
             names += std::format("{}{} ({:.0f} u)", names.empty() ? "" : ", ", actor->GetName(), dist);
         }
     }
-    if (!scan.hostile.empty() && baseDamage > 0.0f) {
+    if (!scan.hostile.empty() && baseDamage > 0.0f && part != SwordHitPart::kMagic) {
         player->AddSkillExperience(skill, baseDamage);  // as a Skyrim weapon hit would (its base damage)
     }
     static constexpr const char* kKinds[] = {"attack", "slash", "stab", "spin attack", "jump attack"};
-    spdlog::info("swing: OoT {} hitbox live -> {} hit for {:.1f}{}{}{}{}; nearest actor {}",
-                 great ? "GREAT SPIN" : kKinds[kind < 5 ? kind : 0],
+    spdlog::info("swing: OoT {} {} -> {} hit for {:.1f}{}{}{}{}; nearest actor {}",
+                 great ? "GREAT SPIN" : kKinds[kind < 5 ? kind : 0], how,
                  scan.hostile.size(), damage,
                  great ? std::format(" + {:.1f} magic ({} beyond the blade)", magic, scan.outer.size()) +
                              (scan.hostile.empty() ? "" : ": ")
@@ -2572,6 +2870,7 @@ void UpdateSwingAttacks(RE::PlayerCharacter* player, bool ootHasPad, bool ootInE
             g_ootHitboxNs = NowNs();
             if (canAct && !itemtools::BowBusy()) ootgrass::OnHitbox(action);  // grass in reach is cut (2026-11-29)
             if (canAct && !itemtools::BowBusy()) ootsmash::OnHitbox(action);  // pots, barrels... break (2026-11-29)
+            if (canAct && !itemtools::BowBusy()) oifhits::OnHitbox(action);  // other objects take a hit: OIF (2026-12-01)
             if (canAct && itemtools::OwnsSwing()) {
                 itemtools::OnOoTHitbox();
             } else if (canAct && !itemtools::BowBusy()) {
@@ -2826,9 +3125,10 @@ void LogAnim(RE::PlayerCharacter* player) {
     const auto* state = player->AsActorState();
     auto* pc = RE::PlayerControls::GetSingleton();
     spdlog::info("anim mode {} ({}): link speed {:.2f} m/s; graph Speed {:.1f} SpeedSampled {:.1f} Direction {:.2f}; "
-                 "state walking {} running {} forward {}; moveInput ({:.2f}, {:.2f}); controls {}",
+                 "state walking {} running {} sprinting {} forward {}; moveInput ({:.2f}, {:.2f}); controls {}",
                  g_animMode, kAnimModeNames[g_animMode], g_linkSpeed, speedVar, sampled, direction,
                  state ? state->IsWalking() : false, state ? state->IsRunning() : false,
+                 state ? state->IsSprinting() : false,
                  state ? static_cast<bool>(state->actorState1.movingForward) : false,
                  pc ? pc->data.moveInputVec.x : 0.0f, pc ? pc->data.moveInputVec.y : 0.0f, g_controlsOff ? "off" : "on");
 }
@@ -2988,6 +3288,7 @@ void FallDamage(RE::PlayerCharacter* player, float drop, float vz) {
     const float dmg = std::pow((h - minH) * mult, expo);
     if (dmg < 1.0f) return;
     player->AsActorValueOwner()->DamageActorValue(RE::ActorValue::kHealth, dmg);
+    hitreact::OnFallDamage(player, dmg);  // the remake's hard landing (hit_react.inl)
     spdlog::info("fall: {:.0f} damage ({:.0f} units down, impact {:.0f} u/s)", dmg, drop, vz);
 }
 
@@ -3043,6 +3344,26 @@ void FollowTick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest,
         g_needAnchor = true;
         return;
     }
+    // Skyrim's free camera (tfc, Photo Mode): follow stands aside - movement input back to Skyrim (Photo Mode pauses the
+    // game, so this has to come before the !loaded hold below), no walk input written, no prompt. Re-anchors afterwards.
+    {
+        static bool wasFree = false;
+        const bool freeCam = SkyrimFreeCamera();
+        if (freeCam != wasFree) {
+            wasFree = freeCam;
+            if (freeCam && g_engaged && g_animMode >= 2) SetMoveInput(0.0f);
+            spdlog::info("free camera {}: follow {}", freeCam ? "on (tfc / Photo Mode)" : "off",
+                         freeCam ? "stands aside, Skyrim has keyboard and pad" : "resumes");
+        }
+        if (freeCam) {
+            if (g_controlsOff) SetMovementControls(true);
+            ClearPrompt();
+            g_activatePressed = false;
+            g_menuPressed = false;
+            g_needAnchor = true;
+            return;
+        }
+    }
     const bool linkOk = g_guestAlive && (guest.status & ootbridge::guest_status::kLinkFound);
     if (!linkOk) {
         g_needAnchor = true;  // OoT is loading / changed area / reader gone: hold, and re-anchor when it is back
@@ -3064,7 +3385,7 @@ void FollowTick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest,
         g_map.Engage(pos.x, pos.y, player->GetAngleZ(), gx, gz, guest.linkFacing);
         g_engaged = true;
         g_needAnchor = false;
-        g_followMoves = g_refusedNoGround = g_refusedWall = g_refusedClimb = g_refusedActor = g_followSlides = 0;
+        g_followMoves = g_refusedNoGround = g_refusedWall = g_refusedClimb = g_refusedActor = g_followSlides = g_refusedSteep = 0;
         g_lastGuestX = gx;
         g_lastGuestZ = gz;
         g_followPos = pos;
@@ -3127,7 +3448,7 @@ void FollowTick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest,
             if (auto fn = EngineDismount()) ok = fn(player);
             RideStop(player, "A pressed");
             spdlog::info("ride: dismount {}", ok ? "started" : "asked of the engine; not confirmed");
-        } else {
+        } else if (!ootlift::OnA(player)) {  // held A lifts a pot / barrel; carrying, A puts down or throws
             ActivateInFront(player);
         }
     }
@@ -3257,8 +3578,8 @@ void FollowTick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest,
         if (stepLen > 0.005f && stepLen < 10.0f) {
             auto d = g_map.Delta(sx, sz);
             if (swim::Active()) {  // swimming is slower than OoT's walk on its field (faster in the Zora Tunic)
-                d.x *= swim::kSwimSpeed * swim::g_speedMult;
-                d.y *= swim::kSwimSpeed * swim::g_speedMult;
+                d.x *= swim::kSwimSpeed * swim::g_speedMult * swim::g_baseSpeedMult;  // x Underwater NG's Base swim speed
+                d.y *= swim::kSwimSpeed * swim::g_speedMult * swim::g_baseSpeedMult;
             }
             d.x *= sneak::StepScale() * sprint::StepScale();  // sneaking: slower (sneak.inl); sprinting: faster (sprint.inl)
             d.y *= sneak::StepScale() * sprint::StepScale();
@@ -3318,6 +3639,9 @@ void FollowTick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest,
                     mantle = freeclimb::ConsiderWall(player, g_followPos, target - g_followPos, g_jumpLift > 8.0f);
                 }
             }
+            // a wall nearly head-on (the direct step and both 30-degree slides refused): a roll bonks off it (hit_react.inl)
+            const bool wallAhead = (check == StepCheck::kWall || check == StepCheck::kClimb) && mantle == 0;
+            float slidDeg = 0.0f;
             if (check != StepCheck::kOk && mantle == 0) {
                 // Slide along the obstacle instead of stopping dead (user, 2026-11-23: "getting stuck on the terrain"):
                 // the step turned 30/60/85 degrees either way, shortened to its share of the movement (cos). Since
@@ -3329,11 +3653,13 @@ void FollowTick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest,
                     if (CheckStep(player, g_followPos, slide) == StepCheck::kOk) {
                         target = slide;
                         check = StepCheck::kOk;
+                        slidDeg = deg;
                         ++g_followSlides;
                         break;
                     }
                 }
             }
+            if (wallAhead && (check != StepCheck::kOk || std::abs(slidDeg) >= 60.0f)) hitreact::OnRollWall(player, d.x, d.y);
             // falls (2026-11-28: "still not falling from certain heights link just instantly appears below the fall"):
             // a step that drops more than a stair's riser (any drop within MaxStepDown was a plain step: Link snapped
             // down, too far for the shown position to ease) starts a fall at his height; while falling no step snaps
@@ -3401,6 +3727,56 @@ void FollowTick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest,
                 if (ground && !swim::Active()) FallDamage(player, g_fall.fromZ - g_followPos.z, g_fall.vz);
             }
         }
+        // standing on ground steeper than MaxSlopeDegrees: Link slides down it (SlopeSlide), speeding up to
+        // kSlopeSlideMax, as OoT's Link and Skyrim's character controller both do; off the bottom or a cliff, he falls
+        {
+            static float slideV = 0.0f;
+            static std::uint64_t slideLogs = 0;
+            RE::NiPoint3 n{};
+            RE::COL_LAYER layer{};
+            const bool steep = g_settings.slopeSlide && !g_fall.active && !swim::Active() &&
+                               !(guest.status & ootbridge::guest_status::kInEvent) &&
+                               GroundNormalAt(player, g_followPos, n, layer) && TooSteep(n, layer);
+            if (!steep) {
+                slideV = 0.0f;
+            } else {
+                constexpr float kSlopeSlideAccel = 900.0f, kSlopeSlideMax = 450.0f;  // units/s^2, units/s
+                const float sdt = std::clamp(static_cast<float>(dt), 0.0f, 0.1f);
+                if (slideV == 0.0f && slideLogs++ < 20) {
+                    spdlog::info("slope: Link slides down {:.0f} deg ground at ({:.0f}, {:.0f}, {:.0f})",
+                                 std::acos(n.z) * 180.0f / ootmap::kPi, g_followPos.x, g_followPos.y, g_followPos.z);
+                }
+                slideV = std::min(slideV + kSlopeSlideAccel * sdt, kSlopeSlideMax);
+                const float nh = std::hypot(n.x, n.y);
+                RE::NiPoint3 to{g_followPos.x + n.x / nh * slideV * sdt, g_followPos.y + n.y / nh * slideV * sdt, g_followPos.z};
+                const StepCheck sc = CheckStep(player, g_followPos, to);
+                float groundZ = 0.0f;
+                if (sc == StepCheck::kOk) {
+                    if (to.z < g_followPos.z - kFallStartDrop) {  // off a lip: fall from his height
+                        g_fall = {true, 0.0f, g_followPos.z};
+                        to.z = g_followPos.z;
+                    }
+                    g_followPos = to;
+                } else if (sc == StepCheck::kNoGround && GroundBelow(player, to, 6000.0f, groundZ)) {
+                    g_fall = {true, 0.0f, g_followPos.z};  // slid off a cliff
+                    to.z = g_followPos.z;
+                    g_followPos = to;
+                    spdlog::info("slope: slid off an edge, {:.0f} units to the ground", g_followPos.z - groundZ);
+                } else {
+                    slideV = 0.0f;  // a rock or a wall at the bottom holds him
+                }
+            }
+        }
+    }
+    // a hit's slide / knockdown throw (hit_react.inl): stepped like a walk, stopped by walls and drops
+    if (!mantling) {
+        RE::NiPoint3 kick{};
+        if (hitreact::PushStep(kick)) {
+            RE::NiPoint3 from = g_followPos, to{g_followPos.x + kick.x, g_followPos.y + kick.y, g_followPos.z};
+            const bool ok = swim::Active() ? swim::StepInWater(player, from, to) : CheckStep(player, from, to) == StepCheck::kOk;
+            if (ok) g_followPos = to;
+            else hitreact::PushBlocked();
+        }
     }
     paraglide::AfterFall(g_fall.active);    // landed (any way): the glider closes
     parkourcompat::FollowTick(player);      // once: SkyParkour reads its block while following
@@ -3447,10 +3823,10 @@ void FollowTick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest,
                      (guest.status & ootbridge::guest_status::kCameraPitch) ? std::format("{:.3f}", guest.cameraPitch) : "n/a",
                      player->GetAngleX());
         spdlog::info("follow: link ({:.2f}, {:.2f}) facing {:.3f} cam {:.3f} -> heading {:.3f}; player ({:.1f}, {:.1f}, "
-                     "{:.1f}); moves {} (slid {}) refused: no ground {}, wall {}, climb {}, actor {}; navmesh floor "
+                     "{:.1f}); moves {} (slid {}) refused: no ground {}, wall {} (steep {}), climb {}, actor {}; navmesh floor "
                      "steps {} / below {}; last wall: {}",
                      gx, gz, guest.linkFacing, guest.cameraYaw, heading, now.x, now.y, now.z, g_followMoves,
-                     g_followSlides, g_refusedNoGround, g_refusedWall, g_refusedClimb, g_refusedActor,
+                     g_followSlides, g_refusedNoGround, g_refusedWall, g_refusedSteep, g_refusedClimb, g_refusedActor,
                      navground::g_rescuedSteps, navground::g_rescuedBelow, g_lastWallHit.empty() ? "-" : g_lastWallHit);
     }
 }
@@ -3906,6 +4282,9 @@ void ApplyBindPose() {
 #include "glide_pose.inl"   // gliding: the hang under the Paraglider's glider on Link's model (2026-11-29)
 #include "freeclimb_pose.inl"  // FreeClimb: the remake's Wall_Climb clips on Link's model (2026-11-29)
 #include "animated_interactions.inl"  // Animated Interactions fixed for 1.7.104 and used by follow's A; Link's door / chest clips (2026-11-29)
+#include "damage_flash.inl"  // OoT's red flash on Link when he is hurt; Settings tab toggle (2026-12-01)
+#include "hit_react.inl"  // OoT's hit reactions by damage type; OoT's knockdown in place of Skyrim's ragdoll (2026-11-30)
+#include "link_freeze.inl"  // a paralysis on the player freezes OoT's Link (the ReDead's scream); a heavy slow walks him (2026-11-30)
 
 // ---- arm jitter probe (2026-11-28) ----
 // User: young Link's pulling arm "was jerking back and forth non stop" with the slingshot or boomerang - "its not on
@@ -4301,17 +4680,21 @@ void ApplyLinkPose(std::uint32_t count) {
     paraglide::PoseOverlay();  // gliding: hanging under the glider (glide_pose.inl)
     freeclimb::PoseOverlay();  // on a wall with FreeClimb: the remake's Wall_Climb clips (freeclimb_pose.inl)
     animint::PoseOverlay();    // Link's own door push / chest opening (animated_interactions.inl)
+    ootlift::PoseOverlay();    // lifting, carrying, throwing pots and barrels (lift_throw.inl)
+    hitreact::PoseOverlay();   // hit reactions, last: frozen holds everything above (hit_react.inl)
     armprobe::Sample(2);
     const bool climbing = g_mantle.active || g_mantle.blend > 0.0f || freeclimb::OverlayActive();  // the climb carries the height itself
     // OoT jump (UpdateJumpLift), Skyrim units in the player's frame (scaled by the hitbox: player_hitbox.inl); on a
     // FreeClimb wall, moved along his facing so his hands are on it
     const float ps = g_link.root->parent && g_link.root->parent->world.scale > 1e-4f ? g_link.root->parent->world.scale : 1.0f;
-    g_link.root->local.translate = {0.0f, freeclimb::ModelForward(),
-                                    g_engaged && !climbing && !swim::Active() ? g_jumpLift / ps : 0.0f};
+    const RE::NiPoint3 fcOff = freeclimb::ModelOffset();  // on a FreeClimb wall / over its top (freeclimb_pose.inl)
+    g_link.root->local.translate = {fcOff.x, fcOff.y,
+                                    fcOff.z + (g_engaged && !climbing && !swim::Active() ? g_jumpLift / ps : 0.0f)};
     RE::NiUpdateData update{};
     g_link.root->Update(update);
     paraglide::PlaceGlider();  // the glider over his hands, now that they have their world positions
-    footplant::Apply(g_engaged && !climbing && !swim::Active() && !g_fall.active && g_jumpLift < 1.0f);
+    ootlift::PlaceHeld();      // the pot / barrel between his hands, and the ones in the air (lift_throw.inl)
+    footplant::Apply(g_engaged && !climbing && !swim::Active() && !g_fall.active && g_jumpLift < 1.0f && !hitreact::Grounded());
     skirtlift::Apply();  // the skirt's top ring turns with any extra thigh swing (before the cloth step)
 }
 
@@ -4472,6 +4855,7 @@ struct GearRider {
     RE::NiPoint3 centre{};              // shields: bound centre in model space (moved onto the mount point)
     bool frontNegZ = false;             // shields: this model's front faces -Z (mounts are made for +Z)
     bool trueScale = false;             // the remake's own model at its real size ("OoTBridgeGear" = "true-scale")
+    bool childScaled = false;           // on young Link: ChildGearScale (its name is in ChildScaledGear)
     void Clear() {
         if (node && host) host->DetachChild(node.get());
         node.reset();
@@ -4480,6 +4864,7 @@ struct GearRider {
         kind = 0;
         frontNegZ = false;
         trueScale = false;
+        childScaled = false;
     }
 };
 GearRider g_riderRight, g_riderScabbard, g_riderLeft, g_riderBow;
@@ -4546,7 +4931,7 @@ void PlaceGear(GearRider& r, const GearMount& m) {
     const float rootScale = g_settings.scale / kModelUnits;
     const float sc = r.trueScale ? 1.0f  // already in Link's NIF units (OoT metres x 70)
                                  : g_settings.gearScale * (r.kind == 4 ? g_settings.shieldScale : 1.0f) *
-                                       (g_linkChild ? g_settings.childGearScale : 1.0f) / rootScale;
+                                       (g_linkChild && r.childScaled ? g_settings.childGearScale : 1.0f) / rootScale;
     if (r.kind == 4 && r.frontNegZ) {  // turn the shield 180 degrees about its own up axis (Y): X and Z reversed
         for (int a = 0; a < 3; ++a) {
             rot.entry[a][0] = -rot.entry[a][0];
@@ -4577,6 +4962,11 @@ void ShowGear(GearRider& r, RE::NiNode* host, RE::TESForm* form, const char* pat
         return;
     }
     r.centre = RE::NiPoint3{};
+    {
+        const std::string name = LowerStr(form->GetName());
+        r.childScaled = std::any_of(g_settings.childScaledGear.begin(), g_settings.childScaledGear.end(),
+                                    [&](const std::string& k) { return !k.empty() && name.find(k) != std::string::npos; });
+    }
     if (auto* ed = model->GetExtraData<RE::NiStringExtraData>("OoTBridgeGear");
         ed && ed->value && std::string_view(ed->value) == "true-scale") {
         r.trueScale = true;  // the remake's own model (tools/export_relics_nifs.py): its real size on Link
@@ -4771,6 +5161,7 @@ float AgeSwapT() { return std::chrono::duration<float>(Clock::now() - g_ageSwap.
 
 // Once per Skyrim frame, right after the player updates (main thread).
 #include "player_hitbox.inl"  // the player's Skyrim scale = Link's height while following: capsule, hit shapes (2026-11-29)
+#include "underwater_compat.inl"  // Underwater NG / Underwater Bubbles: bubbles from Link's head, Deep Lungs, swim speed (2026-12-01)
 
 void LinkModelFrame(RE::PlayerCharacter* player, float dt) {
     // detached old models are let go 1.5 s after the switch, when nothing can still be holding them
@@ -4856,10 +5247,13 @@ void LinkModelFrame(RE::PlayerCharacter* player, float dt) {
     // ...and while Animated Interactions' clip plays after follow's A: the whole body standing, from the spine up when
     // Link walks (animated_interactions.inl)
     const int aiPose = animint::PoseMode();
+    // ...and never while he lies dead: the remake's death clip, pinned where he fell (hit_react.inl), with the model
+    // kept whether or not follow (stopped by the death) or a live pose is there
+    const bool dying = hitreact::Dying();
     const bool skyrimDrives = !g_rig.empty() && !g_linkChild && (seated || aiPose == 2 || !g_engaged || !fresh) &&
-                              !(fresh && !seated && freeclimb::OverlayWanted());
-    const bool want = g_modelWanted && !g_link.loadFailed && (g_engaged || !g_settings.modelNeedsFollow) &&
-                      (fresh || skyrimDrives);
+                              !(fresh && !seated && freeclimb::OverlayWanted()) && !dying;
+    const bool want = g_modelWanted && !g_link.loadFailed && (g_engaged || !g_settings.modelNeedsFollow || dying) &&
+                      (fresh || skyrimDrives || dying);
     if (skyrimDrives != g_link.skyrimDrives && want) {
         spdlog::info("OoT model now posed by {}", skyrimDrives ? (seated ? "Skyrim (seated / furniture / mount)" :
                                                                   aiPose == 2 ? "Skyrim (Animated Interactions)" :
@@ -4953,6 +5347,7 @@ void LinkModelFrame(RE::PlayerCharacter* player, float dt) {
         ApplyLinkPose(count);
     } else {
         ApplyBindPose();
+        if (dying) hitreact::PoseOverlay();  // no live OoT pose: the death clip over the bind pose
         RE::NiUpdateData update{};
         g_link.root->Update(update);
     }
@@ -4962,6 +5357,8 @@ void LinkModelFrame(RE::PlayerCharacter* player, float dt) {
         ApplySkyrimPose(false, true);  // Animated Interactions' clip from the spine up, OoT's legs walking
     }
     animint::AfterPose(player3D);  // AI's item in hand onto Link's wrist
+    hitreact::PinDeath(g_link.root.get());  // dead: the model stays where he fell (hit_react.inl)
+    hitreact::SampleRoll();  // mid-roll? (for the bonk off a wall, hit_react.inl)
     if (player->IsDead()) {
         itemmodels::ClosedEyes();
     }
@@ -5164,6 +5561,7 @@ void NaviLightFrame(float dt, float pulse) {
     ld.radius = {r, r, r};
     light.SetLightAttenuation(r);
     ld.fade = g_settings.naviLightStrength * indoorMul(g_settings.naviIndoorLight) * (1.0f + pulse);
+    bridgelight::Finish(g_navi.light.get());  // True Light's inverse-square falloff (bridge_light.inl)
 
     g_navi.lightCheck -= dt;
     if (g_navi.lightScene != ssn || (g_navi.lightCheck <= 0.0f && !NaviLightRegistered(ssn))) {
@@ -5635,7 +6033,7 @@ void NaviFrame(RE::PlayerCharacter* player, float dt) {
     // her colour
     RE::NiColor wantColor = !locked ? g_settings.naviColorIdle
                             : g_lock.hostile ? g_settings.naviColorEnemy : g_settings.naviColorOther;
-    if (talking || chatting || nearby) {  // over someone Link can talk to: green, as OoT colours her over a friendly NPC
+    if (talking || chatting || nearby || (locked && (g_lock.talk || g_lock.dialogue))) {  // over someone Link can talk to: green, as OoT colours her over a friendly NPC
         wantColor = g_settings.naviColorTalk;
     } else if (!locked && navihints::Alerting() > 0.0f) {  // she has something to say: pulses toward her talk colour
         const float k = 0.5f + 0.5f * std::sin(std::chrono::duration<float>(Clock::now() - g_start).count() * 6.0f);
@@ -5676,6 +6074,8 @@ void NaviFrame(RE::PlayerCharacter* player, float dt) {
 #include "item_menu.inl"  // OoT item menu: hold Back while following (draws through hearts_hud.inl's overlay hook)
 #include "item_tools.inl"  // OoT's tools in Skyrim: the bow on RT -> a Skyrim bow (follow mode)
 #include "item_models.inl"  // the remake's tool models on Link
+#include "bomb_fx.inl"  // the bomb's red fuse glow (a light) and the remake's explosion, with its light (2026-11-30)
+#include "hit_fx.inl"   // the remake's hit effects where Link's blade lands: sparks, flares, blocked flash (2026-12-01)
 #include "tunics.inl"  // the Zora and Goron tunics: Link's look, water breathing / resistances, cold water (2026-11-29)
 #include "dialogue_ui.inl"  // OoT-style dialogue window over Skyrim's dialogue menu (draws through hearts_hud.inl)
 #include "thuum_menu.inl"  // the item menu's Thu'um page: Skyrim shouts and powers on RT (2026-11-27)
@@ -5685,9 +6085,11 @@ void NaviFrame(RE::PlayerCharacter* player, float dt) {
 #include "aim_camera.inl"  // OoT's aim camera (bow...): Skyrim's camera where OoT's is; reticle in oot_hud.inl
 #include "oot_hud.inl"  // OoT-style HUD while following: buttons, magic meter, rupees (draws through hearts_hud.inl)
 #include "compass_ui.inl"  // Skyrim's compass bar restyled like the remake (draws through hearts_hud.inl)
+#include "enemy_bars.inl"  // OoT-style enemy health: the target's bar, floating bars; Skyrim's meter hidden (2026-11-30)
 #include "scrub_shop.inl"  // the Business Scrub's shop in Skyrim (seed on RT; draws through the dialogue window)
 #include "epona_horse.inl"  // Epona herself: the remake's model and clips on her own horse, called by Epona's Song (2026-11-29)
 #include "oot_enemies.inl"  // the remake's enemies (model + OoT clips) on Relics of Hyrule's enemies (2026-11-29)
+#include "oot_behave.inl"  // OoT's behaviours for those enemies: guards, dodges, grabs, vanishing... (2026-11-30)
 // For rider_pose.inl: the clip Epona's model plays on this horse right now (her name), its phase 0..1 and her size.
 namespace eponahorse {
 bool RiderSync(const RE::Actor* horse, const char*& clip, float& phase, bool& loop, float& size) {
@@ -5709,6 +6111,15 @@ bool RiderSync(const RE::Actor* horse, const char*& clip, float& phase, bool& lo
     size = C().scale > 0.0f ? C().scale : g.fitScale;
     return true;
 }
+// For epona_ride.inl: a gait's own speed (its root motion) at her size on this horse, Skyrim units a second; 0 when the
+// horse isn't Epona with her model and clips
+float GaitSpeed(const RE::Actor* horse, int gear) {
+    if (!IsEpona(horse) || !C().model || !g.root || gear < 0 || gear > 3) return 0.0f;
+    InitGears();
+    if (g_gears[gear].base < 0) return 0.0f;
+    const float size = C().scale > 0.0f ? C().scale : g.fitScale;
+    return g_gears[gear].speed * kModelUnits * size;
+}
 }  // namespace eponahorse
 #include "ocarina.inl"  // the ocarina played in Skyrim: notes, songs and their effects (Ocarina on RT)
 #include "oot_magic.inl"  // OoT's magic: costs from the one meter, no regen, Nayru's Love, Farore's Wind (2026-11-28)
@@ -5717,10 +6128,16 @@ bool RiderSync(const RE::Actor* horse, const char*& clip, float& phase, bool& lo
 #include "mirror_shield.inl"  // the Mirror Shield bounces / absorbs spells, Twinrova style; charged beam on lowering (2026-11-29)
 #include "master_sword.inl"  // the Master Sword: x1.5 on undead / daedra / dragons, banish, BotW's blade glow (2026-11-29)
 #include "relics_compat.inl"  // Relics of Hyrule: OoT's songs cast its song spells; its ocarinas follow OoT's (2026-11-29)
+#include "masks.inl"  // the remake's masks on d-pad up: on Link's head, Relics of Hyrule's masks, the Mask of Truth (2026-12-01)
+#include "child_gear.inl"  // turning into young Link gives the Kokiri Sword and Deku Shield if he has none (2026-12-01)
 #include "oot_drops.inl"  // OoT-style drops from broken things (Destructible Skyrim), no health regen (2026-11-28)
 #include "grass_cut.inl"  // grass cut by the sword: plants hidden, leaves fly, OoT drops (2026-11-29)
 #include "smash.inl"      // OoT's swings break destructibles (pots, barrels: Destructible Skyrim) (2026-11-29)
 #include "great_spin.inl"  // the Great Spin perk: charged spin + magic -> bigger, harder, OoT's whirl (2026-11-29)
+#include "blade_hit.inl"   // sword hits from Link's actual blade, swept while OoT's hitbox is live (2026-11-30)
+#include "oif_hits.inl"    // Skyrim hits on objects (swings, Din's Fire, bombs) for Object Impact Framework (2026-12-01)
+#include "lift_throw.inl"  // OoT's lift and throw: hold A on a pot / barrel, RT throws (Grab And Throw's distraction) (2026-12-01)
+#include "deku_fire.inl"   // the lit Deku Stick: catches fire at torches / campfires (True Light's lists), burns, lights (2026-12-01)
 #include "double_defense.inl"  // the Double Defense perk: half damage taken, gold-rimmed hearts (2026-11-29)
 #include "sneak.inl"  // Link's sneak: R3, a crouch, Skyrim's stealth, slower and quieter (2026-11-27)
 #include "sprint.inl"  // B-sprint: faster follow steps than OoT's, Skyrim stamina cost (2026-11-29)
@@ -5774,12 +6191,18 @@ struct PlayerUpdateHook {
         g_lastFrameTickNs = Clock::now().time_since_epoch().count();
         MainThreadTick();
         animint::Tick(a_this, a_delta);  // door / chest clips, Animated Interactions' clip (animated_interactions.inl)
+        hitreact::Tick(a_this, a_delta);  // hit reactions: what hit him, the running one (hit_react.inl)
+        damageflash::Frame(a_delta);  // OoT's red pulse on Link after a hit (damage_flash.inl)
+        linkfreeze::Tick();  // tapping X breaks a paralysis sooner (link_freeze.inl)
         btps::Tick();  // Better Third Person Selection's widget hidden while OoT has the pad
         hitbox::Tick(a_this);
         LinkModelFrame(a_this, a_delta);
+        uwcompat::Frame(a_this);  // bubbles from Link's head in the water; Underwater NG's swim speed (underwater_compat.inl)
+        dekufire::Frame(a_this, a_delta);  // the lit Deku Stick's flame, light, fire hits and burn-down (deku_fire.inl)
         NaviFrame(a_this, a_delta);
         eponahorse::Frame(a_this, a_delta);
         ootenemies::Frame(a_this, a_delta);
+        ootbehave::Frame(a_this, a_delta);  // their OoT behaviours (oot_behave.inl)
     }
     static void Install() {
         REL::Relocation<std::uintptr_t> vtbl{RE::VTABLE_PlayerCharacter[0]};
@@ -5840,10 +6263,13 @@ void MainThreadTick() {
         }
         host.ageRequest = ageRequest;
     }
-    host.hostFlags = static_cast<std::uint8_t>((g_menuHasPad || itemmenu::WantsPad() || ootshop::WantsPad() || itemget::WantsPad() || ootocarina::WantsPad() || ootmagic::WantsPad() ? ootbridge::host_flags::kWantsPad : 0) |
+    host.hostFlags = static_cast<std::uint8_t>((g_menuHasPad || itemmenu::WantsPad() || ootshop::WantsPad() || itemget::WantsPad() || hitreact::WantsPad() || linkfreeze::WantsPad() || ootocarina::WantsPad() || ootmagic::WantsPad() ? ootbridge::host_flags::kWantsPad : 0) |
                                                (g_followWanted && g_ootHasPad ? ootbridge::host_flags::kFollowing : 0) |
                                                (g_followWanted && g_ootHasPad && g_settings.unlimitedResources ? ootbridge::host_flags::kUnlimited : 0) |
-                                               (g_followWanted && g_ootHasPad && sneak::Active() ? ootbridge::host_flags::kSneakWalk : 0));
+                                               (g_followWanted && g_ootHasPad && (sneak::Active() || linkfreeze::Slowed()) ? ootbridge::host_flags::kSneakWalk : 0) |
+                                               (g_followWanted && g_ootHasPad && g_lock.active && g_lock.talk ? ootbridge::host_flags::kTalkFocus : 0) |
+                                               (g_followWanted && g_ootHasPad && g_lock.talkReady ? ootbridge::host_flags::kTalkReady : 0) |
+                                               (g_followWanted && g_ootHasPad && mirrorshield::Holding() ? ootbridge::host_flags::kStickHold : 0));
     if (player) {
         const auto p = player->GetPosition();
         host.playerPos = {p.x, p.y, p.z};
@@ -5915,25 +6341,35 @@ void MainThreadTick() {
     ootdialogue::Tick();
     if (!g_drawHud) g_drawHud = &oothud::DrawCallback;
     aimcam::Tick(player, guest, loaded);
+    lockcam::Tick(player, loaded);  // the remake's Z-target camera, its DoF and vignette (lock_camera.inl)
     oothud::Tick(player, loaded, guest);
     ootocarina::SetOoTOcarinaOut(gotGuest && (guest.status & ootbridge::guest_status::kOcarinaOut) != 0);
     lenstruth::SetOoTLens(gotGuest && (guest.status & ootbridge::guest_status::kLensActive) != 0);
     if (!g_drawCompass) g_drawCompass = &ootcompass::DrawCallback;
     ootcompass::Tick();
+    enemybars::Tick(player, loaded);  // the enemy health bars (draws through hearts_hud.inl)
     ootshop::Tick(player, loaded);  // after ootdialogue::Tick: the shop uses the dialogue window
     if (!g_drawOcarina) g_drawOcarina = &ootocarina::DrawCallback;
     ootocarina::Tick(player, loaded);
     ootmagic::Tick(player, loaded);  // after ootshop::Tick (both may use the dialogue window)
     lenstruth::Tick(player, loaded);  // after ootmagic::Tick (the Lens drains its meter)
     ootsmash::Tick(player, loaded);  // OoT's swings break pots / barrels (their breaks reach ootdrops::Tick next)
+    oifhits::Tick(player, loaded);   // ...and hit other objects (OIF: hay burns, campfires relight, food is cut)
+    ootlift::Tick(player, loaded, gotGuest && (guest.status & ootbridge::guest_status::kInEvent) != 0);  // lift / carry / throw
     ootdrops::Tick(player, loaded);  // after ootmagic::Tick (magic jars use its units)
     mirrorshield::Tick(player, loaded);  // the Mirror Shield's catches (queued by its CheckAbsorb hook), charge, release
     relicscompat::Tick(player, loaded);  // Relics of Hyrule: its ocarinas kept with OoT's
+    masks::Tick(player, loaded);  // the mask Link wears; Relics of Hyrule's for OoT's; the Mask of Truth's thoughts
+    childgear::Tick(player, loaded);  // young Link's Kokiri Sword and Deku Shield, given once the age switch is done
     mastersword::Tick(player, loaded);   // the Master Sword's glow near undead / daedra / dragons
     ootgrass::Tick(player, loaded);  // after ootdrops::Tick (its cuts spawn ootdrops' pickups)
     greatspin::Tick(player, loaded,
                     (guest.status & ootbridge::guest_status::kAction) ? guest.actionFlags : std::uint8_t{0},
                     (guest.status & ootbridge::guest_status::kInEvent) != 0);
+    bladehit::Tick(player, loaded && g_engaged,  // the sword's sweep while OoT's hitbox is live (after the gear moved)
+                   (guest.status & ootbridge::guest_status::kAction) ? guest.actionFlags : std::uint8_t{0});
+    hitfx::Resolve();  // the blade's hits this frame -> the remake's hit effects (hit_fx.inl)
+    hitfx::Frame();
     doubledefense::Tick(player, loaded);  // the hearts' gold rim while the perk is owned
     tunics::Tick(player, loaded);  // the worn tunic's shapes and ability (after itemmenu::Tick: a tunic chosen there)
     itemmenu::CheckAck();
@@ -5991,6 +6427,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
         g_modelWanted = g_settings.showModel;
         LoadSkyrimRig();
         InstallInputHooks();
+        sprint::FootstepHook::Install();  // B-sprint: the player's run steps sound as sprint steps (sprint.inl)
         PlayerUpdateHook::Install();
         aimcam::TpsHook::Install();
         InstallPresentHook();
@@ -6005,6 +6442,10 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
         greatspin::InstallPerk();  // the Great Spin perk into the One-Handed tree (OoTBridgeGreatSpin.esp)
         doubledefense::InstallPerk();  // the Double Defense perk into the Light Armor tree (OoTBridgeDoubleDefense.esp)
         tunics::Install();  // the tunics' abilities (OoTBridgeTunics.esp) and the cold-water guards
+        hitreact::Install();  // the hit watch and the remake's damage clips (hit_react.inl)
+        linkfreeze::Install();  // paralysis on the player -> OoT's Link frozen (link_freeze.inl)
+        enemybars::Install();  // the enemy health bars' settings and hit watch (enemy_bars.inl)
+        lockcam::LoadSettings();  // the lock-on camera's settings (lock_camera.inl)
         outfitlook::Install();  // Outfit Recognition Framework hears Link's look; NPC remarks (outfit_look.inl)
         std::thread(TimerThread).detach();
         spdlog::info("data loaded; timer started");
@@ -6013,11 +6454,17 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
         itemtools::ReleaseStuns("saving");  // never saved with an actor's AI off
         hitbox::Restore(RE::PlayerCharacter::GetSingleton(), "saving");  // never saved small; the next frame shrinks again
         lenstruth::OnSaveOrLoad("saving");  // never saved with an invisibility suspended by the Lens
+        masks::OnSaveOrLoad("saving");  // never saved with a Relics of Hyrule mask added for OoT's
+        lockcam::Restore("saving");  // the lock-on DoF override let go
+        ootlift::OnSaveOrLoad("saving");  // a lifted / flying pot or barrel back where it stood (never saved underground)
     } else if (message->type == SKSE::MessagingInterface::kPreLoadGame) {
         RestorePlayerVoice("loading");
         itemtools::ReleaseStuns("loading");
         hitbox::Restore(RE::PlayerCharacter::GetSingleton(), "loading");
         lenstruth::OnSaveOrLoad("loading");
+        masks::OnSaveOrLoad("loading");
+        lockcam::Restore("loading");
+        ootlift::OnSaveOrLoad("loading");
     } else if (message->type == SKSE::MessagingInterface::kPostLoadGame ||
                message->type == SKSE::MessagingInterface::kNewGame) {
         if (!g_followOnLaunchDone) {  // the launch's first load: follow starts once OoT's Link is there
@@ -6037,13 +6484,17 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
 }  // namespace
 
 SKSEPluginLoad(const SKSE::LoadInterface* skse) {
-    SKSE::Init(skse, {.trampoline = true, .trampolineSize = 64});  // 64: the deflect hook's call (14 bytes)
+    SKSE::Init(skse, {.trampoline = true, .trampolineSize = 192});  // the deflect hook's call (14 bytes), the knockdown hook (14 + 19), the impact sound hook (14 + 19)
     SetupLog();
     parkourcompat::PrepareSkyParkourVars();  // before SkyParkourNG.dll loads (name order) and reads its CustomVars
     animint::RepairAtLoad();  // Animated Interactions' two call hooks are misplaced on 1.7.104 (it loaded before us)
     crashreport::Install();
     mastersword::LoadSettings();  // (before deflect::Install: the Master Sword needs its ProcessHit wrapper too)
-    deflect::Install(mastersword::WantsHitHook());  // the timed-block check on melee hits (src/shield_deflect.inl)
+    damageflash::LoadSettings();  // OoT's red flash when hurt (src/damage_flash.inl)
+    hitreact::LoadSettings();  // (before deflect::Install: the knockdown's invincibility needs the ProcessHit wrapper)
+    hitreact::InstallKnockHook();  // Skyrim's knockdowns of the player -> OoT's (src/hit_react.inl)
+    hitfx::InstallImpactSoundHook();  // Skyrim's impact sounds muted on Link's blade hits (src/hit_fx.inl)
+    deflect::Install(mastersword::WantsHitHook() || hitreact::WantsHitHook());  // the timed-block check on melee hits (src/shield_deflect.inl)
     mirrorshield::Install();  // the Mirror Shield's check on hostile spells (src/mirror_shield.inl)
     const auto ver = skse->RuntimeVersion();
     spdlog::info("OoTBridgeSkyrim loaded, protocol v{}, runtime {}", ootbridge::kVersion, ver.string());

@@ -11,8 +11,9 @@ What gets replaced (RELICS below; Relics of Hyrule mesh path -> remake model):
   swords  Master Sword (sleeping / awakened / true / LttP / false), corrupt ones -> the dark Master Sword, Kokiri Sword
           (+ duplicate, reforged), Biggoron's Sword and Giant's Knife; each with the remake's sheath as Skyrim's
           scabbard ("Scb" node). Megaton Hammer, Hookshot, Longshot.
-  shields Deku, Hylian, dark Hylian; the Lens of Truth and Stone of Agony shield-slot items. (The Mirror Shield of the
-          Desert keeps Relics of Hyrule's mesh: it has the original OoT logo, the remake's doesn't.)
+  shields Deku, Hylian, dark Hylian; the Lens of Truth and Stone of Agony shield-slot items. The Mirror Shield of the
+          Desert: the remake's model in the OoT mod "original-mirror-shield"'s textures (the original OoT logo), its
+          Gerudo variant in the remake's own; both plates reflect.
   masks   Keaton Mask, Mask of Truth, Zora Mask: every race variant, skinned to the head bone like the original.
   misc    Ocarina of Time, Fairy Ocarina, rupees (green, blue, red, yellow, purple, orange, silver, gold, rupoor), Gold
           Skulltula Token, Heart Container, Piece of Heart, Stone of Agony, the three Spiritual Stones, Magic Beans, Lens
@@ -68,9 +69,76 @@ pynifly, PynBufferTypes, TransformBuf = EI.pynifly, EI.PynBufferTypes, EI.Transf
 bhkConvexVerticesShapeProps = pynifly.bhkConvexVerticesShapeProps
 
 OUT = ROOT / "work" / "relics_models"
+# The tools' material look on the weapons and shields (user, 2026-12-01: "can you apply these fixes to the weapons you
+# ported over, of course dont apply until i OK them" - "weapons and shields"): env OOTR_RELICS_LOOK=hard gives every
+# Weapons\ model and every shield export_item_nifs.py's look="hard" (specular from the remake's roughness, an env-map
+# shader with a CS complex-material env mask, metal 0.8 on Ore_Steel; the hammer on ShinyDull as Link's tool); masks,
+# clutter and the shield-slot curios keep the old look. OOTR_RELICS_OUT=<dir> builds somewhere else (previews).
+import os  # noqa: E402
+LOOK = os.environ.get("OOTR_RELICS_LOOK", "cloth")
+if os.environ.get("OOTR_RELICS_OUT"):
+    OUT = Path(os.environ["OOTR_RELICS_OUT"])
+RELICS_CUBEMAP = "textures\\cubemaps\\Ore_Steel_e.dds"
+# painted / leather parts reflect less than the tools' 0.65 (it washed the Hylian Shield's blue out in the preview, as it
+# had Link's leather: user, 2026-12-01 "the leather ... is loosing its color"); metal as the tools
+RELICS_ENV_DIELECTRIC = 0.3
+if LOOK == "hard":
+    EI.ENV_HARD = RELICS_ENV_DIELECTRIC
+    # the shields' metal "a bit too intense" at 0.8 (user, 2026-12-01); the Master Swords' coloured parts (guard, grip,
+    # gem) "a little dark": metalness capped there, the grey blade keeps the tools' steel
+    for _k in ("shield_deku", "shield_hylian", "shield_hylian_dark", "shield_mirror", "shield_mirror_original-mirror-shield",
+               "shield_mirror_original_mirror_shield"):
+        EI.METAL_MAX_BY[_k] = 0.5
+    for _k in ("sword_master", "sword_master_dark"):
+        EI.METAL_LIMIT[_k] = dict(metal=0.3)
+
+
+def mirror_hard_mask(m: dict, tex: dict) -> str:
+    """The Mirror Shield with look "hard": one env mask for plate and frame, a Community Shaders complex material - the
+    plate (and studs: the mirror mask) a mirror as before (R mask, G 1 - MIRROR_ENV roughness, B 0), the rest the hard
+    look (its R, its glossiness scaled to the shape's 300, its metalness tinting reflections). Vanilla reads R only."""
+    from PIL import Image as _I
+    pm = np.asarray(_I.open(EI.TEX_DIR / m["env_mask"]).convert("L"), np.float32) / 255
+    hm = np.asarray(_I.open(EI.TEX_DIR / tex["env_mask"]).convert("RGBA"), np.float32) / 255
+    h, w = hm.shape[:2]
+    pm = np.asarray(_I.fromarray((pm * 255).astype(np.uint8)).resize((w, h), _I.LANCZOS), np.float32) / 255
+    on = np.clip((pm - 0.15) / 0.2, 0, 1)                         # the mirrored part
+    r = np.maximum(pm, hm[..., 0])
+    gs = hm[..., 1] * tex["gloss"] / MIRROR_ENV["gloss"]
+    gch = on * (1.0 - MIRROR_ENV["roughness"]) + (1 - on) * np.clip(gs, 8 / 255, 1)
+    b = hm[..., 2] * (1 - on)
+    name = f"{m['key']}_em_hard.dds"
+    EI.save_dds(np.dstack([r, gch, b, np.zeros_like(r)]), EI.TEX_DIR / name, alpha=True)
+    return name
+
+
+def look_for(path: Path) -> str:
+    """LOOK for weapons and shields (by their Relics of Hyrule path), "cloth" for everything else."""
+    rel = path.as_posix().split("/meshes/", 1)[-1]
+    if rel.startswith("Weapons/") or (rel.startswith("Armor/") and "shield" in rel.lower()):
+        return LOOK
+    return "cloth"
+
+
+def hard_shader(sh, q, tex, m, mode) -> bool:
+    """look "hard" on a lighting shape (call before save_shader_attributes; textures set by hard_textures)."""
+    if mode not in ("opaque", "cutout") or "env_mask" not in tex:
+        return False
+    q.Shader_Type = 1
+    q.Shader_Flags_1 |= SF1_ENVIRONMENT_MAPPING
+    q.Glossiness = tex["gloss"]
+    q.Spec_Str = 1.0
+    q.Env_Map_Scale = 1.0
+    return True
+
+
+def hard_textures(sh, tex, m) -> None:
+    sh.set_texture("EnvMap", EI.CUBEMAPS.get(m["key"], RELICS_CUBEMAP))
+    sh.set_texture("EnvMask", TEX_PREFIX + tex["env_mask"])
 TEX_PREFIX = "textures\\oot\\relics\\"
 UNITS = EI.UNITS
 HAVOK = 69.99124  # Skyrim SE: NIF units per Havok unit
+SF1_ENVIRONMENT_MAPPING = 0x80
 CFG = ROOT / "ootr_paths.json"
 
 # remake models (romfs Model/<file>.bfres.zs, Switch Toolbox model name)
@@ -88,6 +156,7 @@ MODELS = {
     "shield_deku": "Weapon_Shield_Deku.Weapon_Shield_Deku",
     "shield_hylian": "Weapon_Shield_Hylian.Weapon_Shield_Hylian",
     "shield_hylian_dark": "Weapon_Shield_Hylian_Dark.Weapon_Shield_Hylian_Dark",
+    "shield_mirror": "Weapon_Shield_Mirror.Weapon_Shield_Mirror",
     "mask_keaton": "Armor_Child_Mask_Keaton.Armor_Child_Mask_Keaton",
     "mask_truth": "Armor_Child_Mask_Truth.Armor_Child_Mask_Truth",
     "mask_zora": "Armor_Child_Mask_Zora.Armor_Child_Mask_Zora",
@@ -151,8 +220,15 @@ RELICS = [
          files=["Armor\\hylian\\HylianShield.nif", "Armor\\hylian\\Bigger\\OoT\\HylianShield.nif"]),
     dict(model="shield_hylian_dark", kind="shield",
          files=["Armor\\hylian\\Dark shield\\DarkShieldAwake.nif", "Armor\\hylian\\Bigger\\Dark shield\\DarkShieldAwake.nif"]),
-    # the Mirror Shield of the Desert stays Relics of Hyrule's own OotMShield.nif / OotMShield2.nif (user, 2026-11-29: "can
-    # you use the mirror shield mesh in my mods folder, it has the og oot logo on in instead of the new one")
+    # the Mirror Shield of the Desert: the remake's model in the OoT mod "original-mirror-shield"'s textures (the N64
+    # moon and star on the plate; user, 2026-11-30: "work on porting the mirror shield from OOT, use the one from the
+    # mods folder in the OOT game folder, for now this mirror shield will replace the relics of hyrule one"); its Gerudo
+    # variant gets the remake's own textures (the remake's plate carries a Gerudo emblem too). Both mirror plates reflect
+    # (env map, see MIRROR_ENV). Without that OoT mod, OotMShield.nif falls back to Relics of Hyrule's own mesh, polished
+    # (shiny_mirror below).
+    dict(model="shield_mirror", kind="shield", tex_mod="original-mirror-shield", mirror=True,
+         files=["Armor\\OotmShield\\OotMShield.nif"]),
+    dict(model="shield_mirror", kind="shield", mirror=True, files=["Armor\\OotmShield\\OotMShield2.nif"]),
     dict(model="lens", kind="misc", files=["clutter\\triforce\\LensofTruthShield.nif", "clutter\\triforce\\LensofTruth.nif"]),
     dict(model="agony", kind="misc", files=["clutter\\Skulltula\\StoneofAgonyShield.nif", "clutter\\Skulltula\\StoneofAgony.nif"]),
     dict(model="mask_keaton", kind="mask", files=[MM + "keaton\\Clean\\keaton.nif", MM + "keaton\\Clean\\keatonargonian.nif",
@@ -248,8 +324,115 @@ def read_original(path: Path) -> dict:
 
 # ---------------------------------------------------------------- placing the remake's model
 
-def model_parts(key: str, parts=None, side=None) -> tuple[list, dict]:
+def oot_mod_dir(mod: str) -> Path | None:
+    """<OoT game>/mods/<mod> (ootr_paths.json "game"), or None when it isn't there."""
+    cfg = json.loads(CFG.read_text(encoding="utf-8")) if CFG.exists() else {}
+    p = Path(cfg.get("game", "")) / "mods" / mod
+    return p if (p / "romfs" / "Tex").is_dir() else None
+
+
+def with_mod_textures(m: dict, mod: str) -> dict:
+    """The model with an OoT texture mod's maps: the mod's romfs Tex/*.bntx.zs that the model's export has a PNG for
+    are unpacked and dumped to PNG (tools/bfres2dae/bntxdump.ps1), over a copy of the model's PNGs in
+    work/relics_mods/<mod>/<model>. Its DDS get their own names (key + "_" + mod)."""
+    src = oot_mod_dir(mod)
+    if src is None:
+        raise SystemExit(f"OoT mod {mod} not found")
+    work = ROOT / "work" / "relics_mods" / mod
+    dst = work / m["dir"].name
+    dst.mkdir(parents=True, exist_ok=True)
+    for f in m["dir"].glob("*.png"):
+        shutil.copy2(f, dst / f.name)
+    import subprocess
+    import zstandard as zstd
+    zd = zstd.ZstdDecompressor(dict_data=EI._dict())
+    for f in sorted((src / "romfs" / "Tex").glob("*.bntx.zs")):
+        name = f.name[:-len(".bntx.zs")]
+        if not (m["dir"] / f"{name}.png").exists():
+            continue   # not one of this model's maps (the mod's light projection, its menu icon)
+        bntx = work / "bntx" / f"{name}.bntx"
+        bntx.parent.mkdir(parents=True, exist_ok=True)
+        bntx.write_bytes(zd.decompress(f.read_bytes(), max_output_size=64 << 20))
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                            str(ROOT / "tools" / "bfres2dae" / "bntxdump.ps1"), str(bntx), str(dst)],
+                           capture_output=True, text=True)
+        if r.returncode != 0 or "exported 1" not in r.stdout:
+            raise SystemExit(f"bntxdump {name}: {r.stdout[-500:]} {r.stderr[-500:]}")
+        print(f"  {mod}: {name}")
+    return dict(m, dir=dst, key=f"{m['key']}_{mod.replace('-', '_')}")
+
+
+# Mirror plates reflect (user, 2026-11-29, of Relics of Hyrule's: "the metal part in the center should be shinier"; then,
+# 2026-11-30, of the first build with Skyrim's chrome cubemap: "the mirror part of the shield looks like plastic"):
+# Skyrim's environment-map shader on the whole model, masked by the remake's own metalness x smoothness (the plate ~0.96
+# metal, roughness ~0.23; the red frame and the leather grip ~0, so they stay matte). The cubemap is a Community Shaders
+# Dynamic Cubemaps one (write_dyncube): a 1x1 cube whose +Y face is black makes CS reflect the live scene there, its +X
+# face giving the reflectance (F0, Skyrim gamma) and, in alpha, the roughness - a real mirror instead of a painted,
+# blurry chrome picture with a soft white highlight on a tinted plate (the plastic look). Without Community Shaders'
+# Dynamic Cubemaps that cube reflects nothing (black): set cubemap back to textures\cubemaps\chrome_e.dds then.
+MIRROR_ENV = dict(cubemap=TEX_PREFIX + "mirror_dyncube_e.dds", scale=1.0, gloss=300.0, spec=1.0,
+                  f0=(0.93, 0.95, 0.98), roughness=0.06)   # silver, linear; nearly polished
+
+
+def write_dyncube() -> None:
+    """The 1x1 Dynamic Cubemaps cube (uncompressed BGRA DDS, faces +X -X +Y -Y +Z -Z): +X = (F0 in Skyrim gamma,
+    roughness), the rest black (CS tests +Y == 0 to know the cube is a dynamic one)."""
+    import struct
+    gam = [round(255 * c ** (1 / 2.2)) for c in MIRROR_ENV["f0"]]
+    px = bytes([gam[2], gam[1], gam[0], round(255 * MIRROR_ENV["roughness"])])   # B G R A
+    black = bytes([0, 0, 0, 255])
+    hdr = struct.pack("<4sIIIIIII44x", b"DDS ", 124, 0x100F, 1, 1, 4, 0, 1)
+    pf = struct.pack("<IIIIIIII", 32, 0x41, 0, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)
+    caps = struct.pack("<IIII4x", 0x1008, 0xFE00, 0, 0)
+    EI.TEX_DIR.mkdir(parents=True, exist_ok=True)
+    (EI.TEX_DIR / "mirror_dyncube_e.dds").write_bytes(hdr + pf + caps + px + black * 5)
+
+
+# the colour map's metal parts x (1 - this x metalness), and their colour taken out by as much: the remake's plate albedo
+# is a pastel lilac / sky blue (its painted reflection), which read as coloured plastic under the reflection
+MIRROR_DARKEN = 0.9
+
+
+def mirror_colour(m: dict) -> dict:
+    """The remake's metal plate keeps its colour in the albedo and its darkness in the reflections it renders (PBR);
+    Skyrim shows that albedo as diffuse - a pale pastel panel. So metal is darkened in the colour map (over a copy of
+    the model's PNGs in work/relics_mods/_mirror/<key>) and the env map brings the brightness back."""
+    dst = ROOT / "work" / "relics_mods" / "_mirror" / m["key"]
+    dst.mkdir(parents=True, exist_ok=True)
+    for f in m["dir"].glob("*.png"):
+        shutil.copy2(f, dst / f.name)
+    from PIL import Image
+    for alb_f in dst.glob("*_Alb.png"):
+        pre = alb_f.name[:-len("_Alb.png")]
+        if not (dst / f"{pre}_Mtl.png").exists():
+            continue
+        alb = EI._png(dst, f"{pre}_Alb")
+        mtl = EI._png(dst, f"{pre}_Mtl", (alb.shape[1], alb.shape[0]), gray=True)
+        grey = alb[..., :3].mean(-1, keepdims=True)
+        k = (MIRROR_DARKEN * mtl)[..., None]
+        alb[..., :3] = (alb[..., :3] * (1 - k) + grey * k) * (1 - k)
+        Image.fromarray((np.clip(alb, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA").save(alb_f)
+    return dict(m, dir=dst)
+
+
+def mirror_env_mask(m: dict) -> str:
+    """<key>_em.dds: the env mask from the model's Mtl / Rgh maps (any material's: the Mirror Shield has one set)."""
+    mtl_f = next(m["dir"].glob("*_Mtl.png"))
+    pre = mtl_f.name[:-len("_Mtl.png")]
+    mtl = EI._png(m["dir"], f"{pre}_Mtl", gray=True)
+    rgh = EI._png(m["dir"], f"{pre}_Rgh", (mtl.shape[1], mtl.shape[0]), gray=True)
+    mask = mtl * np.clip(1.0 - rgh, 0, 1) ** 0.5
+    mask = np.clip(mask * 1.25, 0, 1)
+    name = f"{m['key']}_em.dds"
+    EI.TEX_DIR.mkdir(parents=True, exist_ok=True)
+    EI.save_dds(np.dstack([mask, mask, mask, np.ones_like(mask)]), EI.TEX_DIR / name, alpha=False)
+    return name
+
+
+def model_parts(key: str, parts=None, side=None, tex_mod=None) -> tuple[list, dict]:
     m = EI.read_model(key)
+    if tex_mod:
+        m = with_mod_textures(m, tex_mod)
     # older exports (e.g. Weapon_Sword_Master, 2026-11-22) list only the maps after the normal map in the DAE although
     # the colour PNG is there: take <prefix>_Alb.png next to the material's normal map
     for mat, files in m["mats"].items():
@@ -419,7 +602,11 @@ def place_weapon(spec: dict, orig: dict) -> tuple[list, list, dict]:
 
 
 def place_shield(spec: dict, orig: dict):
-    parts, m = model_parts(spec["model"])
+    parts, m = model_parts(spec["model"], tex_mod=spec.get("tex_mod"))
+    if spec.get("mirror"):
+        m = mirror_colour(m)
+        m = dict(m, env_mask=mirror_env_mask(m))
+        write_dyncube()
     lo, hi = orig["lo"], orig["hi"]
     ext = hi - lo
     centre = (lo + hi) / 2
@@ -525,7 +712,7 @@ def write_bow(src: Path, out: Path) -> dict:
         pos = (g["pos"] @ R_MODEL.T) * UNITS
         nrm = g["nrm"] @ R_MODEL.T
         mode = EI.material_mode(g["material"], m)
-        tex = EI.material_textures(m, g["material"], mode)
+        tex = EI.material_textures(m, g["material"], mode, look_for(out))
         name = f"bow_{g['part']}"
         props = pynifly.NiShapeBuf()
         props.bufType = PynBufferTypes.BSTriShapeBufType
@@ -538,10 +725,13 @@ def write_bow(src: Path, out: Path) -> dict:
         q = sh.shader.properties
         q.Shader_Flags_1 = (q.Shader_Flags_1 & ~EI.SF1_MODEL_SPACE_NORMALS) | EI.SF1_SPECULAR | EI.SF1_SKINNED
         q.Glossiness = 40.0 if tex["metal"] > 0.25 else 15.0
+        hard = hard_shader(sh, q, tex, m, mode)
         sh.shader.name = name
         sh.save_shader_attributes()
         sh.set_texture("Diffuse", TEX_PREFIX + tex["diffuse"])
         sh.set_texture("Normal", TEX_PREFIX + tex["normal"])
+        if hard:
+            hard_textures(sh, tex, m)
         if mode == "cutout":
             sh.has_alpha_property = True
             sh.alpha_property.properties.flags = feather.alpha_property.properties.flags
@@ -614,7 +804,7 @@ def write(path: Path, orig: dict, shapes: list) -> list:
                 name = f"MasterSword{p['part']}"
             else:
                 mode = EI.material_mode(p["material"], m)
-                tex = EI.material_textures(m, p["material"], mode)
+                tex = EI.material_textures(m, p["material"], mode, look_for(path))
                 name = f"{m['key']}_{p['part']}_{i}"
             props = pynifly.NiShapeBuf()
             props.bufType = PynBufferTypes.BSTriShapeBufType
@@ -629,6 +819,13 @@ def write(path: Path, orig: dict, shapes: list) -> list:
             if skin is not None:
                 q.Shader_Flags_1 |= EI.SF1_SKINNED
             q.Glossiness = 40.0 if tex["metal"] > 0.25 else 15.0
+            if m.get("env_mask") and mode == "opaque":   # a mirror plate (MIRROR_ENV)
+                q.Shader_Type = 1                        # environment map
+                q.Shader_Flags_1 |= SF1_ENVIRONMENT_MAPPING
+                q.Env_Map_Scale = MIRROR_ENV["scale"]
+                q.Glossiness = MIRROR_ENV["gloss"]
+                q.Spec_Str = MIRROR_ENV["spec"]
+            hard = not (m.get("env_mask") and mode == "opaque") and not p.get("glow") and hard_shader(sh, q, tex, m, mode)
             if mode in ("blend", "glow"):
                 q.Shader_Flags_2 = (q.Shader_Flags_2 | EI.SF2_DOUBLE_SIDED) & ~EI.SF2_ZBUFFER_WRITE
             if mode == "glow":
@@ -645,6 +842,14 @@ def write(path: Path, orig: dict, shapes: list) -> list:
             sh.save_shader_attributes()
             sh.set_texture("Diffuse", TEX_PREFIX + tex["diffuse"])
             sh.set_texture("Normal", TEX_PREFIX + tex["normal"])
+            if m.get("env_mask") and mode == "opaque":
+                sh.set_texture("EnvMap", MIRROR_ENV["cubemap"])
+                mask = m["env_mask"]
+                if look_for(path) == "hard" and "env_mask" in tex:   # the frame on the hard look, the plate a mirror
+                    mask = mirror_hard_mask(m, tex)
+                sh.set_texture("EnvMask", TEX_PREFIX + mask)
+            elif hard:
+                hard_textures(sh, tex, m)
             if mode != "opaque":
                 sh.has_alpha_property = True
                 if mode == "cutout":
@@ -741,7 +946,7 @@ def expand(roh: Path, rel: str) -> list[str]:
     return sorted(f"{folder}\\{f.name}" for f in (roh / "meshes" / folder).glob(pat))
 
 
-# The Mirror Shield of the Desert stays Relics of Hyrule's mesh (its original OoT logo), but its mirror plate is polished
+# Fallback without the OoT mod "original-mirror-shield": Relics of Hyrule's own mesh (its original OoT logo), its mirror plate polished
 # (user, 2026-11-29: "i feel like the metal part in the center should be shinier"): a copy of its NIF where the "Face"
 # shape reflects Skyrim's chrome cubemap (was shinyglass) at 1.6x the strength, with a tighter, stronger highlight, a
 # brighter environment mask (the engravings keep their contrast) and a lighter, silvery colour map. Its frame and grip
@@ -807,6 +1012,9 @@ def main() -> None:
     for spec in RELICS:
         files = [f for rel in spec["files"] for f in expand(roh, rel)]
         missing += [rel for rel in spec["files"] if not expand(roh, rel)]
+        if spec.get("tex_mod") and oot_mod_dir(spec["tex_mod"]) is None:
+            print(f"no OoT mod {spec['tex_mod']}: {files} left to the fallback")
+            continue
         for rel in files:
             if a.only and a.only.lower() not in rel.lower():
                 continue
@@ -823,7 +1031,7 @@ def main() -> None:
             print(f"{spec['kind']:6s} {rel}  <- {spec['model']}  {report[rel]['bounds']}")
     if not a.only or "mshield" in a.only.lower() or "mirror" in a.only.lower():
         for rel in MIRROR_SHIELDS:
-            if (roh / "meshes" / rel).exists():
+            if (roh / "meshes" / rel).exists() and rel not in report:   # not replaced by the remake's above
                 report[rel] = shiny_mirror(roh, rel)
                 print(f"shiny  {rel}  (Relics of Hyrule's own mesh, mirror plate polished)")
     (OUT / "report.json").write_text(json.dumps({"written": report, "not_in_relics": missing}, indent=1))

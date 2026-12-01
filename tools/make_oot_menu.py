@@ -140,6 +140,14 @@ LAYOUT = {
     # the stamina wheel (BotW / TotK / Skyward Sword style, 2026-11-29): beside Link on screen
     "hud.wheel": (0.052, 0.15, -0.02, 120, 100, 200),    # diameter, right of Link's head, down, segments,
                                                          # stamina per inner wheel, per outer ring
+    # the Skyward Sword gauge (StaminaWheelStyle=1, 2026-11-30): lower than BotW's - by Link's waist - and, from the
+    # user's in-game shot (2026-12-01), on his right as far out as BotW's ("the same distance as the botw one")
+    "hud.sswheel": (0.06, 0.15, 0.0, 120),              # disc diameter, right of Link's waist (- = left), down,
+                                                         # segments (all shares of the screen height)
+    # enemy health (src/enemy_bars.inl, 2026-11-30)
+    "hud.float": (0.075, 0.042, 0.17, 0.035),            # floating bar: width near, width far, height (x width),
+                                                         # rise over the head (share of the actor's height)
+    "hud.boss": (0.938, 0.03, 0.95, 0.042),              # boss bar, bottom centre: bar centre y, height, width, name px
 }
 
 
@@ -390,6 +398,52 @@ def sprites() -> Atlas:
     mark = over(tint(load("MessageWindowTruthMarkEff_00"), (1, 1, 1), 0.7), load("MessageWindowTruthMark_00"))
     at.add("lens mark", mark.resize((256, 236), Image.LANCZOS))
     at.add("mp glow", load("MpGaugeGlow_00"))
+    # enemy health (src/enemy_bars.inl, 2026-11-30: "oot style enemy healthbars to replace the skyrim ones as well as
+    # zelda style floating health bars"): the remake's segmented magic gauge recoloured red, a grey copy of it the
+    # plugin tints for the lost-health trail, its Navi enemy-info nameplate smear and corner ornament (bosses)
+    mp = arr(load("MpGaugeCenter_00"))
+    red = mp.copy()
+    red[..., 0] = np.clip(mp[..., 1] * 1.15, 0, 1)
+    red[..., 1] = mp[..., 0] * 0.75
+    red[..., 2] = mp[..., 2] * 0.45
+    at.add("enemy fill", half(img(red)))
+    grey = mp.copy()
+    grey[..., :3] = np.clip(mp[..., :3].max(axis=2, keepdims=True) * 1.2, 0, 1)
+    at.add("enemy trail", half(img(grey)))
+    at.add("enemy title", tint(load("EnemyInfoTitleBase"), (0.0, 0.0, 0.0), 0.62))
+    at.add("enemy deco", half(tint(load("EnemyInfoDeco_00"), (0.93, 0.83, 0.55))))
+    # the floating bar over an enemy's head (BotW / TotK): a dark pill with a pale rim, and a white inner pill the
+    # plugin tints red (cut to the health left) - the same size, drawn on top of each other
+    fs, fw, fh = 4, 256, 40
+    yy, xx = np.mgrid[0:fh * fs, 0:fw * fs].astype(np.float32) / fs
+
+    def pill(inset):  # signed distance (px) to a pill inset from the sprite's edge
+        r = fh / 2 - inset
+        qx = np.maximum(np.abs(xx - fw / 2) - (fw / 2 - inset - r), 0)
+        return np.hypot(qx, yy - fh / 2) - r
+
+    outer = pill(1.5)
+    edge = np.clip(0.5 - outer, 0, 1)
+    rim = np.clip(1 - np.abs(outer + 2.2) / 1.6, 0, 1)
+    fb = np.zeros((fh * fs, fw * fs, 4), np.float32)
+    fb[..., :3] = 0.05 + 0.88 * rim[..., None] * np.asarray((1.0, 0.97, 0.88), np.float32)
+    fb[..., 3] = edge * np.maximum(0.82, rim)
+    at.add("float base", half(img(fb), 1 / fs))
+    inner = np.clip(0.5 - pill(5.0), 0, 1)
+    shade = 1.0 - 0.28 * np.clip((yy - fh * 0.3) / (fh * 0.5), 0, 1) + 0.12 * np.clip(1 - yy / (fh * 0.38), 0, 1)
+    ff = np.zeros_like(fb)
+    ff[..., :3] = np.clip(shade, 0, 1)[..., None]
+    ff[..., 3] = inner
+    at.add("float fill", half(img(ff), 1 / fs))
+    # the boss bar (user, 2026-11-30: bosses get "a full oot style healthbar on screen"): the same pill, drawn wide at
+    # the bottom of the screen, with a thick gold rim lit from above (the remake's gold trim) round the dark inside
+    gold = np.asarray((0.96, 0.8, 0.42), np.float32)
+    band = np.clip(1 - np.abs(outer + 2.3) / 2.1, 0, 1)  # ~0.5 .. 4.4 px in from the edge
+    lit = (0.72 + 0.4 * np.clip(1 - yy / (fh * 0.55), 0, 1))[..., None]
+    bb = np.zeros_like(fb)
+    bb[..., :3] = 0.05 * (1 - band[..., None]) + band[..., None] * np.clip(gold * lit, 0, 1)
+    bb[..., 3] = edge * np.maximum(0.86, band)
+    at.add("boss base", half(img(bb), 1 / fs))
     # the Map tab (src/map_ui.inl, 2026-11-30): the remake's map pieces - its cloud wisps round the edges, the compass
     # rose bottom left, the parchment scroll name banner, the marker icons and the facing arrow
     for k, n in enumerate((30, 32, 34)):  # the cloud's shape is in its brightness: white, that as the alpha
@@ -421,6 +475,23 @@ def sprites() -> Atlas:
     at.add("map door", over(tint(load("MapIconDoorSh_01"), (0, 0, 0), 0.6), load("MapIconDoor_01")))
     at.add("map sign", over(tint(load("MapIconSignSh_00"), (0, 0, 0), 0.6), load("MapIconSign_00")))
     at.add("map arrow", over(tint(load("MapIconPlayerSh_00"), (0, 0, 0), 0.6), load("MapIconPlayer_00")))  # facing
+    # 2026-12-01 (user: "the custom map ... functions nothing like an oot or skyrim map, i should also be able to do
+    # stuff like place waypoints"): quest targets as the remake's gold chevrons, the player's waypoint as its archery
+    # target, and the map cursor: a white ring with a soft glow and a centre dot, as the remake's menu cursors
+    at.add("map quest", over(tint(load("MapIconArrowSh_00"), (0, 0, 0), 0.6), load("MapIconArrow_00")))
+    at.add("map pin", over(tint(load("MapIconMiniGameTargetSh_00"), (0, 0, 0), 0.6), load("MapIconMiniGameTarget_00")))
+    cs = 128
+    yy, xx = np.mgrid[0:cs, 0:cs].astype(np.float32)
+    rr = np.hypot(xx - (cs - 1) / 2, yy - (cs - 1) / 2) / (cs / 2)
+    ring = np.clip(1 - np.abs(rr - 0.62) / 0.07, 0, 1)
+    glow = np.clip(1 - np.abs(rr - 0.62) / 0.3, 0, 1) ** 2 * 0.45
+    dot = np.clip((0.1 - rr) / 0.03, 0, 1)
+    cur = np.ones((cs, cs, 4), np.float32)
+    cur[..., 3] = np.clip(np.maximum(np.maximum(ring, glow), dot), 0, 1)
+    edge = np.clip(1 - np.abs(rr - 0.62) / 0.11, 0, 1) - ring  # a thin dark rim so it reads on the pale parchment
+    cur[..., :3] = (1 - 0.75 * np.clip(edge, 0, 1))[..., None]
+    cur[..., 3] = np.maximum(cur[..., 3], np.clip(edge, 0, 1) * 0.8)
+    at.add("map cursor", img(cur))
     at.add("page on", load("SortPage_On"))
     at.add("page off", load("SortPage_Off"))
     # the d-pad mark between the side icons: four dots round a centre, as the remake's control glyph
@@ -473,6 +544,8 @@ def sprites() -> Atlas:
     at.add("dpad glow", img(blob))  # a soft round glow behind a lit d-pad arm
     for k, im2 in wheel_sprites().items():
         at.add(k, im2)
+    for k, im2 in sswheel_sprites().items():  # the Skyward Sword style (StaminaWheelStyle=1)
+        at.add(k, im2)
     # count digits: the remake's NinDev-NumberDeco, white with a dark rim (tinted green when full)
     f = font("NinDev-NumberDeco", 96)
     for ch in "0123456789/,":
@@ -518,6 +591,99 @@ def wheel_sprites(size: int = 320) -> dict[str, Image.Image]:
     return out
 
 
+SSWHEEL_RMAX = 1.46  # the Skyward Sword gauge's canvas half-width, in disc radii (rim + the pointer tab)
+SSWHEEL_TAB = 38.0   # the pointer tab's angle, degrees clockwise from 12 o'clock
+SSWHEEL_SLICES = 8   # the lime's slices
+
+
+def sswheel_sprites(size: int = 320) -> dict[str, Image.Image]:
+    """The Skyward Sword stamina gauge, drawn from the user's reference shots (2026-11-30): a filled lime-slice disc
+    (not a ring) that empties like a pie - rounded citrus slices parted by slightly darker green dividers, a darker
+    rind at the edge - in a thick gold rim lit from the top left, with a little pointer tab at about 1 o'clock.
+    Sprites (one centred square each, so they all turn about one centre): the lime face (greyscale, the plugin tints
+    it lime / red), one dark 3-degree wedge at 12 o'clock the plugin turns and repeats over the used-up part of the
+    disc, and the frame (rim, tab, gloss) over it all."""
+    ss = 2
+    n = size * ss
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = (n - 1) / 2
+    R = SSWHEEL_RMAX
+    dx, dy = (xx - c) / (n / 2) * R, (yy - c) / (n / 2) * R  # disc radii, y down
+    r = np.hypot(dx, dy)
+    ang = np.degrees(np.arctan2(dx, -dy)) % 360  # 0 at 12 o'clock, clockwise
+    px = R / (n / 2)
+
+    def inside(d):  # soft coverage of a signed distance (negative inside), in disc radii
+        return np.clip(0.5 - d / px, 0, 1)
+
+    def smin(a, b, k):  # rounded union of two distances
+        h = np.clip(0.5 + 0.5 * (b - a) / k, 0, 1)
+        return b * (1 - h) + a * h - k * h * (1 - h)
+
+    out = {}
+    disc = inside(r - 1.0)
+    # the slices: membranes on the slice lines (one at 12 o'clock, where the gauge starts), wider toward the heart
+    step = 360 / SSWHEEL_SLICES
+    off = np.radians(np.abs((ang + step / 2) % step - step / 2))  # angle to the nearest slice line
+    to_line = r * np.sin(off)
+    gap = 0.022 + 0.016 * np.clip(1 - r, 0, 1)
+    # how far inside a slice (>0): off the membranes, out of the heart, inside the rind; the corners rounded
+    sl = smin(smin(to_line - gap, r - 0.15, 0.045), 0.9 - r, 0.045)
+    slice_cov = np.clip(sl / px + 0.5, 0, 1)
+    depth = np.clip(sl / 0.07, 0, 1)  # 0 at a slice's edge .. 1 well inside
+    juice = 0.86 + 0.14 * depth - 0.06 * np.clip((r - 0.5) / 0.4, 0, 1)
+    rind = np.clip((r - 0.93) / 0.03, 0, 1)
+    # the dividers and the heart: a slightly darker green, not white (user, 2026-11-30: "they should be a slightly
+    # darker shade of green like in skyward sword")
+    face_v = juice * slice_cov + 0.66 * (1 - slice_cov)
+    face_v = face_v * (1 - rind) + 0.55 * rind
+    face = np.zeros((n, n, 4), np.float32)
+    face[..., :3] = face_v[..., None]
+    face[..., 3] = disc
+    out["sswheel face"] = half(img(face), 1 / ss)
+    # the used-up part: a dark wedge, a little past half a segment each side (neighbours overlap, no seams)
+    half_seg = 360 / WHEEL_SEGMENTS / 2 + 1.0
+    sa = np.degrees(np.arctan2(dx, -dy))
+    wedge = np.clip((half_seg - np.abs(sa)) / np.degrees(px / 0.6) + 0.5, 0, 1)
+    # near the centre the wedges narrow to nothing: a minimum width there, or the heart shows through as a halo
+    wedge = np.maximum(wedge, inside(np.abs(dx) - 0.03) * inside(dy - 0.03))
+    shade = 0.75 + 0.25 * np.clip(r, 0, 1)  # a touch lighter out toward the rim: a hollow, not a hole
+    empty = np.zeros_like(face)
+    empty[..., :3] = (np.asarray((0.035, 0.07, 0.03), np.float32) * shade[..., None] / 0.75)
+    empty[..., 3] = inside(r - 1.005) * wedge
+    out["sswheel empty"] = half(img(empty), 1 / ss)
+    # the frame: the gold rim (1.0 .. 1.17) and the pointer tab, a dark brown outline round both, lit from the top left
+    th = np.radians(SSWHEEL_TAB)
+    ux, uy = np.sin(th), -np.cos(th)  # the tab's outward axis
+    along = dx * ux + dy * uy          # out along it
+    side = np.abs(-dx * uy + dy * ux)  # across it
+    tab_len, tab_base = 1.40, 0.2      # apex radius, half-width where it leaves the rim
+    tab_d = np.maximum(side - tab_base * np.clip((tab_len - along) / (tab_len - 1.0), 0, 1), along - tab_len)
+    tab_d = np.maximum(tab_d, 0.98 - along)  # starts at the rim
+    ring_d = np.maximum(r - 1.17, 1.0 - r)
+    gold_d = np.minimum(ring_d, tab_d)
+    gold_cov = inside(gold_d)
+    edge_cov = inside(gold_d - 0.035)  # the outline: the gold shape grown a little
+    light = np.clip((-dx - dy) / np.maximum(r, 1e-3) * 0.7071, -1, 1)  # facing the top left
+    bevel = np.clip(1 - np.abs(r - 1.085) / 0.085, 0, 1)  # round across the rim: brightest mid-band
+    g = np.asarray((0.95, 0.78, 0.38), np.float32)
+    gl = (0.62 + 0.28 * bevel + 0.22 * light)[..., None]
+    col = np.clip(g * gl + 0.18 * (bevel * np.clip(light, 0, 1))[..., None], 0, 1)
+    brown = np.asarray((0.28, 0.16, 0.05), np.float32)
+    fr = np.zeros((n, n, 4), np.float32)
+    fr[..., :3] = brown * (1 - gold_cov[..., None]) + col * gold_cov[..., None]
+    fr[..., 3] = np.maximum(edge_cov, gold_cov)
+    # gloss: a soft white sheen over the top left of the disc
+    gloss = np.clip(1 - np.hypot((dx + 0.18) * 0.9, (dy + 0.18) * 1.1) / 0.85, 0, 1) ** 1.5
+    gloss *= inside(r - 0.97) * 0.2
+    a0 = fr[..., 3]
+    a = a0 + gloss * (1 - a0)
+    fr[..., :3] = (fr[..., :3] * a0[..., None] + (gloss * (1 - a0))[..., None]) / np.maximum(a, 1e-4)[..., None]
+    fr[..., 3] = a
+    out["sswheel frame"] = half(img(fr), 1 / ss)
+    return out
+
+
 def magic_icon(key: str, size: int) -> Image.Image:
     """The Thu'um page's icons, drawn: a shout = waves out of a mouth line, a power = a radiant star (no remake art)."""
     import math
@@ -553,6 +719,10 @@ def icon_names() -> list[str]:
     names += ["Weapon_Sword_Kokiri", "Weapon_Sword_Master"]
     # the Equipment tab's tunics (src/menu_ui.inl DrawEquipment; 2026-11-29)
     names += [n for n in ("Armor_Adult_Normal", "Armor_Adult_Goron", "Armor_Adult_Zora") if (ICONS / f"{n}.png").exists()]
+    # the Equipment tab's d-pad up row and the HUD's d-pad up: the Lens and the remake's masks (2026-12-01, src/masks.inl)
+    names += [n for n in ["Armor_GlassTruth"] + [f"Armor_Child_Mask_{k}" for k in (
+        "Keaton", "Skull", "Spooky", "Bunny", "Goron", "Zora", "Gerudo", "Truth", "Amiibo0", "Amiibo1")]
+        if (ICONS / f"{n}.png").exists()]
     names += [f"{n}_PouchIcon" for n in names if (ICONS / f"{n}_PouchIcon.png").exists()]  # the menu's own poses
     return list(dict.fromkeys(names))
 
@@ -832,6 +1002,19 @@ def preview(sheet: Image.Image, rects: dict, iconsheet: Image.Image, irects: dic
             rot = tint(sg, green, mul=True).resize((int(canvas), int(canvas)), Image.LANCZOS).rotate(-360 * (i + 0.5) / segs,
                                                                                                      Image.BICUBIC)
             hd_.alpha_composite(rot, (int(wcx - canvas / 2), int(wcy - canvas / 2)))
+    # the Skyward Sword gauge (StaminaWheelStyle=1): 30% left, by a second stand-in's waist, drained from the right
+    lx2 = W * 0.3
+    ImageDraw.Draw(hd_).rounded_rectangle([lx2 - 40, ly - 150, lx2 + 40, ly + 150], radius=30, fill=(60, 110, 60, 255))
+    sd, sox, soy, ssegs = L["hud.sswheel"]
+    scv = sd * H * SSWHEEL_RMAX
+    scx, scy = lx2 + sox * H, ly + soy * H  # the stand-in's middle is its waist
+    sz = (int(scv), int(scv))
+    hd_.alpha_composite(tint(spr("sswheel face"), (0.6, 0.92, 0.2), mul=True).resize(sz, Image.LANCZOS),
+                        (int(scx - scv / 2), int(scy - scv / 2)))
+    emp = spr("sswheel empty").resize(sz, Image.LANCZOS)
+    for i in range(int(ssegs * 0.7)):
+        hd_.alpha_composite(emp.rotate(-360 * (i + 0.5) / ssegs, Image.BICUBIC), (int(scx - scv / 2), int(scy - scv / 2)))
+    hd_.alpha_composite(spr("sswheel frame").resize(sz, Image.LANCZOS), (int(scx - scv / 2), int(scy - scv / 2)))
     hd_.convert("RGB").save(PREVIEW / "hud_preview.png")
     print(f"previews -> {PREVIEW}")
 

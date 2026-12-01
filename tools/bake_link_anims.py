@@ -64,6 +64,46 @@ SRC_HOOKMOVE = ROOT / "work" / "link_hookmove_anims.json"
 # (src/animated_interactions.inl). Sampled with
 #     AnimSample.exe extracted work\link_door_anims.json "^(DoorPushOpen[LR]_(0|45)cm_F_Ang0_Foot[LR]|Demo_Front_OpenTreasureBox_Adult)$" Model\Player_Adult_01_Animation.anim.bfres Model\Player_Adult_Demo_Animation.anim.bfres
 SRC_DOOR = ROOT / "work" / "link_door_anims.json"
+# Hit reactions (2026-11-30, user: "add hit reacts for link like in oot, the reaction should be different based on the
+# type of damage"; src/hit_react.inl): the remake's damage set from Player_Adult_01_Animation - the small / medium
+# knockbacks from each side, the launches and the get-ups of the knockdown, burning, the electric shock, the hard
+# landing, hit while swimming. Sampled with
+#     AnimSample.exe extracted work\link_damage_anims.json "^(Damage_(S|M)_(F|B|L|R)|Damage_L_(F|B)_Random_A|Damage_L_(L|R)|Damage_Down_(F|B|L|R)_StandUp|Damage_Down_Half_StandUp|Damage_Electric(_St)?|Damage_Burning|Damage_Land(_Stand)?|Damage_Swim|Damage_Though|Damage_Press|Knockback(_B)?)$" Model\Player_Adult_01_Animation.anim.bfres Model\Player_Adult_02_Animation.anim.bfres
+SRC_DAMAGE = ROOT / "work" / "link_damage_anims.json"
+# Young Link's own damage set (2026-12-01, "add the react for when link gets hit underwater, and any other relevant hit
+# reacts"): written as "Child_<name>" with his own offsets (his launch lifts Root 0.60 m, not 0.92). Sampled with
+#     AnimSample.exe extracted work\link_child_damage_anims.json "^(Damage_(S|M)_(F|B|L|R)|Damage_L_(F|B)_Random_A|Damage_L_(L|R)|Damage_Down_(F|B|L|R)_StandUp|Damage_Down_Half_StandUp|Damage_Electric(_St)?|Damage_Burning|Damage_Land(_Stand)?|Damage_Swim|Damage_Underwater|Damage_Though|Guard_Hit(_L|_R)?|Guard_Crouch_Hit_(F|B|L|R))$" Model\Player_Child_01_Animation.anim.bfres Model\Player_Child_02_Animation.anim.bfres
+# (the adult set was re-sampled with Damage_Underwater|Guard_Hit(_L|_R)? added to its pattern the same day)
+SRC_CHILD_DAMAGE = ROOT / "work" / "link_child_damage_anims.json"
+# Deaths (2026-12-01, "add deaths but make sure they work properly in skyrim"; src/hit_react.inl): the remake's own
+# for both ages, from Player_Adult_01 / Player_Child_01_Animation. Sampled with
+#     AnimSample.exe extracted work\link_death_anims.json "^(Die_(L|R|Air|Land|Swim|Underwater|Heavy_Underwater|Lava|Run_FootL|Run_FootR))$" Model\Player_Adult_01_Animation.anim.bfres
+#     AnimSample.exe extracted work\link_child_death_anims.json "^(Die_(L|R|Air|Land|Swim|Underwater|Lava|Run_FootL|Run_FootR))$" Model\Player_Child_01_Animation.anim.bfres
+# Not baked: Die_Lava (sinks 3.5 m through the floor), Die_Swim (its root rises 0.91 m: no fit with Skyrim's water).
+# The bonk (2026-12-01, "the roll into wall isnt working"): Wall_Hit - knocked onto his backside, dazed, up again
+# (1.8 s) - from Player_Adult_04 / Player_Child_04_Animation, sampled with the pattern "^(Wall_Hit|Wall_Hit_Sword_Shield)$"
+# into work\link_wallhit_anims.json / work\link_child_wallhit_anims.json.
+SRC_WALLHIT = ROOT / "work" / "link_wallhit_anims.json"
+SRC_CHILD_WALLHIT = ROOT / "work" / "link_child_wallhit_anims.json"
+SRC_DEATH = ROOT / "work" / "link_death_anims.json"
+SRC_CHILD_DEATH = ROOT / "work" / "link_child_death_anims.json"
+DEATH_CLIPS = ["Die_L", "Die_R", "Die_Air", "Die_Land", "Die_Underwater", "Die_Run_FootL", "Die_Run_FootR"]
+DAMAGE_CLIPS = [*[f"Damage_{k}_{s}" for k in ("S", "M") for s in ("F", "B", "L", "R")],
+                "Damage_L_F_Random_A", "Damage_L_B_Random_A", "Damage_L_L", "Damage_L_R",
+                *[f"Damage_Down_{s}_StandUp" for s in ("F", "B", "L", "R")], "Damage_Down_Half_StandUp",
+                "Damage_Though", "Damage_Burning", "Damage_Electric_St", "Damage_Electric", "Damage_Land", "Damage_Land_Stand",
+                "Damage_Swim", "Damage_Underwater", "Guard_Hit"]
+# Lifting and throwing (2026-12-01, user: "pickup and throw objects from oot when holding the interact button ... link
+# holds it over his head and then he can throw it"; src/lift_throw.inl): the remake's pot (Pod), box and rock sets -
+# reaching down (Lift_Ready_*), lifting overhead (Lift_Up_*), carrying standing / running (Pose_*, Pose_*_Run), the throw
+# (Lift_Throw_*) and setting it down (Lift_Put_Box / Lift_Put_Stand_Box). Sampled with
+#     AnimSample.exe extracted work\link_lift_anims.json "^(Lift_(Ready|Up|Throw)_(Pod|Box|Rock)|Lift_Put_(Stand_)?Box|Pose_(Pod|Box|Rock)(_Run)?)$" Model\Player_Adult_02_Animation.anim.bfres Model\Player_Adult_03_Animation.anim.bfres
+# and the same pattern from Player_Child_02 / 03 into work\link_child_lift_anims.json (merged into the child clips).
+SRC_LIFT = ROOT / "work" / "link_lift_anims.json"
+SRC_CHILD_LIFT = ROOT / "work" / "link_child_lift_anims.json"
+LIFT_CLIPS = [f"Lift_{s}_{k}" for s in ("Ready", "Up", "Throw") for k in ("Pod", "Box", "Rock")]
+LIFT_CLIPS += ["Lift_Put_Box", "Lift_Put_Stand_Box"]
+LIFT_CLIPS += [f"Pose_{k}{r}" for k in ("Pod", "Box", "Rock") for r in ("", "_Run")]
 SKEL = ROOT / "work" / "oot_skeleton.json"
 # Child Link's own clips (2026-11-28: "child link cannot raise shield" - his crouch behind the shield), sampled from
 # Player_Child_0*_Animation.anim.bfres the same way: written as "Child_<name>", bones he has no track for at the child
@@ -94,7 +134,9 @@ CHILD_CLIPS = ["Guard_Crouch", "Boomerang_Charge_ShieldGuard",
                "Demo_Get_Child", "Demo_Get_Child_Loop",
                # his standing legs under the boomerang / slingshot aim (2026-11-29: "young link is doing a crouch before he
                # throws his boomerang or shoots his slingshot"; frame 0 only, from Player_Child_04_Animation.anim.bfres)
-               "Wait"]
+               "Wait",
+               # lifting and throwing (SRC_CHILD_LIFT, 2026-12-01)
+               *LIFT_CLIPS]
 OUT = ROOT / "mod" / "SKSE" / "Plugins" / "OoTBridgeLinkAnims.bin"
 FPS = 30.0
 CLIPS = ["Stair_HandClimb_90cm", "Stair_HandClimb_90cm_Sword", "Stair_HandClimb_140cm", "Stair_HandClimb_140cm_Sword",
@@ -126,7 +168,16 @@ CLIPS = ["Stair_HandClimb_90cm", "Stair_HandClimb_90cm_Sword", "Stair_HandClimb_
          "Wall_Climb_Jump_U_FootL", "Wall_Climb_Jump_U_FootR", "Wall_Climb_Jump_L", "Wall_Climb_Jump_R",
          "Wall_Climb_Jump_UL", "Wall_Climb_Jump_UR",
          # doors and chests (SRC_DOOR)
-         "DoorPushOpenL_0cm_F_Ang0_FootL", "DoorPushOpenL_45cm_F_Ang0_FootL", "Demo_Front_OpenTreasureBox_Adult"]
+         "DoorPushOpenL_0cm_F_Ang0_FootL", "DoorPushOpenL_45cm_F_Ang0_FootL", "Demo_Front_OpenTreasureBox_Adult",
+         # hit reactions (SRC_DAMAGE, DAMAGE_CLIPS); the suffix is the side the hit comes from, each launch lands in
+         # the get-up of the same letter; Knockback: a blocked power attack shoves him back behind the shield
+         *DAMAGE_CLIPS, "Knockback",
+         # deaths (SRC_DEATH); Die_Heavy_Underwater: on the bottom in the Iron Boots (adult only)
+         *DEATH_CLIPS, "Die_Heavy_Underwater",
+         # rolling into a wall (SRC_WALLHIT)
+         "Wall_Hit",
+         # lifting and throwing (SRC_LIFT)
+         *LIFT_CLIPS]
 
 
 def euler_xyz(rx: float, ry: float, rz: float) -> np.ndarray:
@@ -159,14 +210,29 @@ def mat_to_quat(R: np.ndarray) -> np.ndarray:
 
 def main() -> None:
     data = json.loads(SRC.read_text())
-    for extra in (SRC_SWIM, SRC_HOOK, SRC_AIR, SRC_FACE, SRC_GET, SRC_HAMMER, SRC_LSWORD, SRC_HOOKMOVE, SRC_DOOR):
+    for extra in (SRC_SWIM, SRC_HOOK, SRC_AIR, SRC_FACE, SRC_GET, SRC_HAMMER, SRC_LSWORD, SRC_HOOKMOVE, SRC_DOOR, SRC_DAMAGE, SRC_DEATH, SRC_WALLHIT, SRC_LIFT):
         if extra.exists():
             data.update(json.loads(extra.read_text()))
     clips = list(CLIPS)
     if SRC_CHILD.exists():
         child_data = json.loads(SRC_CHILD.read_text())
+        if SRC_CHILD_LIFT.exists():
+            child_data.update(json.loads(SRC_CHILD_LIFT.read_text()))
         for c in CHILD_CLIPS:
             data["Child_" + c] = child_data[c]
+            clips.append("Child_" + c)
+    if SRC_CHILD_DAMAGE.exists():  # young Link's own damage set (src/hit_react.inl prefers it on him)
+        child_damage = json.loads(SRC_CHILD_DAMAGE.read_text())
+        for c in DAMAGE_CLIPS:
+            data["Child_" + c] = child_damage[c]
+            clips.append("Child_" + c)
+    if SRC_CHILD_WALLHIT.exists():  # young Link's own bonk
+        data["Child_Wall_Hit"] = json.loads(SRC_CHILD_WALLHIT.read_text())["Wall_Hit"]
+        clips.append("Child_Wall_Hit")
+    if SRC_CHILD_DEATH.exists():  # young Link's own deaths
+        child_death = json.loads(SRC_CHILD_DEATH.read_text())
+        for c in DEATH_CLIPS:
+            data["Child_" + c] = child_death[c]
             clips.append("Child_" + c)
     skel_names = {j["name"] for j in json.loads(SKEL.read_text())} | {j["name"] for j in json.loads(SKEL_CHILD.read_text())}
     bones = sorted({k.split("|")[0] for c in clips for k in data[c]["bones"]})

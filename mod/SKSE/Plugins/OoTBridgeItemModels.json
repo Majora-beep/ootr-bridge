@@ -202,6 +202,32 @@
     "notes": "Bombchu. Lifted like the bomb (HandIK Player_Delay_Lift_Bombchu LocatorRootBone Weapon_R); ForAdult hand points (+-0.175, -0.167, 0.092) from Skl_Root. NIF origin = midpoint of those hand points; nose +Z, up +Y. LiftPosOffset (0, 0.016, -0.066). Place at the hands' midpoint, upright, nose along Link's facing."
    }
   ],
+  "glasstruth_adult": [
+   {
+    "nif": "oot\\items\\glasstruth_adult.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.108,
+     0.172,
+     0.218
+    ],
+    "notes": "Lens of Truth (adult), worn while OoT's Lens is on (PlayerStatus.IsActiveGlassTruth). Rigid piece of the skinned Armor_Adult_GlassTruth, vertices moved into joint Head_2's bind frame."
+   }
+  ],
+  "glasstruth_child": [
+   {
+    "nif": "oot\\items\\glasstruth_child.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.106,
+     0.161,
+     0.218
+    ],
+    "notes": "Lens of Truth (child), as the adult's: Armor_Child_GlassTruth on Head_2."
+   }
+  ],
   "ironboots": [
    {
     "nif": "oot\\items\\ironboots_leg_l.nif",
@@ -410,30 +436,134 @@
     "notes": "Hover Boots, right toe: rigid piece of the skinned boot, vertices moved into joint Toe_R's bind frame with the boot's own inverse bind (armor bones bind to Link's same-named bones, SameBoneModelBindParam BindType RotTrans). Wearing them hides Link's own boot materials (ArmorParam HideMaterialGroupNameList G_Boots = Mt_Boots, Mt_Boots_Far, Mt_Boots_Metal, Mt_Boots_Far_AlphaMask): hide the Link_Boots_* shapes."
    }
   ],
-  "glasstruth_adult": [
+  "mask_Keaton": [
    {
-    "nif": "oot\\items\\glasstruth_adult.nif",
+    "nif": "oot\\items\\mask_Keaton.nif",
     "joint": "Head_2",
     "attach": "joint",
     "size_m": [
-     0.108,
-     0.172,
-     0.218
+     0.441,
+     0.277,
+     0.293
     ],
-    "notes": "Lens of Truth (adult), worn while OoT's Lens is on (PlayerStatus.IsActiveGlassTruth). Rigid piece of the skinned Armor_Adult_GlassTruth, vertices moved into joint Head_2's bind frame."
+    "notes": "Keaton Mask (child), worn while OoT's d-pad up has it on (PlayerStatus.EquipHeadArmor Armor_Child_Mask_Keaton, IsActiveHeadArmor) or a Relics of Hyrule mask stands for it (src/masks.inl). Rigid piece of the skinned Armor_Child_Mask_Keaton, vertices moved into joint Head_2's bind frame."
    }
   ],
-  "glasstruth_child": [
+  "mask_Skull": [
    {
-    "nif": "oot\\items\\glasstruth_child.nif",
+    "nif": "oot\\items\\mask_Skull.nif",
     "joint": "Head_2",
     "attach": "joint",
     "size_m": [
-     0.106,
-     0.161,
-     0.218
+     0.3,
+     0.256,
+     0.542
     ],
-    "notes": "Lens of Truth (child), as the adult's: Armor_Child_GlassTruth on Head_2."
+    "notes": "Skull Mask (child), worn while OoT's d-pad up has it on (PlayerStatus.EquipHeadArmor Armor_Child_Mask_Skull, IsActiveHeadArmor) or a Relics of Hyrule mask stands for it (src/masks.inl). Rigid piece of the skinned Armor_Child_Mask_Skull, vertices moved into joint Head_2's bind frame."
+   }
+  ],
+  "mask_Spooky": [
+   {
+    "nif": "oot\\items\\mask_Spooky.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.352,
+     0.201,
+     0.264
+    ],
+    "notes": "Spooky Mask (child), worn while OoT's d-pad up has it on (PlayerStatus.EquipHeadArmor Armor_Child_Mask_Spooky, IsActiveHeadArmor) or a Relics of Hyrule mask stands for it (src/masks.inl). Rigid piece of the skinned Armor_Child_Mask_Spooky, vertices moved into joint Head_2's bind frame."
+   }
+  ],
+  "mask_Bunny": [
+   {
+    "nif": "oot\\items\\mask_Bunny.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.529,
+     0.298,
+     0.292
+    ],
+    "notes": "Bunny Hood (child), worn while OoT's d-pad up has it on (PlayerStatus.EquipHeadArmor Armor_Child_Mask_Bunny, IsActiveHeadArmor) or a Relics of Hyrule mask stands for it (src/masks.inl). Rigid piece of the skinned Armor_Child_Mask_Bunny, vertices moved into joint Head_2's bind frame."
+   }
+  ],
+  "mask_Goron": [
+   {
+    "nif": "oot\\items\\mask_Goron.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.383,
+     0.266,
+     0.387
+    ],
+    "notes": "Goron Mask (child), worn while OoT's d-pad up has it on (PlayerStatus.EquipHeadArmor Armor_Child_Mask_Goron, IsActiveHeadArmor) or a Relics of Hyrule mask stands for it (src/masks.inl). Rigid piece of the skinned Armor_Child_Mask_Goron, vertices moved into joint Head_2's bind frame."
+   }
+  ],
+  "mask_Zora": [
+   {
+    "nif": "oot\\items\\mask_Zora.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.325,
+     0.283,
+     0.568
+    ],
+    "notes": "Zora Mask (child), worn while OoT's d-pad up has it on (PlayerStatus.EquipHeadArmor Armor_Child_Mask_Zora, IsActiveHeadArmor) or a Relics of Hyrule mask stands for it (src/masks.inl). Rigid piece of the skinned Armor_Child_Mask_Zora, vertices moved into joint Head_2's bind frame."
+   }
+  ],
+  "mask_Gerudo": [
+   {
+    "nif": "oot\\items\\mask_Gerudo.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.35,
+     0.267,
+     0.331
+    ],
+    "notes": "Gerudo Mask (child), worn while OoT's d-pad up has it on (PlayerStatus.EquipHeadArmor Armor_Child_Mask_Gerudo, IsActiveHeadArmor) or a Relics of Hyrule mask stands for it (src/masks.inl). Rigid piece of the skinned Armor_Child_Mask_Gerudo, vertices moved into joint Head_2's bind frame."
+   }
+  ],
+  "mask_Truth": [
+   {
+    "nif": "oot\\items\\mask_Truth.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.346,
+     0.217,
+     0.312
+    ],
+    "notes": "Mask of Truth (child), worn while OoT's d-pad up has it on (PlayerStatus.EquipHeadArmor Armor_Child_Mask_Truth, IsActiveHeadArmor) or a Relics of Hyrule mask stands for it (src/masks.inl). Rigid piece of the skinned Armor_Child_Mask_Truth, vertices moved into joint Head_2's bind frame."
+   }
+  ],
+  "mask_Amiibo0": [
+   {
+    "nif": "oot\\items\\mask_Amiibo0.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.34,
+     0.234,
+     0.299
+    ],
+    "notes": "Link mask (child), worn while OoT's d-pad up has it on (PlayerStatus.EquipHeadArmor Armor_Child_Mask_Amiibo0, IsActiveHeadArmor) or a Relics of Hyrule mask stands for it (src/masks.inl). Rigid piece of the skinned Armor_Child_Mask_Amiibo0, vertices moved into joint Head_2's bind frame."
+   }
+  ],
+  "mask_Amiibo1": [
+   {
+    "nif": "oot\\items\\mask_Amiibo1.nif",
+    "joint": "Head_2",
+    "attach": "joint",
+    "size_m": [
+     0.37,
+     0.226,
+     0.407
+    ],
+    "notes": "Zelda mask (child), worn while OoT's d-pad up has it on (PlayerStatus.EquipHeadArmor Armor_Child_Mask_Amiibo1, IsActiveHeadArmor) or a Relics of Hyrule mask stands for it (src/masks.inl). Rigid piece of the skinned Armor_Child_Mask_Amiibo1, vertices moved into joint Head_2's bind frame."
    }
   ]
  },
@@ -450,20 +580,20 @@
   },
   "chain_length_m": 1.42
  },
+ "nocked_arrow": "oot\\items\\nocked_arrow.nif",
  "drops": {
-  "arrows": "oot\\items\\drop_arrows.nif",
-  "bomb": "oot\\items\\drop_bomb.nif",
   "heart": "oot\\items\\drop_heart.nif",
-  "magic_large": "oot\\items\\drop_magic_large.nif",
-  "magic_small": "oot\\items\\drop_magic_small.nif",
-  "nut": "oot\\items\\drop_nut.nif",
-  "rupee_blue": "oot\\items\\drop_rupee_blue.nif",
   "rupee_green": "oot\\items\\drop_rupee_green.nif",
+  "rupee_blue": "oot\\items\\drop_rupee_blue.nif",
   "rupee_red": "oot\\items\\drop_rupee_red.nif",
+  "magic_small": "oot\\items\\drop_magic_small.nif",
+  "magic_large": "oot\\items\\drop_magic_large.nif",
+  "arrows": "oot\\items\\drop_arrows.nif",
   "seeds": "oot\\items\\drop_seeds.nif",
+  "nut": "oot\\items\\drop_nut.nif",
   "stick": "oot\\items\\drop_stick.nif",
-  "about": "OoT pickups (tools/export_drop_nifs.py): Z up, origin at the bottom centre.",
-  "scrub_seed": "oot\\items\\drop_scrub_seed.nif"
- },
- "nocked_arrow": "oot\\items\\nocked_arrow.nif"
+  "bomb": "oot\\items\\drop_bomb.nif",
+  "scrub_seed": "oot\\items\\drop_scrub_seed.nif",
+  "about": "OoT pickups (tools/export_drop_nifs.py): Z up, origin at the bottom centre."
+ }
 }

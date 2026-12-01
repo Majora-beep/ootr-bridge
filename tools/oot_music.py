@@ -52,9 +52,11 @@ RATE = 48000
 OUT = ROOT / "mod" / "music" / "oot"
 CACHE = ROOT / "extracted" / "music"  # decoded PCM and the WAVs handed to the encoder (game-derived, ignored)
 ANAM_DIR = "Data\\Music\\oot\\"  # Skyrim.esm names its music .wav and ships .xwm: the engine takes either
-RECIPE_VERSION = 4
+RECIPE_VERSION = 5
 TARGET_RMS_DB = -20.0
-LOOP_SECONDS = 240.0  # a looping piece is played this long, then faded
+# a looping piece is played this long, then faded (240 s made the remake's short loops repeat 4-6 times in a row:
+# user, 2026-12-01, "overworld tracks seem repetitive")
+LOOP_SECONDS = 150.0
 FADE_SECONDS = 8.0
 
 # ---------------------------------------------------------------------------------------------- the tracks
@@ -81,7 +83,6 @@ TRACKS: dict[str, tuple] = {
     "oot_gerudo_night": ("seq", "BGM_GerudoFortress", ["BGM_GerudoFortress_Night_Intro"] +
                          [f"BGM_GerudoFortress_Night_0{i}" for i in (1, 2, 3)] * 5),
     "oot_lon_lon": ("loop", "BGM_LonLonRanch"),
-    "oot_lost_woods": ("loop", "BGM_LostWood"),
     "oot_sacred_meadow": ("loop", "BGM_SacredForestMeadow"),
     "oot_goron_city": ("loop", "BGM_GoronCity"),
     "oot_zora_domain": ("loop", "BGM_ZoraDomain"),
@@ -94,7 +95,6 @@ TRACKS: dict[str, tuple] = {
     "oot_windmill": ("loop", "BGM_WindmillHouse_Child"),  # the Song of Storms
     "oot_potion_shop": ("loop", "BGM_Drugstore"),
     "oot_fairy_fountain": ("loop", "BGM_GreatFairyFountain"),
-    "oot_kaepora": ("loop", "BGM_Kaepora"),
     "oot_epona": ("loop", "BGM_Horse_MainLoop"),
     "oot_battle": ("loop", "BGM_EnemyBattle"),
     "oot_mini_boss": ("loop", "BGM_MiddleBoss"),
@@ -156,6 +156,11 @@ TRACKS: dict[str, tuple] = {
     "botw_guardian": ("botw", "Stationary Guardian Battle"),
     "botw_fairy_fountain": ("botw", "Great Fairy Fountain"),
     "botw_master_sword": ("botw", "Get Master Sword"),
+    "botw_castle_town": ("botw", "Hyrule Castle Town"),  # the ruined town's piano
+    "botw_lon_lon": ("botw", "Lon Lon Ranch"),           # the ruined ranch's piano
+    "botw_deku_tree": ("botw", "The Great Deku Tree"),
+    "botw_sheikah_tower": ("botw", "Sheikah Tower"),
+    "botw_zora_day": ("botw", "Zora's Domain - Day"),
     # --- Tears of the Kingdom ---
     "totk_field_day": ("totk", "Field (Day)"),
     "totk_field_night": ("totk", "Field (Night)"),
@@ -163,7 +168,6 @@ TRACKS: dict[str, tuple] = {
     "totk_depths": ("totk", "Field (Depths)"),
     "totk_korok_day": ("totk", "Korok Forest (Day)"),
     "totk_korok_night": ("totk", "Korok Forest (Night)"),
-    "totk_lost_woods": ("totk", "Lost Woods"),
     "totk_lurelin_day": ("totk", "Lurelin Village (Day)"),
     "totk_lurelin_night": ("totk", "Lurelin Village (Night)"),
     "totk_zora_night": ("totk", "Zora's Domain (Night)"),
@@ -200,6 +204,20 @@ TRACKS: dict[str, tuple] = {
     "totk_hinox": ("totk", "Hinox Battle"),
     "totk_fairy_fountain": ("totk", "Fairy Fountain"),
     "totk_heart_container": ("totk", "A Heart Container Appears"),
+    "totk_field_heat": ("totk", "Field (Intense Heat)"),
+    "totk_sky_high": ("totk", "Field (Sky) ~ High Altitude"),
+    "totk_sky_low": ("totk", "Field (Sky) ~ Low Altitude"),
+    "totk_light_dragon": ("totk", "Light Dragon"),
+    "totk_lookout": ("totk", "Lookout Landing (Full)"),
+    "totk_gerudo_ruins": ("totk", "Gerudo Ruins"),
+    "totk_skyview": ("totk", "Skyview Tower"),
+    "totk_dragonhead": ("totk", "Dragonhead Island"),
+    "totk_shrine_cave": ("totk", "Outside a Shrine (Cave)"),
+    "totk_shrine_mountain": ("totk", "Outside a Shrine (Mountain)"),
+    "totk_shrine_rocky": ("totk", "Outside a Shrine (Rocky Area)"),
+    "totk_shrine_ruins": ("totk", "Outside a Shrine (Ruins)"),
+    "totk_shrine_wasteland": ("totk", "Outside a Shrine (Wasteland)"),
+    "totk_shrine_waterfront": ("totk", "Outside a Shrine (Waterfront)"),
 }
 
 # ---------------------------------------------------------------------------------------------- where they play
@@ -208,35 +226,58 @@ TRACKS: dict[str, tuple] = {
 # ordinary fights from bosses and dragons (copied from MUSCombat01 / MUSCombatBoss01). "SILENCE": Skyrim's own 30 s
 # quiet spacer, as its exploration lists have (the wilds aren't wall-to-wall music, in Skyrim or in BotW).
 SIL = "SILENCE"
-_DAY = ["botw_field_day@day", "totk_field_day@day", "oot_field@day"]
-_NIGHT = ["botw_field_night@night", "totk_field_night@night"]
+
+
+def _spaced(tracks: list[str], every: int = 2) -> list[str]:
+    """A quiet spacer after every `every` tracks: the wilds aren't wall-to-wall music, in Skyrim or in BotW."""
+    out = []
+    for i, x in enumerate(tracks, 1):
+        out.append(x)
+        if i % every == 0:
+            out.append(SIL)
+    return out if out[-1] == SIL else out + [SIL]
+
+
 _BATTLE = ["botw_field_battle@normal", "totk_field_battle@normal", "oot_battle@normal", "totk_field_battle_fierce@normal",
            "botw_shrine_battle@normal", "totk_temple_battle@normal"]
 _BOSS = ["totk_gleeok@boss", "botw_hinox@boss", "oot_boss@boss", "botw_talus@boss", "totk_boss_bokoblin@boss",
          "oot_ganondorf@boss", "botw_guardian@boss", "totk_hinox@boss", "oot_mini_boss@boss"]
+# The wilds, by region (2026-12-01: "overworld tracks seem repetitive"): each region's own Zelda places make up most
+# of its list, the field themes only two of them, so the regions sound apart; no tag = day and night. 9-12 tracks
+# a region (it was 6-8, half of them the same field themes everywhere), a quiet spacer after every two.
 MUSIC_MAP: dict[str, list[str]] = {
-    # the wilds, by region: Hyrule Field by day everywhere, the region's own Zelda place, quiet nights
-    "MUSExploreForestPine": _DAY + ["botw_maze_forest", "totk_korok_day@day", "oot_kokiri_day@day", "oot_lost_woods",
-                                    "totk_lost_woods", "oot_sacred_meadow@day", SIL] +
-                            _NIGHT + ["totk_korok_night@night", "oot_kokiri_night@night", SIL],
-    "MUSExploreForestFall": _DAY + ["totk_korok_day@day", "oot_lost_woods", "botw_maze_forest", "oot_kokiri_day@day",
-                                    "oot_sacred_meadow@day", SIL] +
-                            _NIGHT + ["totk_korok_night@night", "oot_kokiri_night@night", SIL],
-    "MUSExploreCoast": _DAY + ["botw_seaside@day", "totk_lurelin_day@day", "oot_zora_domain", "botw_lurelin@day", SIL] +
-                       _NIGHT + ["botw_zora_night@night", "totk_lurelin_night@night", "totk_zora_night@night", SIL],
-    "MUSExploreMarsh": _DAY + ["oot_lost_woods", "totk_ruins", SIL] +
-                       _NIGHT + ["totk_depths@night", "botw_kakariko_night@night", SIL],
-    "MUSExploreMountain": _DAY + ["botw_mount_hylia", "botw_death_mountain@day", "oot_goron_city@day", SIL] +
-                          _NIGHT + ["botw_goron_night@night", "totk_goron_night@night", SIL],
-    "MUSExploreReach": _DAY + ["botw_gerudo_canyon@day", "oot_gerudo_day@day", "totk_ruins", SIL] +
-                       _NIGHT + ["oot_gerudo_night@night", "botw_gerudo_night@night", "totk_gerudo_night@night", SIL],
-    "MUSExploreSnow": ["totk_field_cold", "botw_mount_hylia", "oot_zora_frozen", "botw_field_day@day", SIL,
-                       "totk_field_cold", "botw_field_night@night", "botw_rito_night@night", SIL],
-    "MUSExploreTundra": _DAY + ["botw_riding_day@day", "totk_riding_day@day", "oot_lon_lon@day", "oot_epona@day", SIL] +
-                        _NIGHT + ["botw_riding_night@night", "totk_riding_night@night", SIL],
+    "MUSExploreForestPine": _spaced(["totk_korok_day@day", "botw_deku_tree", "botw_field_day@day", "oot_kokiri_day@day",
+                                     "botw_maze_forest", "totk_shrine_ruins", "oot_sacred_meadow@day", "botw_lon_lon@day",
+                                     "botw_field_night@night", "totk_korok_night@night", "oot_kokiri_night@night",
+                                     "totk_light_dragon@night"]),
+    "MUSExploreForestFall": _spaced(["botw_lon_lon@day", "totk_korok_day@day", "botw_deku_tree", "oot_kokiri_day@day",
+                                     "totk_field_day@day", "totk_shrine_ruins", "oot_sacred_meadow@day",
+                                     "botw_castle_town@day", "totk_korok_night@night", "botw_kakariko_night@night",
+                                     "oot_kokiri_night@night", "totk_field_night@night"]),
+    "MUSExploreCoast": _spaced(["botw_seaside", "totk_shrine_waterfront", "botw_zora_day@day", "totk_lurelin_day@day",
+                                "oot_zora_domain@day", "botw_lurelin@day", "totk_field_day@day", "botw_zora_night@night",
+                                "totk_lurelin_night@night", "totk_zora_night@night", "botw_field_night@night"]),
+    "MUSExploreMarsh": _spaced(["totk_ruins", "botw_maze_forest", "totk_shrine_waterfront", "botw_castle_town@day",
+                                "totk_shrine_cave", "botw_field_day@day", "totk_depths@night", "botw_kakariko_night@night",
+                                "totk_field_night@night"]),
+    "MUSExploreMountain": _spaced(["botw_mount_hylia", "totk_shrine_mountain", "botw_sheikah_tower", "totk_dragonhead",
+                                   "totk_sky_high@day", "oot_goron_city@day", "botw_death_mountain@day", "totk_skyview@day",
+                                   "botw_field_day@day", "botw_goron_night@night", "totk_goron_night@night",
+                                   "totk_light_dragon@night", "totk_field_night@night"]),
+    "MUSExploreReach": _spaced(["botw_gerudo_canyon", "totk_gerudo_ruins", "totk_shrine_rocky", "oot_gerudo_day@day",
+                                "totk_field_heat@day", "totk_shrine_wasteland", "oot_field@day", "oot_gerudo_night@night",
+                                "botw_gerudo_night@night", "totk_gerudo_night@night", "botw_field_night@night"]),
+    "MUSExploreSnow": _spaced(["totk_field_cold", "botw_mount_hylia", "totk_shrine_mountain", "oot_zora_frozen",
+                               "totk_sky_high@day", "totk_dragonhead", "botw_field_day@day", "botw_rito_night@night",
+                               "botw_field_night@night", "totk_light_dragon@night"]),
+    "MUSExploreTundra": _spaced(["botw_field_day@day", "botw_riding_day@day", "botw_lon_lon", "totk_skyview@day",
+                                 "totk_field_day@day", "totk_shrine_rocky", "botw_castle_town@day", "totk_sky_low@day",
+                                 "oot_field@day", "oot_lon_lon@day", "totk_riding_day@day", "oot_epona@day",
+                                 "botw_field_night@night", "totk_field_night@night", "botw_riding_night@night",
+                                 "totk_riding_night@night"]),
     # towns: villages by day, their night themes after dark
     "MUSTownTest": ["botw_hateno@day", "totk_kakariko_day@day", "oot_kakariko_day@day", "totk_hateno_day@day",
-                    "oot_market_day@day", "botw_tarrey@day", "totk_rito_day@day",
+                    "oot_market_day@day", "botw_tarrey@day", "totk_rito_day@day", "totk_lookout@day",
                     "botw_kakariko_night@night", "totk_kakariko_night@night", "oot_kakariko_night@night",
                     "totk_hateno_night@night", "oot_market_evening@night", "botw_rito_night@night"],
     # inns and taverns: the stables, shops, the Song of Storms windmill
@@ -587,7 +628,12 @@ def available(cfg: dict) -> tuple[dict[str, tuple], list[str]]:
     """The tracks whose source is there (name -> spec), and notes on the ones left out."""
     dirs = source_dirs(cfg)
     ok, notes = {}, []
+    used = {e.split("@")[0] for entries in MUSIC_MAP.values() for e in entries if e != SIL}
+    for name in sorted(used - TRACKS.keys()):
+        notes.append(f"{name}: in MUSIC_MAP but not in TRACKS")
     for name, spec in TRACKS.items():
+        if name not in used:
+            continue
         if spec[0] in ("botw", "totk"):
             if not dirs[spec[0]]:
                 notes.append(f"{name}: no {spec[0]} folder (ootr_paths.json music_{spec[0]})")
@@ -631,6 +677,6 @@ def build_all(cfg: dict, only: set[str] | None = None, jobs: int = 0, force: boo
     ready = {n: manifest[n]["ext"] for n in tracks if n in manifest and (OUT / f"{n}.{manifest[n]['ext']}").exists()}
     # tracks no longer in the list
     for f in OUT.glob("*.*"):
-        if f.suffix in (".xwm", ".wav") and f.stem not in TRACKS:
+        if f.suffix in (".xwm", ".wav") and f.stem not in tracks:
             f.unlink()
     return ready, notes

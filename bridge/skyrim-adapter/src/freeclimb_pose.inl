@@ -31,7 +31,55 @@ struct PoseState {
     float gap = 0.0f;  // the model's offset toward the wall (player-local units), eased
     bool hopFoot = false;
     std::uint64_t hopCount = 0;
+    // over the top (Wall_Climb_Up_Ed): the clip's own rise and step carried on the model, against where the player is
+    RE::NiPoint3 upStart{};       // the player when it began
+    float upYaw = 0.0f, upHeight = 0.0f, upFwd = 0.0f;
+    RE::NiPoint3 upOff{};         // the model's offset now (player-local units: x right, y forward, z up), eased
 } p;
+
+// FreeClimb's contextMantle: 1.87 s (its pack log), travel 63.5 u forward / 133.6 u up (configs\contextMantle.json).
+constexpr float kFcMantleSeconds = 1.8666667f, kFcMantleFwd = 63.5f, kFcMantleUp = 133.6f;
+
+// 2026-12-01 ("when getting to the top of an object while climbing, link appears at his original climb point before
+// doing the animations that pulls him up and warping to the top"): FreeClimb plays most of its climb over the top on
+// Skyrim's skeleton and moves the player up late, while the model played Up_Ed with Root's travel dropped - pulling
+// himself up on the spot, then a jump. Now the model follows the clip's own Root rise and step, scaled to this ledge
+// (its top found by a ray) and to FreeClimb's forward travel, minus however far FreeClimb has moved the player.
+void StartTopOut() {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player) return;
+    p.upStart = player->GetPosition();
+    p.upYaw = player->GetAngleZ();
+    p.upHeight = kFcMantleUp;
+    p.upFwd = kFcMantleFwd;
+    auto* cell = player->GetParentCell();
+    if (auto* world = cell ? cell->GetbhkWorld() : nullptr) {
+        RE::CFilter filter;
+        player->GetCollisionFilterInfo(filter);
+        const RE::NiPoint3 over{p.upStart.x + std::sin(p.upYaw) * 45.0f, p.upStart.y + std::cos(p.upYaw) * 45.0f, 0.0f};
+        const float z0 = p.upStart.z + 260.0f, z1 = p.upStart.z + 20.0f;
+        const float f = CastIgnoringActors(world, filter, {over.x, over.y, z0}, {over.x, over.y, z1});
+        if (f <= 1.0f) p.upHeight = std::clamp(z0 + (z1 - z0) * f - p.upStart.z, 40.0f, 240.0f);
+    }
+    spdlog::info("freeclimb: over the top - Up_Ed carries Link {:.0f} u up, {:.0f} u in", p.upHeight, p.upFwd);
+}
+
+// The model offset for this frame's Up_Ed time (player-local units, before the parent's scale).
+RE::NiPoint3 TopOutOffset() {
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player || p.cur < 0 || p.cur != p.upEd) return {};
+    const auto& c = g_mantleAnims.clips[p.cur];
+    const RE::NiPoint3 r = MantleRootAt(c, p.tCur);  // metres, OoT axes: y up, z forward
+    const float fu = c.rootMotion.y > 0.01f ? std::clamp(r.y / c.rootMotion.y, 0.0f, 1.0f) : 0.0f;
+    const float ff = c.rootMotion.z > 0.01f ? std::clamp(r.z / c.rootMotion.z, 0.0f, 1.0f) : 0.0f;
+    const RE::NiPoint3 target{p.upStart.x + std::sin(p.upYaw) * ff * p.upFwd, p.upStart.y + std::cos(p.upYaw) * ff * p.upFwd,
+                              p.upStart.z + fu * p.upHeight};
+    const RE::NiPoint3 d = target - player->GetPosition();
+    const float yaw = player->GetAngleZ(), sy = std::sin(yaw), cy = std::cos(yaw);
+    RE::NiPoint3 local{d.x * cy - d.y * sy, d.x * sy + d.y * cy, d.z};
+    if (local.Length() > 300.0f) return {};  // not this climb any more (a teleport)
+    return local;
+}
 
 void LookClips() {
     if (p.looked) return;
@@ -124,12 +172,17 @@ bool OnceDone() {
     return p.tCur >= g_mantleAnims.clips[p.cur].Duration() - 0.02f;
 }
 
-// Distance (units, along the wall) per cycle of a move clip on this model.
-float Stride(int ci) {
-    const auto& c = g_mantleAnims.clips[ci];
-    const float m = std::hypot(c.rootMotion.x, c.rootMotion.y);
-    const float ws = g_link.root && g_link.root->world.scale > 1e-4f ? g_link.root->world.scale : g_settings.scale / kModelUnits;
-    return m * kModelUnits * ws * MantleSize();
+// FreeClimb's own speed for a move (its [Movement] keys): up / down / sideways, diagonals between them; the wall run's
+// diagonals x DiagonalRunMultiplier.
+float NominalSpeed(Pick pick, int dir) {
+    if (pick == kFast) return g.runSpeed * ((dir % 2) ? g.diagRun : 1.0f);
+    switch (dir) {
+        case 2: return g.upSpeed;
+        case 6: return g.downSpeed;
+        case 0: case 4: return g.sideSpeed;
+        case 1: case 3: return 0.5f * (g.upSpeed + g.sideSpeed);
+        default: return 0.5f * (g.downSpeed + g.sideSpeed);
+    }
 }
 
 // After the live pose (with the other overlays): the climb, eased in and out over 0.2 s.
@@ -185,6 +238,7 @@ void PoseOverlay() {
         const float t0 = keepPhase ? p.tCur : 0.0f;
         SwitchTo(ci, t0);
         if (ci == p.cur) {
+            if (pick == kUpEd && p.pick != kUpEd && ci == p.upEd) StartTopOut();
             p.pick = pick;
             p.dir = dir;
             p.pickedAt = now;
@@ -193,10 +247,22 @@ void PoseOverlay() {
     // advance
     if (p.cur >= 0) {
         if (p.pick == kSlow || p.pick == kFast) {
-            const float st = Stride(p.cur), moved = std::hypot(g.stepSide, g.stepUp);
-            p.tCur += st > 1.0f ? moved / st * g_mantleAnims.clips[p.cur].Duration() : dt;
+            // 2026-11-30 ("links climbing animation is alot faster than the games actual climbing speed"): by the clip's
+            // own stride (Slow_U 0.27 m a cycle) FreeClimb's 100 u/s cycled it ~5x a second. Now a clip plays at its own
+            // rate (x FreeClimbClipRate) when Link climbs at FreeClimb's speed for that direction, slower when slower.
+            // 2026-12-01 ("the climb speed is also faster than the animation"): by distance again, so the hands keep
+            // exactly to the climb - one cycle per its own Root travel (Slow 0.27 m, Fast 0.67 m) on this model; the pace
+            // comes from FreeClimb's speeds (set to 2x the remake's in FreeClimb.ini). FreeClimbClipRate scales it.
+            const float moved = std::hypot(g.stepSide, g.stepUp);
+            const auto& c = g_mantleAnims.clips[p.cur];
+            const float ws = g_link.root && g_link.root->world.scale > 1e-4f ? g_link.root->world.scale : g_settings.scale / kModelUnits;
+            const float stride = std::hypot(c.rootMotion.x, c.rootMotion.y) * kModelUnits * ws * MantleSize();
+            p.tCur += stride > 1.0f ? moved / stride * c.Duration() * g_cfg.clipRate
+                                    : moved / NominalSpeed(p.pick, p.dir) * g_cfg.clipRate;
         } else if (p.pick == kReady || p.pick == kUpEd || p.pick == kHop) {
-            p.tCur = std::min(p.tCur + dt, g_mantleAnims.clips[p.cur].Duration() - 0.001f);
+            // Up_Ed over FreeClimb's own climb-over time, so the two end together
+            const float rate = p.pick == kUpEd ? g_mantleAnims.clips[p.cur].Duration() / kFcMantleSeconds : 1.0f;
+            p.tCur = std::min(p.tCur + dt * rate, g_mantleAnims.clips[p.cur].Duration() - 0.001f);
         } else {
             p.tCur += dt;
         }
@@ -244,6 +310,7 @@ void PoseOverlay() {
             target += std::clamp((g.wallDist - handsWorld - 4.0f) / ps, -60.0f, 12.0f);  // toward the wall: a little at most
         }
     }
+    if (p.pick == kUpEd) target = 0.0f;  // over the top: no hands-on-the-wall gap
     p.gap += (target - p.gap) * std::min(1.0f, dt * 8.0f);
     static Clock::time_point logged{};
     if (now - logged > std::chrono::seconds(2) && p.cur >= 0) {
@@ -257,5 +324,19 @@ void PoseOverlay() {
 
 // Link's model root offset while climbing (player-local units, +y = toward the wall), weighted by the blend.
 float ModelForward() { return p.gap * Smooth01(p.blend); }
+
+// The whole model offset (player-local, scaled for the parent): the hands' gap plus, over the top, Up_Ed's own travel.
+RE::NiPoint3 ModelOffset() {
+    static Clock::time_point last{};
+    const auto now = Clock::now();
+    const float dt = last.time_since_epoch().count() == 0 ? 0.0f : std::clamp(Secs(now - last), 0.0f, 0.1f);
+    last = now;
+    const bool over = p.blend > 0.0f && p.pick == kUpEd;
+    const RE::NiPoint3 want = over ? TopOutOffset() : RE::NiPoint3{};
+    // in at once (it starts from 0), out quickly when FreeClimb has put the player on top
+    p.upOff = over ? want : p.upOff + (want - p.upOff) * std::min(1.0f, dt * 10.0f);
+    const float ps = g_link.root && g_link.root->parent && g_link.root->parent->world.scale > 1e-4f ? g_link.root->parent->world.scale : 1.0f;
+    return {p.upOff.x / ps, p.upOff.y / ps + ModelForward(), p.upOff.z / ps};
+}
 
 }  // namespace freeclimb

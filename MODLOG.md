@@ -5321,3 +5321,1116 @@ from OOT", then their BotW / TotK soundtrack downloads (.m4a / .opus) with "try 
   MakeGearCopy(kind 4) and hung from his Head joint (placed in its frame, upright in the world, same size). Log adds
   LogModelState ("item get: the held item: ... N shapes (M hidden)").
 - Built and deployed with Skyrim closed: DLL 44d00d6e02c6; backup .before-itemget2. Not tested in game.
+
+## 2026-11-30 - Sword hitbox = Link's actual blade, not a radius
+- User: "the hitbox should be links actual weapon not a radius, thats what the mod precision is for".
+- Was: at OoT's hitbox going live, OoTSwordHit hit every actor within SwordReach in a SwordArc cone (SpinReach all
+  around for a spin) at once, wherever the blade was.
+- New src/blade_hit.inl (bladehit): while OoT's hitbox is live (actionFlags kSwordLive; at least BladeHitWindowMs
+  after the rising edge, +60 ms grace, 2 s cap) the sword model in Link's hand (g_riderRight on Weapon_L) is swept from
+  last frame's place to this frame's (sub-steps every ~6 u of tip travel). Blade = grip (model origin) to tip along the
+  axis to the biggest piece's bound centre, length from the visible pieces' bounds in model space (logged once per
+  model: "blade hitbox: ... = N Skyrim units from the grip to the tip"). Bodies = each actor's skeleton bones as capsules
+  (the root bone = the 3D root's biggest subtree; weapon/shield/quiver/camera/magic nodes and finger/face bones left
+  out; radius 0.11 x height torso/neck/pelvis, 0.09 head (+ a ball over a leaf head), 0.06 limbs; no skeleton ->
+  upright capsule). Segment-segment distance <= BladeRadius + bone radius = hit on that frame, each actor once a swing.
+  No Havok bodies read: same with and without Precision.
+- plugin.cpp: OoTSwordHit -> bladehit::Begin; no blade (fists, ShowGear=0, BladeHitbox=0) -> the old cone.
+  OoTSwordHitScan(part): kBlade = Skyrim's hit, no magic; kMagic = the Great Spin's magic ring (still a radius, on
+  purpose); kAll = the old cone. Grass / pots still use the cone.
+- Log: "blade hitbox: OoT slash hitbox live - sweeping ...", "swing: OoT slash blade on NPC R Thigh [RThg] (frame 2) ->
+  Skyrim hit on 1", "blade hitbox: swing over (...): the blade touched nobody - closest X's bone (N u short)".
+- INI [Combat] BladeHitbox=1, BladeRadius=6, BladeHitWindowMs=150, BladeDebug=0 (repo + deployed).
+- Built clean; deployed with Skyrim closed: DLL 58d8e017f174 (backup .before-bladehit). NOT tested in game.
+
+## 2026-11-30 - Blade hitbox: Great Spin follows the sword; made exactly like Precision's attack collision
+- User: "the spin and great spin should track the sword and the damage area should be wherever the sword is at the
+  time"; then "see how precision and the other mods i have do weapon and attack hitboxes? it should be exactly like
+  that"; "make sure you show me the hitbox afterwards".
+- Of the installed mods only Precision 2.0.4 makes attack hitboxes (Dynamic Combat Collision / Variadic Collision
+  Dynamics size and push character hulls). Read from ersh1/Precision src (AttackCollision.cpp, PrecisionHandler.cpp,
+  Havok/ContactListener.cpp, Utils.cpp) and its MCM settings.ini. blade_hit.inl now does the same:
+  - capsule from the grip along the model's +Y; length = combined model bound of the visible meshes (radius +
+    |centre.y|) x the model's world scale x fWeaponLengthMult (x fPlayerAttackLengthMult, x fMountedAttackLengthMult),
+    min fMinWeaponLength x mult; radius fWeaponCapsuleRadius x player scale x fPlayerAttackRadiusMult, min
+    fMinWeaponRadius. Steel Sword: mesh 70 u -> 84 u long, radius 16 u (12 x 0.89 x 1.5).
+  - lifetime fDefaultCollisionLifetime (x PowerAttackMult for the jump attack) / weaponSpeedMult, and also while OoT's
+    hitbox is live (spins ~1 s); 2 s cap.
+  - targets: every node's bhk collision body on the BIPED / BIPED_NO_CC layer (capsule, sphere, else its AABB as a
+    capsule), posed on the node (+ bhkRigidBodyT offset), Havok's own transform when within 40 u; no bodies -> an
+    upright "character capsule".
+  - rules: ghosts skipped; humanoid (BodyPartData 0x1D) jumping / in air only at NPC Spine2 and under; while Link is in
+    combat (+ fCombatStateLingerTime) teammates / summons skipped unless fighting him; in-combat non-hostile actors
+    skipped; killmove = no damage; uSweepAttackMode 1 caps targets (spin = sweep). Once per actor per attack.
+  - settings read from Data/MCM/Settings/Precision.ini, else Data/MCM/Config/Precision/settings.ini, else defaults
+    (logged: "blade hitbox: Precision's settings from ...").
+- Great Spin: no more ring at the start; the capsule drawn out along the blade to GreatSpinReach from Link
+  (GreatSpinBand=40 radius, new INI key) is swept with the sword: blade contact = Skyrim hit + magic, drawn-out part
+  only = magic only. plugin.cpp OoTSwordHit no longer hits the magic ring at once.
+- Removed INI BladeRadius / BladeHitWindowMs (Precision's numbers now). Kept BladeHitbox, BladeDebug.
+- Render: work/renders/hitbox/steel_sword_hitbox.png (vanilla SteelSword.nif + skeleton.nif ragdoll from the BSAs,
+  scripts hitbox_geometry.py / render_hitbox.py beside it).
+- Built clean; deployed with Skyrim closed: DLL 0fafaea98892. NOT tested in game.
+- 2026-11-30 ~05:10 Climb speed (user: "links climbing animation is alot faster than the games actual climbing speed can
+  you make the speed match the animation"). The pose advances the remake's Wall_Climb clips by the distance FreeClimb
+  moves Link over each clip's root-motion stride, so at FreeClimb's speeds they cycled 4-8x their own rate: Move_Slow_U
+  travels 0.272 m per 1.0 s cycle (31 frames @ 30 fps) = 19 u/s at Scale 70 (Link 1.68 m = 117 u, matching the hitbox
+  log), Slow_L/R 0.275 m = 19.3 u/s, Move_Fast_* 0.666 m (diagonals the same length) = 46.6 u/s. FreeClimb.ini [Movement]
+  (backup .before-ootspeed): UpSpeed 100 -> 19, DownSpeed 78 -> 19, SideSpeed 82 -> 19.3, WallRunSpeed 379.5 -> 46.6,
+  DiagonalRunMultiplier 1.15 -> 1.0. FreeClimb reads its INI when it loads (before this DLL), so it applies from the next
+  start. No bridge rebuild. Not tested in game.
+- ~05:20 Correction (user: "why did you make it slower if it was the animation that was faster"): the user wanted the
+  climb speed kept and the clips slowed. FreeClimb.ini [Movement] put back exactly as before (UpSpeed 100, DownSpeed 78,
+  SideSpeed 82, WallRunSpeed 379.5, DiagonalRunMultiplier 1.15; diffed against .before-ootspeed). freeclimb_pose.inl:
+  a move clip now advances by moved / FreeClimb's speed for that direction (NominalSpeed: up / down / side, diagonals
+  their mean, wall run x DiagonalRunMultiplier on diagonals; read from FreeClimb.ini at data load) x FreeClimbClipRate
+  (new, 1.0) - at full climbing speed the clip plays at its own rate (1 cycle ~1 s), slower when Link moves slower. The
+  clip-stride timing (Stride) is gone; the hands no longer match the distance exactly. Built, deployed
+  (.before-cliprate). Not tested in game.
+
+## 2026-11-30 ~23:00 - The remake's Mirror Shield (OoT mod original-mirror-shield) in place of Relics of Hyrule's
+- User: "work on porting the mirror shield from OOT, use the the one from the mods folder in the OOT game folder, for now
+  this mirror shield will replace the relics of hyrule one". <OoT game>/mods/original-mirror-shield is a retexture only
+  (romfs Tex: Mt_Weapon_Shield_Mirror Alb/AO/Mtl/Nrm/Rgh with the N64 moon and star on the plate, a light projection
+  and the menu icon).
+- export_relics_nifs.py: model shield_mirror (Weapon_Shield_Mirror). with_mod_textures() unpacks the mod's bntx that
+  the model uses and dumps them to PNG (bntxdump.ps1) over a copy of the export (work/relics_mods/<mod>/); DDS named
+  shield_mirror_original_mirror_shield_*. OotMShield.nif <- mod textures, OotMShield2.nif (Gerudo variant) <- the
+  remake's own (its plate has a Gerudo emblem). Placed like the other shields (true scale, 40 x 54 units vs Relics'
+  50 x 75; front -Z; collision box from Relics' body).
+- Mirror plate: mirror_colour() darkens metal in the colour map (x (1 - 0.7 x Mtl): the remake's PBR albedo showed as a
+  pale pastel panel) and every shape gets the env-map shader (type 1, SF1 0x80) with chrome_e.dds at 1.3, mask =
+  Mtl x sqrt(1 - Rgh) x 1.25 (plate ~0.96, frame / leather ~0). Gloss 120, spec 1.5. Preview:
+  work/renders/render_mirror_shield_oot.py -> mirror_shield_oot_renders.png (approved).
+- shiny_mirror (Relics' own mesh, polished) is now only the fallback when the OoT mod is missing.
+- Deployed into "OoTBridge Relics Models" (2 NIFs, 6 DDS; old NIFs in work/relics_backups/before-oot-mirror). No DLL /
+  INI change (mirror_shield.inl works by the name "Mirror Shield"). Not seen in game.
+
+## 2026-11-30 - Enemy health bars (src/enemy_bars.inl)
+- User: "oot style enemy healthbars to replace the skyrim ones as well as zelda style floating health bars that can be
+  enabled or disabled"; "when these are active skyrims base healthbars should be disabled"; then, of the sprite preview,
+  "use the circled style" (the floating bar's pill) - so both bars are pills.
+- Target bar, top centre (Skyrim's spot under the compass): the name on the remake's EnemyInfoTitleBase smear, a red pill
+  with a pale trail for health just lost. Bosses (ActorTypeDragon, LocRefType Boss 0x130F7): 1.45x longer, orange-red,
+  gold name, EnemyInfoDeco corner ornaments. Target = Z-target (hostile or hurt) > last hit by the player (TESHitEvent)
+  > hostile actor hurt most lately (health polled: OoT's own swings may send no hit event) > last to hit the player;
+  EnemyBarHold s after that. Dead targets stay until their trail drains.
+- Floating bars: hostile actors within FloatingBarRange that are hurt and in combat, or hurt lately; LOS every 0.3 s,
+  width by distance (hud.float), at most 16.
+- Skyrim's meter: _root.HUDMovieBaseInstance.EnemyHealth_mc._visible (name checked in vanilla hudmenu.swf), set every
+  frame while either part is on (HUD modes re-show their pieces), restored when off / follow ends / a menu is up.
+- INI [Combat] OoTEnemyBar / FloatingHealthBars / FloatingBarRange / EnemyBarHold; both switches on the Settings tab.
+  Art: make_oot_menu.py sprites enemy fill / trail / title / deco, float base / fill; layout hud.enemy, hud.float.
+  Drawn through a new hearts_hud.inl slot (g_drawEnemyBars), under the hearts and HUD; pills drawn 3-slice.
+- Built and deployed (DLL, menu.dds, OoTBridgeMenuUI.txt, keys added to the deployed INI; .before-enemybars backups).
+  Not seen in game yet.
+- User (in game): "the mirror part of the shield looks like plastic". Cause: a tinted (pastel lilac / blue) plate
+  diffuse under Skyrim's blurry painted chrome_e cubemap with a soft white highlight. Now: the plate's env map is a
+  Community Shaders Dynamic Cubemaps cube (write_dyncube -> textures\oot\relics\mirror_dyncube_e.dds: 1x1 BGRA cube,
+  +Y black = "dynamic", +X = F0 silver (0.93, 0.95, 0.98) linear in Skyrim gamma, alpha = roughness 0.06): CS reflects
+  the live scene there (CommunityShaders_AIO active; Dynamic Cubemaps not in Disable at Boot; Lighting.hlsl ~2500).
+  Env scale 1.0, gloss 300, spec 1.0; metal darkened x (1 - 0.9 Mtl) and desaturated by as much (plate diffuse ~0.08
+  grey). Without CS Dynamic Cubemaps the cube reflects nothing: MIRROR_ENV cubemap back to chrome_e then. Deployed
+  (old NIFs in work/relics_backups/before-dyncube). Not seen in game.
+- Bosses (user: "bosses shouldnt get a floating healthbar they should get a full oot style healthbar on screen like it
+  has for its bosses"). Neither OoT nor the remake has a boss gauge (Common.blarc: only the boss title card, P_Boss /
+  BossNameSmoke / N_Boss_GraphicFont), so it is built from the remake's pieces: bottom centre (hud.boss), a wide pill
+  with a gold rim ("boss base", same geometry as "float base" so "float fill" lines up), the name in gold on the
+  EnemyInfoTitleBase smear, EnemyInfoDeco in all four corners; fills from empty over 1.2 s when it appears. Held on one
+  boss for the whole fight (hostile and in combat, or hurt within EnemyBarHold, within 8000 units) until dead and
+  drained; first pick = Z-target > hurt most lately > nearest. Bosses get no floating bar and the target bar skips the
+  boss shown there. [Combat] BossHealthBar (Settings tab too); off = the old boss style on the target bar + floating.
+  Preview rendered offline at 1080p; deployed. Not seen in game.
+
+## 2026-11-30 ~23:10 - Hit reactions by damage type; OoT's knockdown in place of Skyrim's ragdoll (src/hit_react.inl)
+- User: "can you add hit reacts for link like in oot, the reaction should be different based on the type of damage link
+  takes like in oot", then "also add in oot style ragdolls when link gets hit with a powerful attack, make sure they dont
+  function at all like skyrim ragdolls as they are too punishing".
+- Clips: the remake's damage set, AnimSample on Player_Adult_01/02_Animation -> work/link_damage_anims.json (local), 23
+  clips baked (tools/bake_link_anims.py SRC_DAMAGE; 348 bones, 127 clips, 73.1 MB). Read by forward kinematics: the
+  suffix is the side the hit comes from (Damage_S_F = from the front, head thrown back; +x is Link's left), and each
+  launch Damage_L_<s> (0.5 s; Root lifted 0.92 m to the hips, body horizontal) lands in Damage_Down_<s>_StandUp (2.7 s;
+  hips 0.15-0.2 m at frame 0, past 0.6 m at f52-64). No frozen clip in the remake: frozen holds the live pose.
+- Classification (TESHitEvent on the player while following, share = health lost / max): MagicDamageFire/Frost/Shock on
+  the spell / enchantment / weapon enchantment -> Damage_Burning + FireFXShader 1B212 / pose held in FrostIceFormFXShader
+  DC20D then IceFormBreak01FXS EA519 / Damage_Electric_St + Damage_Electric + ShockFXShader 57C67; physical < 3 % ->
+  Damage_Though (upper body); else Damage_S_<side> + 30-unit slide; power attack / bash / stagger / >= 10 % ->
+  Damage_M_<side> + 70; >= 25 % (or a big foe's power attack >= 12.5 %) -> knockdown; swimming Damage_Swim (upper body);
+  riding untouched (rider_pose's Horse_Damage); blocked hits nothing. FallDamage -> Damage_Land then Damage_Land_Stand.
+  OoT's input held while one plays (kWantsPad). After a reaction the same or lesser one waits 0.6 s (1.5 s after the
+  elemental ones, so a Flames / Sparks / Frostbite stream doesn't chain them).
+- Ragdoll: AIProcess::KnockExplosion (AE 39895, rva 0x7237C0) has 10 callers (offline xref scan of SkyrimSE.exe with the
+  address library: ProcessHit 38586+0xF2B, 22463, 34333, 34335, 34414, 36991, 37896, 43849, 43853, 56213). Its entry is
+  hooked (prologue 48 89 5C 24 18 checked, stub = that + jmp back; trampoline 64 -> 128): for the player while following
+  it doesn't run. OoT's knockdown instead: Damage_L_<side> for 0.45 s with an arc on Root (peak +0.3 m, down to lying),
+  thrown HitReactKnockPush (150) units away from the knock's origin through follow's step check (walls stop it), then
+  the get-up x1.5; input back at 82 % of it (~1.9 s after the hit). Melee hits do nothing until 0.6 s after
+  (hitreact::FilterHit in shield_deflect's ProcessHit wrapper, which now installs for this too). Foot IK off meanwhile.
+- INI [HitReacts] (repo INI and appended to the deployed one). Built clean; deployed with Skyrim closed: DLL b3c64bd3
+  (.before-hitreact; DLL+PDB work/crash_builds/OoTBridgeSkyrim-hitreact.*), OoTBridgeLinkAnims.bin 8102cd59
+  (.before-hitreact; old bake also work/OoTBridgeLinkAnims.bin.before-hitreact). Built from disk, so the other sessions'
+  uncommitted work at 23:06 is in it. Not tested in game. Log lines "hit reacts: ...".
+
+## 2026-11-30 ~06:10 - The ReDead's scream plays with its shout
+- User: "does stuff like redeads have their custom glare attack?" Relics of Hyrule's ReDeads (RedeadRaceRoH) carry two
+  shouts: RedeadShout (VoiceRedeadKino01-03RoH: paralysis 1 / 2 / 4 s + 5 / 10 / 15 damage, recovery 30-40 s) and
+  RedeadShoutAlt (slow 70-100 % 1-4 s + 5 damage); its Gibdos DisarmShoutGibdoRoH (disarm 12 / 20 / 30). Our overlay
+  never touched their AI, so these go off - but the remake's Shout clip was the "alert" role (combat start), not tied to
+  the scream. New role "shout": played when the actor's IsShouting behaviour variable comes on or its voice recovery
+  is just set (> 2 s from < 1 s). ReDead / Gibdo: "alert": "Shout" -> "shout": "Shout". Log "shouts".
+- Not handled: the paralysis lands on the Skyrim player; nothing freezes OoT's Link (the bridge has no paralysis
+  handling).
+- Built and deployed with Skyrim closed (backup OoTBridgeSkyrim.dll.before-shout). Not seen in game.
+
+## 2026-11-30 - Riding: Epona's speed lined up with her legs
+- User: "the horse movement and speed dont line up yet, also are you sure you ported over eponas movement animations?" Her animations are the remake's (bake_epona_anims.py: four gaits with turn and hill twins, starts, stops, backing, spot turns, jumps); the mismatch was the speed hold. Log 04:56: full stick ~600 u/s (her gallop's own 618, fine), spurred 950 (past the 1.45x her legs play, 896), and after a jump the hold read the air's 400 u/s, pushed SpeedMult to 246 and she landed into 1043 u/s against 555.
+- epona_ride.inl: on Epona her targets come from her own gallop (eponahorse::GaitSpeed, Move_Gear_Top's root motion at her size): full stick x EponaCanterRate (1.0), spurred x EponaGallopRate (1.4, inside the 1.45 cap). Other horses keep EponaCanterSpeed / EponaGallopSpeed.
+- The hold learns u/s per SpeedMult point (walking/running and sprinting apart, only when steady) and sets SpeedMult straight to the target's value (steps at most a third), frozen in the air and 0.6 s after landing. The stick log shows "u/s per point".
+- DLL ca85639ca627 (the other session's build of the same sources is the deployed one).
+- ~23:30, fall damage in two tiers (user: "what about the reactions for fall damage" -> "Yes, add tiers"): under
+  HitReactFallCollapseShare (0.25) of max health the hard landing as before; more and he collapses - Damage_Land's first
+  5 frames (hips 0.74 -> 0.44 m) cross-fading from 0.10 s over 0.12 s into Damage_Down_Half_StandUp (FK: knees on the
+  ground, hips 0.39 m, slumped forward at f0; hips past 0.6 m at f33, 0.8 m at f45 of 60), played at HitReactGetUpSpeed
+  / 1.5 (1x by default). Input back at f45 (~1.6 s after landing), blended out over the rest; melee invincibility as
+  the knockdown's. Baked (128 clips, 73.8 MB). Deployed with Skyrim closed: DLL 2b9ca2c0, OoTBridgeLinkAnims.bin
+  6af829d9 (.before-falltiers backups; DLL+PDB work/crash_builds/OoTBridgeSkyrim-falltiers.*), the key and its comment
+  added to the deployed INI. Not tested in game. Log: "hit reacts: big fall: collapsed (N fall damage, P% of his health)".
+
+## 2026-11-30 ~23:30 - The ReDead's scream freezes Link (tap X to break free) and lights up its eyes
+- User: "Yes, freeze Link", "make sure to add lighting effects to the attack so it looks close to oot", "are you going
+  to add the break out function by tapping X like in oot?".
+- New src/link_freeze.inl (hit_react.inl left alone: another session was editing it, 23:11): ParalysisEffect vfuncs
+  hooked (Update 0x04, Start 0x14, Finish 0x15). On the player while following, Start is skipped (no Skyrim ragdoll
+  under Link) and OoT's input is held for the effect's time through kWantsPad (the reader's exclusive neutral hold:
+  Link can't move or act), under ParalyzeFxShader 06DE84; Update / Finish skipped for those effects. Each tap of the
+  pad's X (XInput, any window focused) takes 0.3 s off; the glow ends with it. A slow on the player under SpeedMult 60
+  (the ReDeads' second scream) sets kSneakWalk: Link walks. Logs "link freeze: ... OoT's input held", "broke free".
+- Scream lighting, after the remake's Enemy_ReDead effect set (Enm_ReDead_Attack_EyeLights_02 with a PointLight,
+  Enm_ReDead_Attack_EyeLensFlare_00 - a streak per eye; their colours sit in compiled Vfx3 expressions I could not
+  read, so the colour is chosen: 1.0 0.42 0.3, JSON "flare"): export_enemy_nifs.py add_flare puts OoTFlare under the
+  ReDead's / Gibdo's Head between the eyes (generated flare_glow / flare_streak textures, additive, 0.1 m toward the
+  camera); the plugin shows it for the Shout clip (up in 0.12 s, flicker, out over the last 0.7 s), faces it to the
+  camera and lights a point light there (radius 4.5 m, strength 2.2). Render work/renders/enemies/redead_scream.png.
+- Built f15bd62b13fe, deployed with Skyrim closed (backup OoTBridgeSkyrim.dll.before-freeze), redead / gibdo NIFs,
+  flare textures, JSON. Not seen in game.
+
+## 2026-11-30 ~23:45 - Link's tools and pickups look like Skyrim objects; the bomb's red glow and OoT's blast
+- User: tools "dont look like they fit in skyrim ... bombs and bombchus look extremely flat and kinda matte"; later
+  "the base of the bomb should be more shiny and slightly metallic", the hammer's metal for all metal parts ("a blend
+  of the two": metal 0.8; option A = ShinyDull for the hammer), pickups touched up, rupees "glass like" (and "less
+  transparent"); "the bomb flashing ... a proper red glow, light source style", "a custom explosion, similar to the one
+  in oot", "explosions should also be a light source".
+- Cause: export_item_nifs.py gave every tool Link's cloth shader numbers (bomb: ~5% specular, glossiness 15, no
+  reflections); gold trims (the remake's Mtl = 1) came out as yellow clay.
+- look="hard" in export_item_nifs.py (write_nif / material_textures; the tools, hook parts, the band slingshot and the
+  drops use it - the drop bomb and the band slingshot share the tools' DDS files, so they must): specular from the
+  remake's roughness, Skyrim's environment-map shader with a vanilla cubemap (CUBEMAPS) and a new _m.dds env mask that
+  is a Community Shaders complex material (R env, G glossiness scale, B metalness 0.8 x Mtl, A 0): with Extended
+  Materials metal reflects in its albedo colour; vanilla reads R only. HARD_SHELL: bomb shell smooth 0.85 metal 0.35,
+  heart, magic jars' glass; GLASS: rupees alpha 0.75, one-sided, env 1.0, no metal. Heart: red self-glow 0.3.
+  Previews: a numpy renderer of CS's lighting equation (scratch), before/after sheets shown to the user.
+- New tools/export_bomb_fx.py: the remake's blast is Vfx3 set Wpn_Explosion_Base_00 (static.vsetb); its textures are
+  array flipbooks with packed channels (R heat, G light, A coverage): Explosion_Thick_SingleShot_00_Fca (12 frames)
+  coloured as fire dying into smoke, Explosion_Billowy_SingleShot_01_Fca (15) as the cloud, a flash (soft core under
+  Flare_Radial_Impact_00_Fi), Flare_Ramp_01_Ring_FiL as a ground ring, Glow_Square_Blur_00_Fi as the fuse halo ->
+  meshes/oot/fx/bomb_explosion.nif, bomb_glow.nif (build_assets.py step items extracts and runs it).
+- New src/bomb_fx.inl: blasts (flash 0.28 s to 6.5 m, fireball 20 fps 5-7.6 m quads, cloud 12.5 fps from 0.08 s, ring
+  to 8 m, an orange point light radius ~1100 strength 8 dying over 0.75 s) placed in world axes under Link's root,
+  sprites faced to the camera; the fuse glow: a red point light (radius 360, strength 2.6) and halo at the ball's
+  centre, in 0.05 s / out 0.12 s with each flash. item_tools.inl Explode uses it with the remake's
+  SE_Item_Bomb_Explosion00/01 (make_drop_sounds.py TOOLS), falling back to the gas-trap explosion if the NIF is missing.
+- Built 747a5ff4ed27, deployed with Skyrim closed (backup OoTBridgeSkyrim.dll.before-bombfx), item / drop / fx meshes and
+  textures, sounds, JSON. Not seen in game.
+
+## 2026-11-30 ~23:55 - The Deku Nut's burst from the remake; rupees 90% opaque
+- User: "port over the deku nut effect and add it to the deku nut"; "rupees are still too transparent, you shouldnt be
+  able to fully see through them".
+- The remake's nut textures (static.vsetb names them; RctHit_DekuNutStun_00 is the enemy-side stun):
+  Flare_Star_DekuNutStun_00_Fi (a star glint, off-centre in its texture: re-centred) and Noise_Streak_DekuNut_Ray_00_Fi
+  (streaks, wrapped round a centre as a burst of rays). export_bomb_fx.py -> meshes/oot/fx/dekunut_flash.nif (Core,
+  Star, Rays; additive), textures dekunut_star / dekunut_rays (the core reuses bomb_flash).
+- bomb_fx.inl SpawnNutFlash: core 0.35 s to 4.5 m, star 0.45 s to 8 m and rays 0.5 s to 7.5 m (both turning slowly,
+  random roll), a white point light radius 1200 strength 7 dying over 0.45 s; item_tools.inl's nut (kind 4) uses it
+  with the remake's SE_Item_DekuNut_Explosion00 (make_drop_sounds.py TOOLS), Skyrim's light-beam flash as fallback.
+  The stun itself (AreaHit) is unchanged.
+- GLASS alpha 0.75 -> 0.9.
+- Built 8401e034500a, deployed with Skyrim closed (backup .before-dekunut), fx / item / drop files, sound, JSON. Not
+  seen in game.
+
+## 2026-11-30 - B-sprint makes Skyrim sprint (sprint footsteps)
+
+- User: "link doesnt make any sounds when sprinting". Link's footsteps are Skyrim's own, from the hidden run clip the
+  movement input drives (ApplyAnim). The B-sprint (sprint.inl) only sped up the follow steps, so Skyrim's graph stayed
+  in its run (log: running true, Speed 359.9 before and during the sprint): no sprint footsteps, no sprint to Skyrim.
+- sprint.inl: while Link sprints, the player really sprints in Skyrim (ActionSprintStart 0x3B4A7, re-asked every
+  400 ms while it isn't on; ActionSprintStop when the sprint ends, and while an attack runs so no sprint power attack).
+  GMST fSprintStaminaDrainMult is held at 0 meanwhile (restored after), so the cost stays SprintStaminaPerSecond.
+  Logs "sprint: Skyrim's sprint asked on / refused"; the anim-mode line now shows "sprinting".
+- Built clean, deployed with Skyrim closed: DLL a1e990372ac2 (backup OoTBridgeSkyrim.dll.before-sprintsound). Not
+  tested in game.
+
+## 2026-11-30 ~23:50 - The enemies fight as in OoT (src/oot_behave.inl)
+- User: "make lizalfos/dinoflos, wolfos, skulltula, bubble, poe, armos and redead/gibdo work like how they do in oot",
+  "as well as iron knuckle", "also like likes should work like they do in oot", "you can use the skyrim mods ive
+  installed to enable stuff like hopping off walls for the lizfalos" (Creature Motion only moves spider / chaurus /
+  hopper / flyer skeletons; Relics' LizalfosRace is the VampireBrute skeleton, so the leaps are ours).
+- New src/oot_behave.inl, after oot_enemies.inl; ootbehave::Frame after ootenemies::Frame. Relics' AI still paths and
+  swings; this adds: untouchable states through Skyrim's ghost flag (ExtraGhost; Link's blade skips ghosts and now tells
+  OnGhostSwing - blade_hit.inl - for the clang / guard clip); its own leaps (actor moved on an arc, AI off meanwhile,
+  ground snap at the end); hurting Link directly (health + hitreact::Start's OoT reaction); moves = "m_<name>" roles in
+  OoTBridgeEnemies.json (rebaked: lizalfos dinolfos wolfos skulltula bubble poe poe_big armos redead gibdo likelike).
+  - Lizalfos / Dinolfos: Link's new swing within 280 and facing -> 65 / 50 % dodge: a back jump (200 u), a side step,
+    or with a wall within 230 behind it a wall kick vaulting over Link (RunJump); ghost while airborne. Jump attack from
+    280-650 u every 5-9 s (strikes on landing unless Link's shield faces it: Repelled + clang). Side steps while circling.
+  - Wolfos: ghost while Link is in its front 70 deg within 500 u, except 1.3 s after its own attack; a swing on it =
+    clang + Guard_Shock; after 2 guards a backflip (240 u). Damage from behind x1.5 (+ Damage_Back).
+  - Skulltula: ghost unless Link is in its front ~50 deg (armoured back: clang + Damage_Sway); Falling clip when it
+    first spots Link.
+  - Bubble (Red / Blue / Green = fire / ice / toxic rules): ghost while aflame; Link's shield raised toward it within
+    110 u, or a tool's hit (health restored), puts the flames out 5-7 s (StopFx, Stun clip). Its touch while aflame:
+    Blue curses the sword 5 s (Link's hits zeroed in shield_deflect.inl's ProcessHit wrapper; frost shader on him), Red
+    burns (hitreact Burn), Green stings. White: no flames.
+  - Poe / Big Poe: every 7-12 s in a fight (or 60 % after a hit) Vanish -> hidden 2-4 s (culled, ghost, damage undone)
+    -> reappears 260-420 u from Link (Appear / GetUp) -> lantern spin leap at him (Attack St/Lp/Ed; the Big Poe's Jump).
+  - Armos: a statue at first (AI off, ghost, Disguised mesh, Disguise clip) until Link is within 170 u or strikes it;
+    wakes (GetUp, active mesh and eyes, AI on); 0.8 s after it dies it explodes (bombfx blast, Link hurt / knocked
+    down within 220 u).
+  - ReDead / Gibdo: reaching Link (95 u) while attacking or while he's frozen -> jumps on him: AI off, glued in front,
+    Link held 5 s (linkfreeze::Hold, tap X to break), a bite per Attack_Adult loop; lets go with Attack_Ed, 8 s cool.
+  - Like Like: touching Link (85 u) -> swallows (Eat_St / Eat_Lp, held 4 s, tap X); after 3.5 s it eats his equipped
+    shield (into its inventory: its remains drop it) and spits him out (Eat_Success+Eat_Ed, knockdown); escaped: Eat_Fail.
+  - Iron Knuckle: SpeedMult 60 in armour; below half health the armour shapes come off (blast + clang), SpeedMult 130;
+    its axe blows (attack clip passing wind-up -> strike) throw dust, the hammer's ground-hit sound and a camera shake.
+- Safety: the ghost flag and AI switch are saved with the game, so each actor starts from what it has (cleared) and an
+  actor unloaded mid-leap / mid-grab gets its AI back. INI OoTEnemyBehaviours=1 (0: looks and clips only).
+- Built f895eac3ed84, deployed with Skyrim closed (backup OoTBridgeSkyrim.dll.before-behave). Not seen in game:
+  every number above is a first guess to be tuned in play.
+
+## 2026-11-30 ~23:50 - A Skyward Sword stamina wheel, switchable with the BotW one in the menu
+- User: "make another stamina wheel but in the style of skyward sword, and let you switch between styles in the menu",
+  with two reference shots, then: almost-empty should still flash red (Skyward Sword's own doesn't), the gauge sits
+  lower (by Link's waist), it drains right to left (what's left when low is on the left), and the slice dividers are a
+  slightly darker green, not white.
+- tools/make_oot_menu.py `sswheel_sprites`: a lime-slice disc (8 rounded slices, darker green dividers and heart,
+  darker rind), a dark 3-degree wedge for the used-up part, and a gold rim lit from the top left with a pointer tab at
+  ~1 o'clock. Layout `hud.sswheel` (diameter 0.06 H, 0.035 H left of Link's waist).
+- src/oot_hud.inl `DrawWheelSS`: one gauge for all of Skyrim's stamina; the face drawn whole, wedges cover the used
+  part clockwise from 12. Lime; under 25% it flashes red (faster under 12%); red pulsing while exhausted (as BotW's).
+  UpdateWheel anchors it at 0.5 of Link's height (BotW: 0.85).
+- Settings tab: new Kind::Choice (names in `fmt`, "A|B"); "Stamina wheel style" = Breath of the Wild | Skyward Sword,
+  INI `[Combat] StaminaWheelStyle=0/1`. The wheel itself still needs `StaminaWheel=1` (the user has it off for
+  another stamina mod).
+- Built, deployed with Skyrim closed. Not seen in game yet.
+- (~00:10) User: "make sure the bubbles have their fire effect too if they didnt already" - only the Red one had one
+  (Skyrim's fire aura; Blue had the frost aura, Green the poison one); OoT's are all flaming skulls. Bubble variants
+  red / blue / green (export_enemy_nifs.py add_flame: node OoTFlame under Head round the skull, three additive flame
+  planes - outer, hot inner, back tongue - generated flame_tongues_d.dds, colours 1.0 0.38 0.08 / 0.25 0.55 1.0 /
+  0.35 1.0 0.3); rules Nameless Red / Blue / Green -> variant (no Skyrim fx). The plugin (FlameFrame) turns OoTFlame to
+  the camera and flickers it; a doused Bubble's flames go out (in.flameOut), back when they relight.
+  "also bubbles dont need to disable links sword": the Blue Bubble's curse removed (its touch stings like the Green's;
+  shield_deflect.inl back as it was). The flame texture reworked (ragged tongues, hot core; the first was a round blob)
+  and all three planes put behind the face (outer 1.04 x 0.95 m): fire round the skull and above it, its face showing.
+  Render work/renders/enemies/bubble_flames.png. Built 2427488ba1f7, deployed with Skyrim closed. Not seen in game.
+
+## 2026-12-01 ~00:40 - Bubble fire like the remake's; Bubbles fall when doused; Tektites hop; the gear's material look on the creatures
+- User: "the fire effect isnt right, it isnt fitting the bubble like it does in oot". The remake's Bubbles
+  (Effect/Enemy_Bubble_Blue / _Green / _White: Enm_Bubble_*_Barrier02, _Barrier_Glow, BarrierStart / Cancellation -
+  particles off a sphere round the skull, Miasma_BarrierEmmision; Red: Enm_BubbleRed_Burn_FireLoop_00, Fire_Loop_Core,
+  Fire_Top, Fire_Circle_Mesh) wrap the skull in rising flames; the first export was one big sheet behind it. Now
+  add_flame: 11 flame tongues on their own nodes Flame00.. round the skull's outline (OoTFlame faces the camera), each
+  standing out from the edge and leaning up (longer at the top: 0.2-0.57 m, 0.24-0.34 m wide, overlapping), a glow
+  behind; the flame texture reworked (ragged tongues). The plugin flickers each tongue at its own pace. Render
+  work/renders/enemies/bubble_flames.png.
+- "bubbles should also be able to fly with Creature Motion but should fall to the ground": Relics' BubbleRace is the
+  Ice Wraith skeleton, flown by Creature Motion's [IceWraith] profile (bAlwaysFly; its log counts 31 flyers). Doused
+  (shield / tool), a Bubble now drops to the ground below (a leap, 0.25-0.9 s), lies there with AI off (Stun_St+Lp+
+  Land) where the sword reaches it, and when its flames relight gets up (Stun_Ed) and Creature Motion has it again.
+- "apply the oot behavior to tektites": hops in bursts (130-230 u, toward Link from +-50 deg, sometimes away when close,
+  never into a wall; Jump_St+Jump_Lp+Landing), pauses, and from within 240 u a pounce (Jump_2_St+Jump_Lp+Attack_Hit)
+  that hurts Link on landing unless his shield faces it. Water skating not done (the leaps land on the ground below).
+- "apply the fix the other chat did to links gear to make these creatures look they fit in skyrim": export_enemy_nifs.py
+  uses export_item_nifs.py's look="hard" for every opaque / cut-out creature shape: specular and glossiness from the
+  remake's roughness map, Skyrim's environment-map shader (cubemap ShinyDull; Ore_Steel for the Iron Knuckle, Stalfos,
+  Moblin, Lizalfos, Dinolfos; ShinyGlass for the Gold Skulltula) through a Community Shaders complex-material env mask
+  (metal reflects in its own colour with Extended Materials). Glowing-eye shapes keep the glow shader, the Poes' ghost
+  stays blended, the lantern goes hard. All enemies re-exported.
+- Built 422688282986, deployed with Skyrim closed (backup OoTBridgeSkyrim.dll.before-tektite), all enemy meshes / textures, the
+  tektite / bubble clips. Not seen in game.
+
+## 2026-12-01 — The remake's Z-target camera, DoF and vignette (src/lock_camera.inl)
+- User: "add in oot's lock on camera when i activate z targetting, that includes the DoF effects", "and possible
+  vignetting", "remember the camera also adjusts when it needs to".
+- Source: the remake's PlayerCamera actor pack (romfs Pack/Actor/PlayerCamera.pack.zs, zstd pack.zsdic):
+  GameParameter/PlayerCameraParamLockOn/{LockOn, LockOn_Child, LockOnHuge, LockOnHuge_Child}. LockOn: RadiusNear/Far
+  3.8/5.8 m, LngNear/Far 27/5 deg, LatOffsetNear/Far 7/12 deg (_High same), AtOffsetVNear/Far -0.05/-0.6 m
+  (_High -0.2/-0.6), DistMin/Max 1/10 m, TargetHeightMin/Max 1.68/3 m, FramingMaxRatio X 0.6 Y 0.7, FramingMinRatio
+  Y -1.0, FovyNormal 50 / FovyHigh 60. Child: radius 3.3/5.0, lat 5/10, DistMax 8. Huge (6-9 m targets): radius 4,
+  lat -12/-6 (camera low, looking up), AtOffsetV 1.1/0.6, Dist 4/12. Chase RadiusMax 10 m.
+- No lock-on DoF preset exists in the data (agl/DepthOfFieldParam: Artwork, IconCapture, MainField, Tapestry, UI,
+  Viewer; MainField: far DoF only, vignette black alpha 0.75 but EnableVignettingColor False).
+- Camera: orbit spot round Link from those presets (distance and target-height blends, Huge from 4.5-6 m tall), the
+  side kept per target; backs off up to 10 m until both Link and the target fit the remake's framing box; eased
+  (LockCameraSmoothing 0.10 s), then pulled in front of walls (CastIgnoringActors from Link's head, not eased).
+  aim_camera.inl's TpsHook places it (lock-on first, aim view over it); FollowCamera looks from it at the point between
+  Link and the target (+AtOffsetV). Swings in / out over LockCameraBlend 0.25 s.
+- DoF: Skyrim's image space DoF via ImageSpaceManager overrideBaseData (copy of the current base data, DNAM replaced:
+  strength LockDOFStrength 0.8, distance camera-target + LockDOFMargin 150, range LockDOFRange 1400, sky blur radius
+  step LockDOFBlur 3); also written into the frame's composite. Once per lock, 0.5 s in, the log says whether the
+  rendered DoF matches ("lock camera: DoF check"). The user's SkyrimPrefs has bDoDepthOfField=1. Released on save/load.
+- Vignette: menu.dds "lens vignette" (the remake's Vignetting_00 made whole), black at LockVignette 0.5, under the HUD.
+- Settings tab (Combat): Z-target camera, Z-target depth of field, Depth of field strength, Z-target vignette.
+- Built, deployed with Skyrim closed (DLL + the new INI block inserted into the deployed INI after LockPitch; the rest
+  of the user's INI untouched). Not seen in game.
+- (~01:20) User: "those flames look even worse the flames should complely cover the bubble", a reference of the remake's
+  Red Bubble (the skull inside a fireball aura, flames high above and round it, its face and blue eyes showing), then
+  "still not completely covering them" and "the flames make it hard to see the bubble". The aura is now the remake's
+  own looping flame, Fire_DekuStick_Loop_01_Fia (romfs Tex -> work/bubblefx/png via BntxDump; 12 frames, R heat, G the
+  flame's body), coloured per Bubble (white only at the hottest -> its colour -> dark edge; edges of the frames faded)
+  into a 4 x 3 atlas bubble_fire_<red|blue|green>_d.dds. add_flame: 7 sprites Puff0..6 under OoTFlame, each with the 12
+  frames as child quads: a 1.0 x 1.45 m flame behind it all, one behind each wing, one rising off the top, three faint
+  ones in front over the jaw and wings (brightness 0.16-0.18; behind 0.75-0.85). The plugin plays each at 20 fps from
+  its own phase (one frame shown), breathing. Render work/renders/enemies/bubble_flames.png. Built 8494da01482a, deployed with
+  Skyrim closed. Not seen in game.
+- (2026-12-01) User: "hookshot/longshot is pulling me up objects like intended but its always doing it when possible, i
+  just want it to take me all the way up if i aim at the top with the longshot". The wall lift (item_tools.inl
+  PlanWallLift) reeled Link up any upright face with a top within HookshotWallLift (1500) units above the claw.
+  HookshotWallLift is now 200 (code default, repo INI, deployed INI; backup OoTBridgeSkyrim.ini.before-liftaim): the claw
+  has to bite within ~200 u under the top edge (aimed at the top) for the lift; hooked lower he hangs at the claw
+  (FreeClimb's chance) and drops as before. INI-only change in game (no DLL rebuild). Not seen in game.
+
+## 2026-12-01 — Talk focus: OoT's Z on a friendly NPC (plugin.cpp lock-on, reader StickTurn)
+- User: "add some type of function like in oot where in can focus on a non hostile npc without bringing up my shield or
+  the ztargetting arrows, mostly for conversation purposes", "it should use the same button as the regular z
+  targetting", "thats how it already works in oot, they use the same button".
+- Z with no enemy to target (LockNPCs=0) focuses the best actor Link can talk to (not hostile, race AllowPCDialogue,
+  within LockRange / LockAngle, line of sight; followers included); a second Z moves to the next one. Enemies always
+  win. g_lock.talk: the lock-on camera / DoF / vignette, Navi's talk colour (green) and her Wait clip; no lock-on arrows,
+  no enemy bar, no tool homing (item_tools LockedOn), no Skyrim block (GuardTick). A friendly turning hostile becomes an
+  ordinary Z-target. INI / Settings tab TalkFocus=1.
+- The shield is OoT's own (the remake raises it on ZL), so host flag kTalkFocus (protocol.h 1<<5) has the reader's
+  StickTurn feed OoT an exclusive left stick (the input hold the menus use), so ZL shouldn't reach OoT. Unverified that
+  the exclusive stick holds buttons: the log says "talk focus: OoT's shield UP/down N s in" once 0.4 s into each focus.
+- Built, DLL + INI line deployed with Skyrim closed. The running reader needs a restart for kTalkFocus. Not seen in game.
+
+## 2026-12-01 ~00:30 - Keese hybrid behaviour; the Blue Tektite on water; paralysis holds Link's pose
+- User: "now work on the other tasks, i was also wondering if keese could have some type of hybrid behaviour between how
+  they're set up now and in oot".
+- Keese (oot_behave.inl Keese): Creature Motion still flies them, Relics' AI still paths them. Out of a fight and far from
+  Link, one perches on a wall near it (a ray finds a wall within 450 u; Land, then Wait loops; AI off, back to the wall)
+  until Link is within 650 u, it's hurt or a fight starts (Takeoff_Wall_St+Takeoff_Wall). Flying, the model flutters
+  about the actor (in.extra: a few sines, 3-14 u; new Inst::extra offset in oot_enemies.inl). In a fight, every 3-6 s
+  from 180-750 u: a dive at Link's chest (Attack_St+Attack_Lp) -> on arrival Attack_Ed and its element - Fire burns
+  (hitreact Burn; then its flames are gone: StopFx, as in OoT), Ice freezes, Thunder shocks, plain bites (Jolt) - or
+  Attack_Miss + clang off his raised shield; then Escape up and back (260 u, +160). A blow it survives knocks it out of
+  the air half the time: down to the ground (Stun_St+Lp+Land), 2.5 s, Stun_Ed, flying again.
+- Blue Tektite: a hop whose landing is water (TESObjectCELL::GetWaterHeight above the ground) lands on the surface and
+  sits there (AI off so it doesn't sink; Wait_Water) until its next hop; the Red Tektite never hops into water.
+- Paralysis / grabs hold Link's pose: hit_react.inl (idle since 23:11) got Paralyze(secs) / Unparalyze() - its Freeze
+  (the pose snapshot) without the ice shader or the ice break; link_freeze.inl calls it for a paralysis, a ReDead's bite
+  and a Like Like's swallow, and ends it when he taps free.
+- Built 2992aabf5d8a, deployed with Skyrim closed (backup OoTBridgeSkyrim.dll.before-keese), keese / tektite clips. Not seen in game.
+
+## 2026-12-01 ~00:15 - Link's outfits on the tools' material look
+- User: "can you do these style of fixes to link and his outfits, let me see a render of them before you actually
+  implement them though"; approved from before/after renders ("sure, i honestly dont see much difference though").
+- convert_textures.py look "hard" (default now; OOTR_LINK_LOOK=cloth = old): outfit materials (not skin, face, hair,
+  eyes, brows, lashes, teeth, feather; not the woven cloth bake_cloth_tile.py bakes - adult Mt_Angin, child Mt_Cloth /
+  Mt_Cloth_Pants, TILE_BAKED) get specular SPEC_HARD x smooth^2.5 (cloth stays matte, leather / fittings sheen), metal
+  x smooth, and a <mat>_m.dds CS complex-material env mask (metalness 0.8 x Mtl), "env_mask" / "gloss" in
+  materials.json. export_oot_skeleton_nif.py apply_hard_look (env-map shader, Ore_Steel cubemap; child via the same
+  write_shape) for new builds.
+- The deployed adult NIF was built by hand with env settings the one-click build doesn't set (Simple Tunic clothing
+  DAE, tunic DAEs), so new tools/apply_link_look.py patched the built linkadult_oot.nif / linkchild_oot.nif in place
+  (PyNifly load + save checked: same 543 / 449 blocks, types, sizes, strings; geometry, skin, nodes unchanged after):
+  25 adult shapes (Kokiri, Goron, Zora outfits, boots, gloves), 8 child; 70 texture files from work/linklook. Tunic
+  matdumps regenerated into work/linklook_<Kind>_matdump.txt.
+- Note: bake_cloth_tile.py is not in the one-click build; a full rebuild would lose the tunic weave (pre-existing).
+- Deployed with Skyrim closed (NIF backups .before-linklook; repo backups work/linklook/backup). Not seen in game.
+- Follow-up, user: "i should be able to start a dialogue with the lock on camera, and then let go of the trigger and i
+  should stay in that camera mode until the dialogue ends". UpdateLockOn: with a lock (talk focus or any) up when
+  Skyrim's DialogueMenu opens, g_lock.dialogue holds it on the speaker (MenuTopicManager speaker / lastSpeaker; the lock
+  moves to them if it was on someone else) whatever Z, the pad (Skyrim's during dialogue), range or sight do, until the
+  menu closes ("lock-on: released (dialogue over)"). The mapping isn't turned meanwhile. Navi keeps her talk colour.
+  Built and deployed with Skyrim closed; not seen in game.
+
+## 2026-12-01 - The remake's masks on d-pad up (Equipment tab "D-pad Up" row), Relics of Hyrule's masks, Mask of Truth
+- User: "can you port over the mask system from oot, it will also need a menu that lets me unequip the lens of truth so
+  it will be triggered with dpad up, these masks will also work as replacers for the relics of hyrule masks".
+- The remake's own system (GameData, hashed names checked): PlayerStatus.EquipHeadArmor (String64) names what OoT's
+  d-pad up puts on - Armor_GlassTruth (the Lens) or Armor_Child_Mask_<Keaton|Skull|Spooky|Bunny|Goron|Zora|Gerudo|
+  Truth|Amiibo0|Amiibo1> ("" nothing); PlayerStatus.IsActiveHeadArmor is set while it is on; IsGet.Armor_Child_Mask_*
+  owned. No AnotherEraEquipHeadArmor exists. Amiibo0 = "Fairy-Kid Mask" (N64 Link face), Amiibo1 = "Princess Mask".
+- Reader (tools/ootbridge_reader.py ItemWatch): _head publishes headValid / headArmor (0 nothing, 1 Lens, 2+k mask) /
+  headActive / masksOwned (items.h, appended at +3744; block 3752 bytes); request "head <GlassTruth|Mask_<kind>>"
+  (owned; masks child only) is written by _head once d-pad up's armor is off (as the boots). Age guard: adult Link with
+  a mask on d-pad up -> the Lens (or nothing), the child's mask put back when he is a child again.
+- Plugin: item_menu.inl Equipment tab re-laid (EquipCellPos): boots + tunics on one row, "D-pad Up" rows (Lens + ten
+  masks, six to a row), d-pad walks by nearest cell; RequestHead / DpadHead / HeadOn / MaskOwned. menu_ui.inl
+  DrawEquipment draws it (gold = on d-pad up, "Worn" while on). oot_hud.inl: d-pad up shows the slot's icon, lit while a
+  mask is on. New masks.inl: Worn() (OoT's d-pad up mask while following, else a Relics of Hyrule mask the player
+  wears); Relics of Hyrule's Keaton Mask 3AE702 / Mask of Truth 3A95F7 (MaskofTruthKeywordRoH: Gossip Stones) / Zora
+  Mask U 785742 (water breathing) put on with OoT's (added while worn when the player has none, taken back; taken off on
+  saving); the Mask of Truth's thoughts on the crosshair actor (relationship rank via GetRelationshipRank conditions,
+  bounty, lenstruth::SecretKind, animals). item_models.inl: mask_<kind> on Head_2 (x MaskAdultScale on adult Link).
+  outfit_look.inl: remark condition "mask" (none / any / kind); OoTBridgeRemarks/10_Masks.json (44 lines).
+  INI [Masks] MasksRelics, MasksRelicsWorn, MaskTruthThoughts, MaskTruthSeconds, MaskAdultScale.
+- Models: tools/export_item_nifs.py HEAD_ITEMS mask_<kind> (child armor, rigid in Head_2's bind frame like the Lens;
+  previews work/masks/preview: faces +Y, as the Lens). Icons + names: make_oot_menu.py icon_names.
+- Gotcha: export_item_nifs.py rewrites OoTBridgeItemModels.json without the keys later tools add (drops, hook_parts,
+  nocked_arrow, the slingshot band entry): run alone it drops them. Restored from the deployed copy + the mask entries.
+- Relics of Hyrule has no Skull / Spooky / Bunny / Goron / Gerudo mask (searched every plugin in MO2).
+- Built a5bc3c1c5bfc, deployed with Skyrim closed (DLL / ItemModels backups .before-masks; INI [Masks] inserted).
+  The running reader must be restarted for the head armor fields. Not seen in game; OoT's d-pad up taking a written
+  EquipHeadArmor without a pause is unverified (the boots work that way).
+
+## 2026-12-01 ~01:00 - Rupees solid gems; Nayru's Love from the remake's own effect; a stronger Link look drafted
+- Rupees (user, with a photo of the remake's blue rupee: "you shouldnt really be able to see through them"): opaque
+  (GLASS alpha 1 = drawn opaque, env 1.0, full specular), metalness 0.45 so reflections carry the gem's colour, deeper
+  colours (export_drop_nifs.py RUPEES green 0.10/0.80/0.18, blue 0.10/0.28/1.00, red 0.95/0.07/0.07), glow 0.4.
+- Nayru's Love (user: photo of the remake's, "can you get the actual nayrus love effect from the game files", "it is a
+  diamond"): read romfs/Effect/Item_NayruLove.vsetb (emitters magic_in_01, magic_edge_01, magic_out_01, sp, bg; textures
+  Noise_Perlin_Nayru_00_Fc, Noise_Abstract_01/07_Fi, Noise_Fog_Remapped_00_Fi, Noise_Abstract_Distortion_00_Ice/Light_Dst,
+  Shape_Gradation_Square_00_Disc_Fi). Its mesh Shape_Octahedron_NayruLove_Mesh_01_Sphere (340 verts at 0x635F0, UV0
+  0x645E0, 576 u32 tris 0x61AF0) is an octahedron-topology sphere with a lat-long UV0; the diamond comes from the
+  shader and the HardEdge normal map's eight-face layout - so export_nayru_nif.py builds that diamond exactly on the
+  normal map's layout, bigger (HALF_W 1.25, HALF_H 1.7 m adult; plugin k 0.82 young Link, at the waist). Two shapes:
+  NayruLove_Glass (BSLightingShaderProperty glass: alpha 0.2 pale cyan with the Nayru noise, ShinyGlass cubemap,
+  glossiness 180, specular 2, double sided, no depth write) and NayruLove_Crystal (effect shader, additive: face-border
+  lines + glow on that layout, falloff). oot_magic.inl fades both (glass materialAlpha), drifts the glass noise.
+  The remake's distortion (refraction) and in/out dissolve are not ported. Render scratch nayru_compare.png.
+- Link "strong" look drafted only (convert_textures.py OOTR_LINK_LOOK=strong -> work/linklook_strong): smoothness lifted a
+  quarter, dielectric specular smooth^1.6, env kept at the deployed level (the first draft's 0.8 dulled the leather).
+  Not applied - waiting for the user's OK.
+- Built 9cb55394bc0e, deployed with Skyrim closed (DLL and nayru_love.nif .before-nayru), rupee drops and textures,
+  Nayru NIF and textures. Not seen in game.
+- Majora's Mask: not in the remake's files (every Tex / UI colour texture decoded and ranked by its colours, salesman,
+  tapestries, text, Longshot mods: none). Dropped at the user's word ("give up on majoras mask"). Scratch:
+  work/masks/majora (thumbnails of every decoded texture, colour scores).
+
+## 2026-12-01 ~01:10 - Link's stronger outfit look applied
+- User: "Yes, apply it" (the "strong" draft with the leather colour kept). convert_textures.py's default look is now
+  "strong" ("hard" / "cloth" = the earlier ones). tools/apply_link_look.py --from work/linklook_strong put the 70 textures
+  in place and re-patched linkadult_oot.nif (25 shapes; glossiness raised on 24, e.g. belts 54 -> 71, boots 38 -> 56) and
+  linkchild_oot.nif (8); geometry and skin unchanged, every texture present.
+- Deployed with Skyrim closed (NIF backups .before-linkstrong; repo backups work/linklook_strong/backup). Not seen in game.
+
+## 2026-12-01 - Music: no Saria's Song in the wilds, less repetition
+
+User: "can you remove sarias song from the overworld, also overworld tracks seem repetitive".
+- Out: the remake's BGM_LostWood and TotK's "Lost Woods" (both Saria's Song). BotW's "Maze Forest" (the Lost Woods
+  fog theme) stays: it doesn't quote Saria's Song.
+- Repetition: the remake's loops were 240 s (a 30-60 s body 4-6 times in a row), now 150 s; every region shared the
+  same three field themes (half of each list), now two field themes and 9-16 region tracks each (31 more: BotW Hyrule
+  Castle Town / Lon Lon Ranch / Great Deku Tree / Sheikah Tower / Zora's Domain day, TotK's eight "Outside a Shrine"
+  themes, sky fields, Light Dragon, Skyview Tower, Dragonhead Island, Gerudo Ruins, Intense Heat, Lookout Landing for
+  towns); Skyrim's 30 s silent spacer after every two tracks (`_spaced`). Only tracks some music type plays are built
+  now. 143 tracks, 599 MB.
+
+## 2026-12-01 - Mirror Shield: the witches' beam bounce for sprays; Link held in his guard; the beam hurts all it touches
+User: "what about the deflect function i asked you to add for spray type attacks, where link reflects it like the beam in
+that boss fight with the two witches" (it only bounced inside the 0.3 s timed window, answering with one Firebolt /
+Ice Spike / Lightning Bolt), then "Yes, rework it", then "when redirecting the beam link should do the correct
+animation and should be stuck in place, that beam he redirects should damage anything it touches".
+- src/mirror_shield.inl: MirrorShield=3 now bounces sprays and beams the whole time the shield is up (MirrorSprayHeld=1,
+  the witches' first phase); missiles keep the timed rule, and a held shield still absorbs them (second phase).
+- The stream (EmitStreams): while the spray touches the shield (contact from CheckAbsorb / CutStreams within
+  MirrorStreamGap 0.3 s), Link casts the caster's own spell (Flames, Frostbite, Sparks...) at his aim every
+  MirrorStreamEvery 0.1 s (Z-target, else the nearest foe in front, else the caster). MirrorStream=0: the old bolts.
+- The beam's damage (HurtAlongBeam): every actor but Link and his mount within MirrorBeamRadius 60 (+ its bounds) of
+  the line from his shield to the aim, up to the spell's projectile range (MirrorBeamRange 2000 at most), in his line
+  of sight, takes the spell's hostile value-modifier damage per second x MirrorBeamPower for the time since the last
+  cast, after element and magic resistance (each capped at 85 %). The casts then carry hostile effectiveness 0 (they
+  draw the beam and turn the one it reaches on Link). MirrorBeamDamage=0: the casts do the damage themselves.
+- Held in place (SetHold, MirrorBeamHold=1): following, new host flag kStickHold (protocol.h 1<<6) has the reader's
+  StickTurn feed OoT a neutral exclusive stick while its buttons pass, so R keeps OoT's own guard (Guard_Crouch; Z+R
+  its standing shield guard) and Link can't step away; lowering the shield lets go. Follow off: Skyrim's block pose,
+  its movement handlers refused (g_holdMovement in plugin.cpp) and moveInputVec zeroed.
+- Log lines "mirror shield: ... bounces off the shield", "goes at", "hits X", "ends", "Link holds the beam";
+  reader "stick turn: stick hold on/off".
+- Built clean, deployed with Skyrim closed (DLL FF5F1572F5F5, backups .before-mirrorstream for DLL and INI; new keys
+  inserted after MirrorShieldBreath in the deployed INI). The reader needs a restart for kStickHold. Not tested in
+  game: whether a concentration spell cast from code every 0.1 s draws a smooth stream is unknown.
+
+## 2026-12-01 ~02:00 - The remake's hit effects on Link's sword hits (src/hit_fx.inl)
+- User: "can your work on porting the hit effects from links attacks to skyrim".
+- The remake's sets (romfs/Effect/static.vsetb; each emitter's name and textures read from the PtclBin's reflection data,
+  method in work/hitfx/README.txt): RctHit_Damage_00 = spark_after / spark_stop_unite / spark_stop_outer
+  (Spark_Line_01_Fi streaks) + spark_chip (Spark_Chip_01_Fi); RctHit_Damage_Lethal_00 = those sparks +
+  flare_line_dir_bill (Flare_Burst_00_Fi x Noise_Abstract_12_Fi) + flare_burst_add (Flare_Radial_00_Fi) + light
+  (_noslow adds flare_burst_center, Flare_Radial_03_Fi); RctHit_Ineffective_Enemy_00 = ripple (Liquid_Specular_00_Fi),
+  flash_Circle (Glow_Sphere_02_Fi), flash_flare (Flare_Radial_04_Fi), impact_lens (Flare_Lens_00_Fi);
+  RctHit_Ineffective_Ground_00 = impact_ (Flare_Radial_Impact_00_Fi), spark_flare (Glow_Sphere_00_Fi), Smoke /
+  Smoke_jet (Smoke_Thin_00_Fca, 8 frames), light. Vfx3 colours / counts / speeds not decoded: OoT's hit-mark colours
+  from memory (white-yellow core, orange sparks; white-blue for no effect), timings by eye from the preview.
+- New tools/export_hit_fx.py -> meshes/oot/fx/sword_hit.nif (Line_00..11 streaks along +Y, Chip_00..07, Burst, Add,
+  Dir, Lens, Circle, Star4, Ripple, Impact, Glow, Smoke_00..07; additive white textures tinted at run time, smoke
+  alpha blended) + textures/oot/fx/hit_*.dds. build_assets.py step items extracts the 13 textures and runs it.
+- make_drop_sounds.py TOOLS "ReactionHit": SE_ReactionHit_HitSword00, _HitSwordCritical, _Mukou_Metal00,
+  _HitObj_Stone00..02 -> sound/oot/items (itemtools::ToolSound).
+- New src/hit_fx.inl (hitfx): blade_hit.inl's Strike now passes where the blade met the body (closest points of the
+  blade sub-step and the body capsule, on the body's surface) and the swing direction; the hit is held up to 0.12 s for
+  Skyrim's TESHitEvent from the player on that target: kHitBlocked -> the Ineffective_Enemy flash + Mukou_Metal;
+  else dead / health <= 0 -> Lethal + HitSwordCritical; else Damage (sparks, a small flash and light) + HitSword00.
+  No engine melee hit (DoDamage path) resolves next frame. Great Spin reach-only (magic) hits show nothing; fists and
+  the reach-cone fallback (BladeHitbox=0) neither. Sprites: streaks axial-billboarded along their flight with drag,
+  chips falling, flares camera-facing with roll; point lights as bomb_fx.inl; at most 12 effects alive.
+- Wall strikes: while the blade's sweep is active, rays prev tip -> tip and grip -> tip through CastIgnoringActors;
+  a hit on a non-floor surface (|normal.z| <= 0.7), once per attack and only if no body was struck -> the
+  Ineffective_Ground effect + HitObj_Stone0x.
+- INI [Combat] HitEffects=1, HitSounds=1, WallSparks=1 (repo + deployed INI; Skyrim's own impact blood/sound unchanged).
+- Built 81ef0b784347 (DLL+PDB in work/crash_builds/81ef0b784347). NIF, DDS, WAVs and INI keys deployed to
+  "OoT Bridge (test)"; the DLL NOT deployed: Skyrim was running. Preview: work/hitfx/preview.png. Not seen in game.
+- 2026-12-01, from the user's in-game shot (gauge left of Link, on his shield): "it should be on the right side and
+  further away from the character, the same distance as the botw one" -> `hud.sswheel` x offset 0.15 H right (BotW's
+  `hud.wheel` value), still at waist height. OoTBridgeMenuUI.txt regenerated; DLL rebuilt (fallback default only) but
+  not copied, Skyrim was running - the layout file alone moves it after a restart.
+- Follow-up, user: "link is trying to draw his shield when using the dialogue lock on he starts and stops the shield
+  animation over and over again". Log: "talk focus: OoT's shield UP" for ~25 ms every ~0.43 s - so the exclusive stick
+  does hold OoT's buttons, but StickTurn sent each 12-frame stick only after the last one's reply, and in that gap OoT
+  read the real pad (ZL). Reader StickTurn now pipelines: QDEPTH 2 sticks of QFRAMES 4 always queued, a new one sent as
+  each finishes (also helps kSneakWalk). It logs "stick turn: the queue ran dry N times" from the replies' frame numbers,
+  or "queue held for the last 5 s" during a talk focus. A second reader (started by me before OoT, never connected)
+  had been writing an empty guest state once a second; stopped. One reader now runs in the Terminal tab "OoT reader".
+  Not seen in game (Skyrim was closed).
+
+## 2026-12-01 - Deku Nut burst at Link's feet
+- User: "deku nut effect appears too far away from link". The burst (and its stun area) was 200 units ahead, 60 up;
+  now 60 ahead, 30 up, from new INI keys DekuNutDistance / DekuNutHeight ([Tools], item_tools.inl).
+- Built 732449d41fad, deployed with Skyrim closed (DLL and INI backups .before-nutdist; keys inserted after
+  DekuNutRadius in the deployed INI). Not seen in game.
+
+## 2026-12-01 ~02:10 - FreeClimb: Link froze at cliffs; the climb as automatic as the mantle
+User: "sometimes when running up towards a cliff and not pressing any input link will just stand completely still and
+stop playing animations, also would it be possible to bind links climbing animations like how we have our mantle system
+set up, if its too high for an oot style mantle it would activate free climb".
+- Log 01:28-01:55: the mantle -> FreeClimb chain already ran (01:45:04 mantle onto a 2.34 m ledge; 01:45:10 a taller rock
+  face: handover, the bridge's keyboard chord, caught on try 2 after 1.85 s, climbed, "Released: descending reached
+  ground"). Two freezes: (1) FreeClimb refused try 1 / 3 ("Climb entry rejected: body clearance blocked", rock
+  RockCliff02) and the bridge waited out FreeClimbCatchSeconds 2.5 s with OoT's input held - Link stood still; (2) 01:46:17
+  "FreeClimb took the player" with gravity 0 for ~0.8 s while Link ran up a slope - FreeClimb's log has NO line that
+  minute: another false gravity reading, follow paused ~0.75 s. (The 01:50-01:51 "brain stale" lines were the item menu
+  pausing Skyrim, not cliffs.)
+- Detection: once FreeClimb's log is readable (g.logLive) only its own lines count - "Character rig attached" / any
+  "Motion a -> b" (b != 0) on, "Released:" / "Pose release:" / "Motion a -> 0" off; gravity normal 2 s clears a missing
+  release; zero gravity >= 1.5 s still counts (a grab it didn't log). No log: gravity >= 0.45 s as before.
+- Refusals: "Climb entry rejected: why" during a handover is counted and logged; try 2 starts right after a refusal
+  (>= 0.65 s, after try 1's keys are up) instead of at 1.3 s; refused twice, or both tries done and 0.4 s with no catch,
+  -> follow resumes at once (2 s cooldown on walls). FreeClimbPushSeconds 0.35 -> 0.25 (code and both INIs; the mantle's
+  push is 0.2). Built clean, deployed (.before-logdetect). Not tested in game.
+- Follow-up (user: "can you add an option to replace skyrim impact sounds with oot ones?", "this should be toggable on
+  and off in the custom menu"): ReplaceImpactSounds=1. hit_fx.inl hooks BGSImpactManager::PlayImpactDataSounds at its
+  entry (ID 35317 / 36212, SkyrimSE+642610 on 1.7.104, prologue 48 89 5C 24 08 checked against the exe; stub + branch
+  like hitreact's KnockExplosion hook; trampoline 128 -> 192). blade_hit.inl's Strike calls hitfx::ExpectHit right
+  before Skyrim's hit: for 0.4 s, impact sounds within 200 u of the contact point or the target's middle are not played
+  (flesh hits, shield / weapon blocks); the remake's sound plays instead (needs HitSounds). The "hit fx:" log line
+  counts the muted ones. Hit sounds no longer need HitEffects. Settings tab (Combat): Hit effects, OoT hit sounds,
+  Replace Skyrim's impact sounds, Sparks on walls - all live.
+
+## 2026-12-01 - OoT's red damage flash on Link (src/damage_flash.inl), toggle on the Settings tab
+- User: "can you add an optional feature where link flashes red like in oot when he gets hit, it should be toggleable
+  from the custom menu".
+- OoT's Player_Draw: while the invincibility timer runs, Link is drawn under red fog (Gfx_SetFog2 255 0 0, far = 4000 -
+  cos(phase) x 2000); the phase steps CLAMP(50 - timer, 8, 40) x 256 binary-angle units per 20 fps frame. Here: every
+  BSLightingShaderProperty under g_link.root without Own_Emit gets Own_Emit + emissive (1, 0, 0) x DamageFlashStrength
+  x (0.2 + 0.8 x (0.5 + 0.5 cos)) for DamageFlashTime s with that phase step (~2.3 -> 3.1 pulses a second); the shapes'
+  own colour / multiplier / flag restored after (properties held by NiPointer, so a model swap mid-flash is safe).
+  Shapes already self-lit (Master Sword glow shells, a charged Mirror Shield) are skipped, so their own code keeps them.
+- Triggered by hitreact::Start (every reaction: Skyrim hits, oot_behave's OoT-enemy attacks, falls, knockdowns) and by
+  any unblocked TESHitEvent that took health even with no reaction (climbing, riding, the quiet window).
+- INI [HitReacts] DamageFlash=1 / DamageFlashTime=1.0 / DamageFlashStrength=0.85 (repo INI; appended to the deployed
+  one); Settings tab: Combat > "Red flash when hurt". Built clean; deployed with Skyrim closed: DLL 38af091f
+  (.before-damageflash; DLL+PDB work/crash_builds/OoTBridgeSkyrim-damageflash.*). Built from disk with the other
+  sessions' current work. Not tested in game.
+- Deployed (Skyrim closed) DLL cae425d3b9bd (DLL+PDB work/crash_builds/cae425d3b9bd; backup .before-hitfx). Note: the
+  damage-flash session's deploy at 02:03 (38af091f) and mine landed in the same second, and that DLL had been compiled
+  just before damage_flash.inl's include reached plugin.cpp (no "damage flash" strings in it). cae425d3 is rebuilt from
+  disk at 02:07 and contains both (checked: damage flash and the impact sound hook strings are in it). Not tested in game.
+- Shorter, no pulse (user: "the red glow should last much shorter than that like it does in oot", "no clue why you made
+  pulsing effect"): one flash - full red (DamageFlashStrength) at the hit, faded out (x u^2) over DamageFlashTime, now
+  0.3 s (was 1 s of OoT-timed pulsing; the repo and deployed INIs say 0.3). Deployed with Skyrim closed: DLL 545bd85e
+  (.before-shortflash backups of DLL and INI; DLL+PDB work/crash_builds/OoTBridgeSkyrim-
+  shortflash.*). Not tested in game.
+- 2026-12-01: the top-centre target bar is gone (user: "you are giving a full healthbar to any named NPC, thats not
+  what i wanted just boss enemies, everything else should have just a floating healthbar"). Non-bosses: floating bar
+  only (now also while Z-targeted, hit by Link, or hurt lately); bosses: the boss bar. OoTEnemyBar removed from the code,
+  both INIs (repo + deployed) and the Settings tab; layout hud.enemy dropped. Built and deployed (DLL, menu.dds, OoTBridgeMenuUI.txt).
+  Not seen in game yet.
+- Follow-up, user: "link attempts to draw his shield once as soon as pressed then another time when held". Reader log:
+  "queue held" every 5 s (the pipelined hold works); no Skyrim guard lines - both draws are OoT's: it reads the pad
+  itself and sees ZL before the host decides on a talk focus and the reader starts holding. New host flag kTalkReady
+  (protocol.h 1<<7; 1<<6 went to the Mirror Shield's kStickHold meanwhile): the plugin sets it 10x a second while no
+  lock is up, no enemy qualifies and PickTalkTarget finds someone. The reader then polls XInput's left trigger every
+  2 ms (connection opened ahead) and starts the talk hold at 6/255, before Longshot counts ZL; kTalkFocus follows, or
+  after 0.35 s it lets go until the trigger is up. The plugin now logs every OoT guard change during a focus, in ms
+  from the press with the guest frame ("talk focus: OoT's shield UP/down N ms after the press").
+- Note: exclusive `stick` evidently holds OoT's buttons too (ZL kept from OoT for whole focuses) - kStickHold's comment
+  assumes buttons pass with it.
+- Built; reader restarted (Terminal tab "OoT reader"); the DLL deploys automatically once Skyrim is closed.
+
+## 2026-12-01 - Steep slopes (user: "link can seemingly just jog up mountains")
+- Cause: follow's CheckStep only refused walls (knee/chest rays, lifted by the rising ground ahead) and risers over
+  MaxStepUp; a hillside rises a few units per frame-step, so any slope up to ~60+ degrees was walkable.
+- Fix (plugin.cpp): the step's ground ray now returns its normal. A step that climbs (grade over 0.25, so walking across
+  or down a slope stays free) onto ground steeper than MaxSlopeDegrees (INI, default 50; 0 = off; stair helpers exempt)
+  is a wall - the usual slide steers along it and the mantle / FreeClimb get their look. Standing on such ground slides
+  Link down it (SlopeSlide=1; 900 u/s^2 to 450 u/s; off an edge = g_fall). Follow log line counts "wall N (steep N)";
+  "slope: Link slides down ..." logged on each slide start (first 20).
+- Built; INI keys added to repo + deployed INI; DLL waits for Skyrim to close (background copy).
+- ~02:30 Test (user: "i triggered it but link got stuck in i couldnt climb up or down despite being in the animation").
+  02:18:30 the hookshot onto a bare wall (Architecture STAT) handed over, the keyboard chord grabbed in 0.48 s (FreeClimb:
+  "Attached ... Entry animation: slot=ledgeCatch ... explicitAirCatch", Motion 0 -> 19 -> 1) - then FreeClimb logged
+  "Traversal input: keyboard": a climb grabbed with the keyboard chord reads only the keyboard, so the pad's stick did
+  nothing (player position unchanged for 14 s; Wall_Climb_Wait). No freezes, no false grabs, the mantle fine (2 ledges).
+  Now: its "Traversal input: keyboard|gamepad" line is read; while it climbs on keyboard input the bridge passes the
+  pad on through SendInput (RelayTick, XInput read directly): stick past 0.35 -> [Controls] Forward / Backward / Left /
+  Right, LB -> RunModifier, Y -> Hop (down / up on changes; all up off the wall and on End); B as well as L3 pushes off
+  (Backward + Hop) on keyboard climbs. Built, deployed (.before-padrelay). Not tested in game.
+- ~02:45 Mantle too eager (user: "the regular oot mantle activates too easy, sometime in combat i am accidentally
+  triggering the animation to walk up on a ledge near me, you should have me intentonally walk into the object for a
+  short amount of time to trigger it"). MantleConsider started on 0.2 s of push, at once on any jump (g_jumpLift > 8 -
+  OoT's sidesteps, backflips and jump attacks lift Link too: e.g. "ledge 78 u ... jumping -> Stair_HandClimb_90cm_Sword"),
+  or at once on a running vault. Now: MantlePushSeconds (new [Parkour] key, 0.5; both INIs) of continuous push; the
+  jump / running-vault shortcuts only out of combat (sword away and no Z-target, g_lock.active). FreeClimb's handover:
+  the jump shortcut not while Z-targeting either (sword out already refused it). kMantlePushSeconds removed. Built,
+  deployed (.before-mantlepush). Not tested in game.
+
+## 2026-12-01 ~02:50 - "OoT Remake Look" preset for Open Shaders (tools/make_cs_preset.py)
+- User: "could you make a community shades preset that resembles oot remake visuals (lighting, tonemap, ect.)", then
+  "i think open shaders would be a better baseline" (Open Shaders = alandtse's CS fork, Nexus 180419, v2.25.0, source
+  github.com/alandtse/open-shaders).
+- Active today is still CommunityShaders_AIO-2026-10-03 (log: CommunityShaders v1-9-0-0, old Overrides/ system) with
+  HT Basic PP's SettingsUser.json. HT's grade is a log-space chain (ACEScct, slope 0.2 / power 0.3, shadowsGain 0,
+  per-hue desaturation) - the opposite of the remake, so it is not the base.
+- The remake's own env files (romfs/agl, gsys; tools/byml5.py): sun dir_main (1.30, 0.945, 0.654) x 41.3, sky
+  DynamicColor (0.816, 0.933, 1.0) x 15.5 (sun:sky ~2.7:1), bloom Threshhold 3.0 / Intensity 0.02, ColorCorrection
+  MainField Enable False, CreateAutoExposure False, LocalExposure off, cloud shadow density 0.85, tight SSAO.
+- The pack = Open Shaders' "Default Post Processing" pack (Jiaye; OpenDRT "Colorful", exposure per time of day,
+  interior/weather/location scene files, image-space forms - all kept) + 15 values: bloom blend 0.4 -> 0.2 with smaller
+  mips (threshold 3.0 kept), white point 6500 -> 6800 K, vibrance 1.15, OpenDRT contrast 1.5 -> 1.4 and local contrast
+  0.4 -> 0.25, auto-exposure speed 1.5 -> 0.75, Local Exposure / Vignette off, lens flare ghosts 0.3 -> 0.2 and halo
+  0.2 -> 0.15, ambientMult 0.32 -> 0.42, SSGI GISaturation 1.0 and AOPower 1.2, cloud shadows 0.85. Every key is checked
+  against the base pack (or the feature's NLOHMANN list) because Open Shaders skips a Baseline file with an unknown key.
+- Written to X:\MOSKYRIM\mods\OoT Remake Look - Open Shaders (Presets/OoT Remake Look, 217 json). The base pack is read
+  from the Open Shaders mod or fetched from the source; nothing of it is in the repo. Not enabled; Open Shaders itself
+  is not installed yet (Nexus download is the user's). Not seen in game.
+- ~03:00 Open Shaders 2.25.0 is now installed (MO2 "Open Shaders 180419 2.25.0 2026", enabled; the v1.9 AIO disabled;
+  HT Basic PP still enabled; not run yet). The Nexus build has no "Default Post Processing" pack - it was added to the
+  source after the v2.25.0 tag - so the pack comes from dev and is checked against the installed build: the script
+  reads the version from the mod's meta.ini, fetches that tag's src/Features into work/, and drops keys/features the
+  build does not serialise (v2.25.0's BaselineManager skips a whole file with an unknown key and warns about unknown
+  features). Dropped for 2.25.0: IBL EnableReflectionFallback / ReflectionFallbackDistance, the PhysicalSky and
+  ViewAtmosphere files. All 15 OoT values apply. Rebuilt: 215 json. Not enabled in MO2 (MO2 is open), not seen in game.
+
+## 2026-12-01 ~02:50 - Minimap icons: fewer, switchable, Skyrim's where OoT's made no sense; the Map tab works like a map
+- User: "the minimap you made feels a bit clutterted with icons, maybe make some of the toggable, also some of the icons
+  dont make sense relating to skyrim", then "also the custom map you made in the menu functions nothing like an oot or
+  skyrim map, i should also be able to do stuff like place waypoints on that map".
+- Minimap (Detailed MiniMap): its [Icons] Show_<kind> switches (also in its own SMF menu, live). New bridge INI key
+  MiniMapIcons = the kinds drawn, every other kind switched off; written into DetailedMiniMap_User.ini only when the list
+  changes (DetailedMiniMap_OoTBridge.txt [OoTBridge] Icons= remembers the last one), so its menu's switches stay in
+  between; "-" leaves them alone. Default enemy,follower,door,destination,quest,chest (what OoT's minimaps show + who
+  fights you). Applied by hand to the MO2 overwrite _User.ini too (backup .before-icons) + marker, so it shows next start.
+- make_oot_minimap.py: body (Gold Skulltula token), container (Treasure Chest Shop), flora (Magic Bean), fish (Fishing
+  Pond), critter (frog minigame) dropped -> Detailed MiniMap's Vanilla icons (skull, bucket, leaf, fish, bug). Kept from
+  the remake: pointer, chest, door, enemy, potion, quest, destination, loot. Icons re-copied into "OoT Bridge (test)".
+- Map tab (map_ui.inl rewritten): a cursor (LS; the map pans past the edges), snapping onto what it passes when the stick
+  is let go, the thing under it named on the scroll banner; RS zooms on the cursor (1-8x); d-pad steps; X = Current
+  Location. A on a place you can travel to asks "Travel to ...?" (A yes, B no) -> the menu closes, Game.FastTravel(the
+  marker) via the VM (refused in combat / to places not yet travel-discovered, with a notice). A elsewhere sets the
+  waypoint (on a place: on it), A or Y on it removes it, Y always sets / moves it. Active quests' targets (questTargets,
+  quest->IsActive(), alias refs; indoors via the location's / parent's worldLocMarker) as the remake's gold chevrons.
+  The bottom bar shows what A does there.
+- Waypoint: world x/y + map, in the co-save (record 'MWPT' through epona_horse.inl's callbacks; cleared on revert). On
+  the HUD (compass_ui.inl calls menumap::DrawHud while its compass shows): the remake's archery target on the compass
+  bar at its bearing, and over the world when in view, with metres (70 u/m; ground from TES::GetLandHeight once loaded,
+  else the player's height). Within 300 u it goes ("Waypoint reached"). Not Skyrim's own custom marker (that needs the
+  MapMenu open), so Skyrim's compass / map and Detailed MiniMap don't show it.
+- make_oot_menu.py: "map quest" (MapIconArrow), "map pin" (MapIconMiniGameTarget), "map cursor" (drawn ring + dot).
+- Built clean (build-mapwaypoint.log). NOT deployed: Skyrim was running (DLL locked). Deployed INI got MiniMapIcons
+  (backup .before-mapicons). To deploy with Skyrim closed: DLL, menu.dds, menu_icons.dds, OoTBridgeMenuUI.txt,
+  OoTBridgeMenuText.txt. 
+- ~03:00 Deployed with Skyrim closed: DLL f5a091909bc0, menu.dds, menu_icons.dds, OoTBridgeMenuUI.txt,
+  OoTBridgeMenuText.txt (backups *.before-mapwaypoint). The minimap's [Icons] list was still as set. Not seen in game.
+- ~03:05 In game (Open Shaders 2.25.0, HT Basic PP now off; settings in MO2 overwrite): all 12 Baseline files
+  loaded at boot, "Active scene preset: 'OoT Remake Look'". User: the pack says "Made for Community Shaders 2.0.0.
+  This build (1.9.0) is a major version behind" (the base pack's csVersion; 2.25.0's kSupportedCsVersion is 1.9.0)
+  and "the preset also doesnt seem to do anything". The warning is display-only (PresetCompatibility::Evaluate);
+  csVersion is now dropped (empty = no check). "Disable Preset" was clicked at 03:00:30 (activePackId "", Baseline
+  0 files, PostProcessing set Disabled - a boot setting, applies after a restart). v1's deltas were too close to the
+  base (= Open Shaders' own default look) to see, so v1.1 pushes them: white point 7200 K, saturation 1.12 /
+  vibrance 1.35, OpenDRT contrast 1.3 / local contrast 0.1 / toe 0.001, exposure +0.5 EV, ambientMult 0.5,
+  LinearLighting conversionSaturation 0.92 -> 1.05 (it desaturates every texture). Rebuilt (18 values).
+- ~03:00 Top-out (user: "when getting to the top of an object while climbing, link appears at his original climb point
+  before doing the animations that pulls him up and warping to the top"). FreeClimb's contextMantle (1.87 s, travel 63.5 u
+  in / 133.6 u up) plays most of the climb-over on Skyrim's skeleton and moves the player up late (2026-11-30 log: slot
+  42 measured 278 u/s up in a short burst); the model played Up_Ed with Root's translation dropped - on the spot at the
+  hang, then a jump to the top. freeclimb_pose.inl: on the switch to Up_Ed (StartTopOut) the player's position / yaw and
+  the ledge's top (a ray down 45 u in, from +260 u) are taken; Up_Ed plays over FreeClimb's 1.87 s; each frame the model
+  is offset to start + Up_Ed's Root rise / step (as fractions of its rootMotion, 2.0 m up / 0.4 m in) scaled to that
+  height and FreeClimb's 63.5 u, minus where the player is now (ModelOffset: x/y/z player-local, / parent scale; the
+  hands' wall gap 0 meanwhile; eased out at 10/s after). ApplyLinkPose sets the root's x/y/z from it. Built clean; NOT
+  deployed yet (Skyrim running).
+
+## 2026-12-01 - Riding: Epona's legs in step with her speed (the trot glide)
+- User: "the movement is just not synced up with epona's animations when she does a trot it looks like shes gliding when her legs go back". Checked the remake's clips (FK of the hooves, scratchpad hooves.py): each gait's root speed matches its planted hooves (trot 2.78 m/s root, hooves back ~2.5; canter 5.60/5.5; gallop 8.33/7.7-8.0). The glide was the 0.85x rate floor (2026-11-29): the trot covers ~100..330 u/s against its own 206, so below ~175 its legs ran faster than she moved.
+- epona_horse.inl: the gait plays at exactly speed / the gait's own (0.3..1.6x).
+- epona_ride.inl GaitBand: ridden Epona's stick speed is moved into the nearest band where a gait plays 0.85..1.25x (gallop to 1.45x for the spur): walk ~54-79, trot ~175-258, canter ~354-520, gallop ~525-773 u/s. Legs neither crawl nor slide; other horses unchanged.
+- DLL 073d048c9c3e deployed 2026-12-01 (backup OoTBridgeSkyrim.dll.before-stride).
+  Deployed after Skyrim closed (backup .before-topout). Not tested in game.
+- ~03:12 The preset had stayed off: "Done, restarted" was a quit (same session, no Enable), and the saved state listed
+  the pack in disabledScenePackIds / disabledBaselinePackIds, which keeps automatic selection off at startup
+  (UnifiedPresetCatalog::Select). With Skyrim closed, overwrite/SKSE/Plugins/CommunityShaders SettingsUser.json
+  Presets + OpenShadersPresetState.json now have it active/enabled and not disabled (backups .before-ootreenable).
+- User: "make sure all the camera settings are turned off for open shaders". The pack now has Lens Flare off too
+  (Camera, Depth of Field, Motion Blur, Physical Glare, Physical Lens, Vignette, Border, cinematic_camera were already
+  off), and CS Utility's sceneDof / underwaterDof locked at strength 0 (Skyrim's own image-space DoF from weathers).
+  No scene file turns any of them back on. Rebuilt (19 values).
+- Relaunched 03:12: "Loaded 12 Baseline files", PostProcessing loaded, "Active scene preset: 'OoT Remake Look'" -
+  so the pack is active again. User closed the game before any screenshots ("im not ready to test yet").
+  Daytime look not seen yet.
+- ~03:20 User: "when i said camera effect i meant the literally effects that overhaul skyrims in game camera". In the
+  v2.25.0 source the only feature that writes to Skyrim's camera is PostProcessing's Cinematic Camera
+  (CinematicCamera.cpp ApplyFOV: sets the world FOV from a simulated lens); the pack keeps it off
+  (cinematic_camera.Enabled false, now explicit in REMAKE). Hooks.cpp's sky-reflection fix only reads the camera
+  position; the CS menu only suspends the vanity camera while it is open. The image-effect changes from the misread
+  are undone: Lens Flare back on (ghosts 0.2, halo 0.15) and CS Utility's sceneDof/underwaterDof locks removed.
+  Rebuilt (18 values). Skyrim closed.
+
+## 2026-12-01 - The bomb turns red itself; a stronger blast
+- User (screenshot in game): "the bomb has a red glow around it but the bomb itself doesnt gradually turn red like it
+  should, also the explosion effects needs to have a bit of a stronger light source and it looks kinda weak still".
+- item_models.inl: the bomb's own lit shapes get their emissive driven every frame (red 1/0.08/0.03, mult 1.3 x red^1.3)
+  instead of swapping to the red copy (kept only as a fallback): red = smooth pulse on item_tools.inl's flash phase
+  (period 1.2 s -> 0.1 s), x (0.5 + 0.5 x fuse progress), plus a steady red building over the last third. BombGlow now
+  takes that level (light radius 450, strength 3.5 x level; halo follows). Render scratch bomb_red.png (navy -> tint ->
+  red -> glowing).
+- bomb_fx.inl blast: light radius 1900 (was 1100), strength 24 (was 8), white-orange cooling to red over 1.1 s (was
+  0.75); flash to ~9.5 m at x4 for 0.34 s (was 6.5 m, x2, 0.28 s); fire frames x2.2 -> x1.0 brightness as it cools;
+  ring x1.8; export_bomb_fx.py: hotter ramp, the hot core more opaque.
+- Built, deployed with Skyrim closed (backup .before-bombred), bomb fx textures. Not seen in game.
+- Then "you can turn down the glow radius on the bomb flashing": the fuse light's radius 450 -> 240, the halo 0.7 + 0.25 x
+  level metres (was 1.1 + 0.5). Rebuilt, deployed (Skyrim closed; the backup .before-bombred is still the one from
+  before this round).
+
+## 2026-12-01 - Bombchus blink red as in OoT
+- User: bombchus didn't get the bomb's red ("you applied all these fixes to bombchus as well right?" - "Yes, add it"),
+  "use the correct blink settings for bombchus though".
+- item_tools.inl: OoT's EnBomChu_Draw blink (zeldaret/oot z_en_bom_chu.c) on the frames left (20/s): a triangle wave
+  with a 20-frame cycle while >= 40 are left, 10 frames down to 10 left, 2 frames for the last 10; BombState.chuBlink
+  0..1, the remake's SE_Item_BombChu_Blink00 on each peak (make_drop_sounds.py TOOLS). item_models.inl: the bombchu's
+  emissive is OoT's env colour (218, 43, 0)/255 x 1.2 x blink, the fuse glow light and halo at its body (0.04 m up).
+  The fuse stays the INI's BombchuFuseMs (4000; OoT's timer is 120 frames = 6 s): the blink's stages follow the time
+  left, as OoT's do.
+- Built, deployed with Skyrim closed (backup .before-chublink), the blink sound. Not seen in game.
+
+## 2026-12-01 - Bomb blasts and the boomerang cut grass and break breakables
+- User: "bomb explosions should cut any grass and destroy any objects that are breakable within its explosion radius";
+  "also apply the grass fix to the boomerang" - "well apply both fixes to the boomerang".
+- grass_cut.inl / smash.inl: Swing's body became Sweep(player, kind, centre, reach, around) - the sword swing calls it as
+  before; QueueBlast(at, radius, kind) queues a sweep all round a point, run on the next Tick (main thread). Kinds 5
+  "bomb blast" (40 plants / 24 breakables at most), 6 "boomerang". Same rules as the sword: plants per GrassWords,
+  owned crops a minor crime, drop tables, regrowth; DEST objects broken (never doors, actors), owner alarm, ootdrops'
+  tables. The boomerang's ground-grass pickup roll only every 4th sweep that cut some.
+- item_tools.inl: Explode (bombs and bombchus) queues both at the blast over BombRadius (260); the boomerang queues both
+  round itself (70 u) every 45 u of its flight, out and back.
+- Built, deployed with Skyrim closed (backup .before-blastcut). Not seen in game; logs "grass: bomb blast cut ...",
+  "smash: OoT bomb blast breaks ...", "... boomerang ...".
+
+## 2026-12-01 - Heart pickup glow raised
+- User: "i cant see the soft glow you're talking about though". export_drop_nifs.py HEART_GLOW 0.3 -> 0.7 (renders of 0.3 /
+  0.7 / 1.1: 0.7 reads lit from within and keeps the gloss, 1.1 goes flat). drop_heart.nif rebuilt and deployed.
+- Then "is it also a light source? if not make it one but a really weak one, the glow should have no radius to it":
+  oot_drops.inl gives each heart pickup a faint red point light at its middle (radius 90 u, strength 0.5; bomb_fx.inl's
+  MakeLight / AddLight / SetLight), no halo; at most 6 lit hearts at once; the light goes with the heart (Remove).
+  Built, deployed with Skyrim closed (backup .before-heartlight). Not seen in game.
+
+## 2026-12-01 - Young Link's gear size limited to named items; Kokiri Sword and Deku Shield on turning young
+- User: "remove swords and shields scaling to young links size unless its the kokiri sword, the razor sword ..., the
+  phantom sword ... or the gilded sword from relics of hyrule", then "termian shield, spirit shield, shield of antiquity,
+  shield of four swords, mirror shield of the well, mirror shield of termina". plugin.cpp PlaceGear: ChildGearScale (0.72)
+  only on gear whose name holds an entry of the new ChildScaledGear (INI, comma-separated, any case); everything else
+  keeps its size on young Link. Names checked in RelicsofHyruleDragonborn.esp: the Four Swords shield is "Shield of Four
+  Souls"; "Terminan Shield" leaves out "Terminan Hero's Shield"; "Phantom Sword" leaves out "Phantom's Battlesword".
+  The remake's true-scale models (Kokiri Sword, Deku Shield, Mirror Shield of the Desert) are unchanged.
+- User: "turning into young link will give you the kokiri sword and shield if you do not have it in your inventory
+  already or in a personal storage". New child_gear.inl: on g_linkChild false -> true, after the age-switch fade + 1.5 s,
+  Relics of Hyrule's Kokiri Sword (0x00D680) and Deku Shield (0x3532BC) are added (equipped into an empty hand) unless one
+  (any "Kokiri Sword" / "Deku Shield" by name) is in the inventory or stored: containers the player puts one into outside
+  a barter menu are remembered in the co-save (record 'KGST'); in-memory ones that no longer hold it are forgotten,
+  unloaded ones count. INI YoungLinkStarterGear=1, YoungLinkStarterEquip=1. Gear stored before this build isn't known.
+- Built, deployed DLL + PDB with Skyrim closed (backup .before-childgear); the deployed INI was left as it was (the new
+  keys default in code). Not seen in game; logs "young Link's gear: ...".
+- ~04:00 Open Shaders + OptiScaler: the frame showed only its 1/1.5 render size in the top-left (OptiScaler's
+  winmm.dll proxy intercepts the DLSS/NGX + DXGI calls Open Shaders makes through Streamline). User disabled
+  OptiScaler; then "crashing when loading into the inn". No CrashLogger output on 1.7.104 (the newest crash-*.log is
+  from 2025, Skyrim 1.6.1170 - ignore it); OoTBridgeSkyrim.log's handler caught it at 03:58:33: access violation in
+  dxgi.dll+0x11B5EA <- renodx-dlss.addon64+0x14725 <- CommunityShaders.dll (Open Shaders' present). The RenoDX DLSS
+  ReShade add-on (MO2 "ReShade" mod, Root/, added ~03:55) wraps the Streamline swap chain (ReShade.log
+  "[RenoDX DLSS] StreamlineSwapchain: wrap accepted") - the same Streamline that Open Shaders uses for DLSS/DLSS-G.
+  Fix proposed: take renodx-dlss.addon64 out (Open Shaders does DLSS itself). Not changed yet.
+
+## 2026-12-01 — Object Impact Framework: Link's swings, Din's Fire and bombs hit objects
+
+- User added OIF (AE 1.7.104 build) with Burn The Hay / Burn Those Books / Flammable Alcohol / Fires Off / Fires Hurt /
+  Cut Food configs, Grab And Throw, DynamicCandlesNG, Dynamic Things (BOS), Collision Correction, and performance mods
+  (Multithreaded Physics NG, Faster Objects, Faster Shadows, LoadAccel, Clean Loading Transitions, PayloadInterpreter).
+- OIF reacts to TESHitEvent (HitSink), projectile impacts (arrow / missile / beam / flame / cone hooks), explosions,
+  grab / release, activation and destruction stage changes (its PDB). The add-ons' rules match KID keywords given by
+  editor ID: firebth, firebearing, firebearingf, firebearingfo (spells/weapons/ammo "*Fire"...), waterbearingfo ("*Ice",
+  "*Frost"...). Fire / Ice Arrows already reach it (real Firebolt / Ice Spike impact where the arrow lands).
+  Link's swings did not: OoTSwordHit hits actors and smash.inl's DamageObject sends no hit event. Din's Fire and bombs
+  hit actors only.
+- New src/oif_hits.inl: on OoT's hitbox, every non-actor, non-door, non-destructible object in the sword's reach cone
+  (SpinReach round for a spin, max 12) gets a TESHitEvent from the player with the Skyrim weapon in hand (Iron Sword
+  when none). Din's Fire (DinsFireRadius) and bomb / bombchu blasts (BombRadius) give everything round them (max 40)
+  FireHitBurst=3 hits 0.12 s apart with Firebolt as source (Burn The Hay needs 2-3). Light Arrows aren't fire (user):
+  the add-ons' fire keywords are taken off Dawnguard's Sunfire once a game is loaded. hit_fx.inl's sink now takes actor
+  targets only (a burst of object hits must not evict a blade hit). INI [Drops] OifHits, OifFireHits, FireHitBurst,
+  LightArrowNotFire (added to the repo and deployed INI).
+- Lift-and-throw with Grab And Throw is another session's ("Grab and throw object mechanics").
+- Built, deployed DLL + PDB with Skyrim closed. Not seen in game; logs "oif hits: ...".
+## 2026-12-01 — Underwater NG and Underwater Bubbles with Link's swimming and diving
+
+- User added Underwater NG 1.0.1.4 (visibility, audio, wetness, temperature, disease, buoyancy, a Diving skill with
+  perks 0x850-0x856 in UnderwaterNG.esp) and Underwater Bubbles 2.2. Both blow breath bubbles from an art object whose
+  NIF attaches to "NPC Head [Head]"; Underwater NG also has drowning bubbles and drips.
+- Problem: while following, the hidden Skyrim skeleton stands upright at the player's position, which in water is the
+  surface (Link's head is there, his body below). Diving, the Skyrim head is ~1.5 m above Link's: bubbles rose from
+  empty water over him. New src/underwater_compat.inl: while Link is in the water (swim::Active or g_bed) the Skyrim
+  head node is moved onto Link's Head joint each frame after LinkModelFrame, and put back when he leaves the water.
+- Underwater NG's buoyancy drift is undone by follow's SetPosition every frame (Iron Boots do the sinking): no change.
+- Deep Lungs (UnderwaterNG_DeepLungsMGEF 0x830) on the player stops Link's stamina-as-air drain, like Water Breathing.
+  Its Base swim speed (fBaseSwimSpeedPercent in SKSE\Plugins\UnderwaterNG.ini, read every 5 s) scales Link's swim pace
+  (swim::g_baseSpeedMult, plugin.cpp's swim step).
+- Both mods loaded = two sets of breath bubbles: logged as a warning; the user picks which to turn off.
+- INI [OtherMods] UnderwaterHeadSync, UnderwaterNGDeepLungs, UnderwaterNGSwimSpeed (repo and deployed INI).
+- Built clean; the build overlapped the lift-and-throw session's, whose DLL carries these changes - that session
+  deploys it. Not seen in game; logs "underwater: ...".
+## 2026-12-01 ~04:35 - OoT's lift and throw: pots, barrels, rocks (Grab And Throw's distraction)
+- User: "look at the grab and throw mod i added, can you add in the feature to pickup and throw objects from oot when
+  holding the interact button ... link holds it over his head and then he can throw it, even at locked on targets and
+  will do damage. grab and throw also lets you use thrown weapons as a distraction ... pick and throw objects like
+  barrels and pots"; then "once i grab an item it would be RT to throw it just like in oot" and "the throw arc and max
+  distance should be the same as in oot as well".
+- Grab And Throw (po3, 3.0.0): DLL + po3_GrabAndThrow.ini only ([Events] bDetectionEvent / bHitEventTarget /
+  bHitEventThrownObject, [Destruction], [Throw] impulses, [Trajectory]). It works on Skyrim's own Z-key grab of havok
+  objects, which follow mode never makes, so its idea is reused instead: a detection event where a thrown thing lands
+  (AIProcess::SetActorsDetectionEvent, CommonLib 38311/39286) - NPCs turn to the noise - and TESHitEvent on the actor hit.
+  Its INI's bDetectionEvent / bHitEventTarget are read: off there = off here too.
+- New src/lift_throw.inl (ootlift), included after smash.inl:
+  - A held LiftHoldMs (300) on a pot / urn / barrel / crate / sack / basket / rock (MISC, CONT, ACTI, MSTT; model-path
+    words; <= LiftMaxSize x LiftMaxHeight; not persistent, quest-aliased or locked) within LiftReach: lifted. A tapped:
+    follow's ActivateInFront as before (opening the barrel, taking the pot). plugin.cpp: OnA before ActivateInFront.
+  - Clips: the remake's Lift_Ready / Lift_Up / Pose (+ _Run, by Link's speed; upper body) / Lift_Throw (upper body) /
+    Lift_Put_Box for its Pod, Box and Rock sets, child Link's own "Child_" copies. Sampled with AnimSample.exe into
+    work/link_lift_anims.json / link_child_lift_anims.json; tools/bake_link_anims.py LIFT_CLIPS -> OoTBridgeLinkAnims.bin
+    162 clips (348 bones, 87.3 MB). FK of the clips: Lift_Up ends with the hands 1.64 m up, Pose_Pod holds 1.77 m;
+    Lift_Throw's hands come forward at frames 8-10 (release at 9/30 s).
+  - RT carrying: thrown (item_tools.inl asks ootlift::TakeRT before any RT item). A carrying: set down below 1.1 OoT
+    units/frame, else thrown (Player_CanThrowCarriedActor). A hit reaction, water, a climb: dropped (falls, breaks).
+  - OoT's arc, from the decomp (zeldaret/oot z_player.c Player_Action_80846578 / func_8084409C, z_obj_tsubo.c,
+    z_obj_kibako.c): speed = Link's speed + 8 units/frame along his facing, velocity.y 12, every 20 fps frame
+    velocity.y += -1.2 capped at -20 (pots, rocks) / -13 (boxes), pos += velocity. Simulated frame by frame at 20 fps
+    (drawn in between). 1 OoT unit = LiftOoTUnit 0.031 m (sAgeProperties' adult eye line 44.8 vs the remake's 1.41 m
+    head joint) x Scale 70: ~2.2 Skyrim units. Standing from over his head it lands ~6 m out. Locked on: OoT's same
+    arc along the line to the Z-target (OoT turns Link to it; no aim correction, out of range it falls short).
+  - The object: the real reference waits 3000 units under its spot (MISC keyframed) while a MakeGearCopy of its model
+    hangs from Link's Head joint between Weapon_L / Weapon_R (bottom 30% of its height under the hands, eased off the
+    ground over 0.15 s). Landing: the real one is put there upright; DEST -> ootsmash::CrimeAlarm + DamageObject(health
+    + 1) (Destructible Skyrim's break, spill, ootdrops' drops), else it lies there (MISC dynamic again, a dust puff).
+    Actors on the path: hostile DoDamage(LiftThrowDamage x MeleeDamage) + stagger (bosses 0.15), neutral the engine's
+    melee hit (a crime); TESHitEvent sent. Noise: loud for a break, normal otherwise.
+  - Saving puts a lifted / flying one back where it stood; follow off lands what flies and puts back what is held.
+- INI [Lift]: LiftThrow, LiftHoldMs, LiftReach, LiftMaxSize, LiftMaxHeight, LiftOoTUnit, LiftThrowDamage, LiftDistract,
+  LiftHitEvents (+ optional LiftModelsPot/Box/Rock) in the repo and deployed INI.
+- Known: OoT also gets the pad's A - A while running may roll in OoT. The sword (B) still swings in OoT while carrying
+  (the pose hides it). RT: see the next entry.
+- Built clean; deployed with Skyrim closed: DLL C1B1454E (backup .before-lift; DLL+PDB in work/crash_builds/c1b1454eee58,
+  also carries the underwater session's changes), OoTBridgeLinkAnims.bin (backup .before-lift), INI. Not tested in game;
+  logs "lift: ...".
+
+## 2026-12-01 ~04:40 - Lift and throw: OIF hits where thrown things land; OoT's RT emptied while carrying
+- User: "yes, wire it" (Object Impact Framework hits for thrown pots / barrels, offered after the OIF session's
+  oif_hits.inl) and "can you disable RT on the oot side when and item is held".
+- OIF: lift_throw.inl is now included after oif_hits.inl. Where a thrown thing lands, the reference its ray struck
+  (CastIgnoringActors' hit ref) and up to 4 more within its radius + 30 (oifhits::Gather, Hittable: no actors, doors or
+  destructibles smash.inl breaks) get oifhits::SendHit from it (source = the thrown thing's base), and the thrown thing
+  itself when it didn't break. Only with OifHits=1. Log "lift: N OIF hit(s) where ... came down".
+- RT: Longshot's control pipe has no single-button block (`press` injects; probed: "press: buttons", "not a button",
+  `stick` frames 1..216000; no help command), and every host flag bit is taken. So OoT's RT item is emptied instead,
+  through the item menu's own request path (requestValue "Empty"; the reader writes OoT's RT record and pulses OoT's
+  pause ~0.3 s): at the lift (Lift_Ready, when OoT stops Link anyway), and the saved item is requested back when nothing
+  is in Link's hands any more (the throw's / set-down's end, a drop, follow off, saving). Not given back if another RT
+  item was chosen meanwhile; nothing done when a Skyrim-side item (potion, scrub seed, shout) has OoT's RT empty already.
+  The OoT-event check that puts a lifted thing back now needs the event for 0.6 s (the pause pulse isn't one).
+- Built clean (the OIF session told first); deployed with Skyrim closed: DLL C04244F2 (work/crash_builds/c04244f2a6d4;
+  .before-lift backup kept from the first deploy). Not tested in game.
+- Hit in the air (user: "did you also add the react for if link gets hit in air while hes jumping, if not could you"):
+  airborne = g_jumpLift > 8 units (OoT's jump) or g_fall.active (follow's ledge fall). As in OoT a hit there knocks Link
+  out of the air: Small / Medium (and Skyrim's knockdowns) become the knockdown with r.air; once the 0.45 s launch is
+  over he lies flat in the air (launch's last frame, Root at the lying height over the jump lift) while OoT's jump /
+  follow's fall brings him down - getUpAt, the input hold, the blend-out and the melee invincibility move on frame by
+  frame until g_jumpLift < 2 and no fall (2 s at most) - then the get-up. Jolts and elemental reactions unchanged.
+  A ledge fall's landing damage during it adds no second reaction (down already). INI HitReactAirKnockdown=1 (repo and
+  deployed). Deployed with Skyrim closed: DLL 3c681be5 (.before-airhit; DLL+PDB work/crash_builds/OoTBridgeSkyrim-airhit.*).
+  Not tested in game.
+- More hit reactions (user: "add the react for when link gets hit underwater, and any other relevant hit reacts that
+  arent already added"):
+  - Under the water (swim::g_bed: Iron Boots on the bottom, or diving): Damage_Underwater (adult: same hip motion as
+    Damage_Swim, standing, root at 0) - the whole body on the bottom, the upper body while diving; input held 0.35 s.
+    Fire there is a plain hit; shock and frost keep theirs; Skyrim's knockdowns are skipped under water (no ragdoll).
+  - Hits on his shield (TESHitEvent kHitBlocked), which played nothing before: Guard_Hit (the three variants have the
+    same hips; plain one used) + a 20-unit shove; a blocked power attack / bash / >= HitReactMediumShare -> Knockback
+    (root slides 2.32 m back over ~0.85 s; root motion dropped, the bridge slides him 120 units). No input hold (the
+    held guard button would drop in OoT) and no red flash.
+  - Young Link's own damage set: AnimSample on Player_Child_01/02 -> work/link_child_damage_anims.json, baked as
+    "Child_" (tools/bake_link_anims.py SRC_CHILD_DAMAGE / DAMAGE_CLIPS, 26 clips). hitreact keeps an adult and a child
+    clip set and uses his while he is young; his launch lifts Root 0.60 m and his get-ups start at hips 0.09-0.13 m, so
+    the knockdown's arc uses those (kChildLaunchRootY / kChildLyingHipsY, unscaled). No child Knockback: Guard_Hit
+    shoved 70 units.
+  - Left out: a wall bonk when rolling into a Skyrim wall (no roll state in the guest flags), letting go of a wall /
+    ledge when hit while climbing (FreeClimb / mantle own the model then), OoT's death animations (death hands the
+    model to Skyrim's death today).
+  - Baked 191 clips (100.5 MB, with the other session's lift clips). Deployed with Skyrim closed: DLL 6a0d5c74,
+    OoTBridgeLinkAnims.bin a856d1f1 (.before-morereacts backups; DLL+PDB work/crash_builds/OoTBridgeSkyrim-morereacts.*;
+    old bake work/OoTBridgeLinkAnims.bin.before-morereacts). Not tested in game.
+- Deaths (user: "add deaths but make sure they work properly in skyrim"). Before: FollowTick's death branch stops follow,
+  so adult Link's model copied Skyrim's death ragdoll (skyrimDrives), young Link's (never Skyrim-driven) stood in OoT's
+  live pose while dead, and with ModelNeedsFollow=1 the model was removed.
+  - Clips (AnimSample -> work/link_death_anims.json, work/link_child_death_anims.json; baked both ages, DEATH_CLIPS +
+    adult Die_Heavy_Underwater). FK: Die_L / Die_R / Die_Land / Die_Heavy_Underwater 3 s, end on his knees slumped
+    (hips 0.38 m; Die_L leans to his right, Die_R left); Die_Run_Foot* stumble 1.2 m on (Skl_Root z) and collapse;
+    Die_Air 0.8 s, Root to 0.92 m (child 0.60) with the body tipped forward - the face-down get-up's first frame
+    (Damage_Down_B_StandUp f0) is the lying pose after; Die_Underwater 5.3 s, ends lying on his back. Not baked:
+    Die_Lava (hips sink to -3.5 m), Die_Swim (Root rises 0.91 m).
+  - hit_react.inl: DeathTick (first in Tick) starts it on the dead edge if follow was engaged the frame before, with
+    the frame-before state (follow is already off on the death frame): surface -> Die_Underwater, Root -1.0 m (child
+    -0.65); bed -> Die_Heavy_Underwater (Iron Boots, adult) / Die_Underwater; airborne (g_fall, jump lift > 8) or
+    mounted -> Die_Air, dropped under kFallGravity to GroundBelow (mounted: 70 units to his left), then the lying
+    pose; a landing that hurt < 0.7 s before -> Die_Land; OoT pace > 3 m/s -> Die_Run_FootL/R; else Die_L/R by the
+    last reaction's side. Young Link's own clips while young. Clip held at its last frame; ends when alive (a load).
+  - plugin.cpp LinkModelFrame: dying -> never skyrimDrives, the model kept (want) whatever follow / ModelNeedsFollow /
+    the live pose; no live pose -> bind pose + the death clip. hitreact::PinDeath after the pose: the model root's
+    local set from the player 3D's world each frame so its world stays at the death spot / heading (the hidden body's
+    death ragdoll can't drag it). Eyes shut by itemmodels::ClosedEyes as before. INI HitReactDeaths=1.
+  - Baked 206 clips, 114.0 MB; checked offline: header + all clips parse with 0 bytes left over, every Damage_* /
+    Die_* name the plugin looks up is there for both ages. Built clean. Deployed with Skyrim closed: DLL 62c176c5,
+    OoTBridgeLinkAnims.bin 4a41304f (.before-deaths backups of DLL, bin, INI; DLL+PDB work/crash_builds/OoTBridgeSkyrim-
+    deaths.*). Not tested in game. Log: "hit reacts: death <how> - <clip> ..., pinned at (...)", "alive again".
+
+## 2026-12-01 — True Light + Light Placer: checked, no bridge change needed
+
+- True Light (True Light.esp + CC / USSEP / WSU patches, TL_SWAP.ini for Base Object Swapper fog flags, Luma per-light
+  JSONs) and po3's Light Placer (lights hung on models by path from Data\LightPlacer\*.json; also visualEffects and
+  addonNodes; Papyrus TogglePlacedLight). True Light's Light Placer configs cover candles, chandeliers, Dwemer, embers,
+  lanterns, Nordic halls, torches and window light only - Skyrim's own models.
+- The bridge's own models (Link, Navi, the remake's enemies on Relics actors, drops, fx) are loaded by the bridge, not
+  as references, so Light Placer never sees them; its lights don't land on Link's gear copies either. The bridge's
+  point lights (Navi, bomb glow / blast, Deku Nut, hit flashes, heart drops) are added to the ShadowSceneNode as
+  dynamic shadowless lights and are untouched by both mods.
+- Open Shaders 2.25 renders True Light's inverse-square lights (LightLimitFix's Attenuation reads the InverseSquare
+  light flag; it also has a Light Placer editor). The bridge's lights keep the linear falloff (no ISL flag).
+- To watch in game: True Light darkens interiors and dungeons, so Navi's indoor dimming (NaviIndoorLight 0.6, set
+  against vanilla interiors) may need raising or lowering.
+- Possible follow-ups (not built): a lit Deku Stick that catches fire at torches / campfires and burns through OIF
+  (the remake's own Fire_DekuStick_Loop flipbook is in extracted\Tex); Poe lanterns and Fire Keese giving light.
+## 2026-12-01 — Lights in True Light's style, the lit Deku Stick, fire enemies' light, the Master Sword's light
+
+- User: "do both" (lit Deku Stick, Poe lantern / Fire Keese lights) and "what about the master sword glow? ... or the
+  light sources you made". Poe / Big Poe lanterns already had real lights (OoTBridgeEnemyEyes_poe*.json "extra").
+- src/bridge_light.inl: Community Shaders' ISL overlay on the NiLight runtime data (ISLCommon::RuntimeLightDataExt;
+  Light Placer's LightData::GenLight writes the same fields): ambient.red = flags (Initialised 1<<8 | InverseSquare
+  1<<10), ambient.green = cutoff, ambient.blue = LIGH id (0), radius.z = size 1.414. Open Shaders 2.25's
+  LightLimitFix\Attenuation.hlsli: invSq = 0.8*70^2/(d^2+sizeBias), smoothstepped to the radius. Finish() rescales
+  each light's fade to match its old brightness at half its radius (0.5625 r^2 / (4*3920)) and sets the cutoff where it
+  reaches r. Called in bombfx::SetLight (bombs, nut, hit flashes, heart drops), Navi, enemy eyes / lanterns / flares /
+  fire, the Master Sword and the stick. INI [OtherMods] InverseSquareLights. Not seen in game.
+- oot_enemies.inl FireLightFrame: Fire Keese (rule fx "fire") and Bubbles with flames carry a flickering 2.5 m light in
+  the flame's colour. INI [Enemies] OoTEnemyFireLight.
+- master_sword.inl LightTick: a cyan light at the glow shells' bound centre, x glow x pulse (flares with a bonus hit).
+  INI MasterSwordLight / MasterSwordLightRadius (220) / MasterSwordLightStrength (1.6).
+- src/deku_fire.inl + tools/export_stick_fire.py (meshes\oot\fx\stick_fire.nif: the remake's Fire_DekuStick_Loop
+  atlas from the red Bubble, 3 sprites x 12 frames): the held stick's tip (stick model bound, away from the hand)
+  catches fire within reach of a fire model - True Light's Light Placer torch / candle / ember / chandelier / lantern
+  lists (Data\LightPlacer\**) plus fire-named models, not unlit / _off / ash - then a flickering 260-unit light, fire
+  hits (Firebolt) on objects at the tip every 0.3 s through oifhits, out in water / put away / broken; after
+  DekuStickBurnSeconds (10) it is spent (DekuStickBurnUp). Ignite sound: SE_Weapon_FireArrow_Shoot00 (no stick-fire
+  sound in the extracted remake). INI [Tools] DekuStickFire, DekuStickBurnSeconds, DekuStickBurnUp.
+- Built clean, deployed DLL + PDB (backup .before-lights) and stick_fire.nif. Not seen in game.
+## 2026-12-01 - Riding: the glide, second pass (Skyrim's walk/run swaps, and the stride phase lag)
+- User: "still kinda looks like shes gliding". Log 05:28: at part stick her speed swung 91 -> 939 -> 209 -> 33 -> 170 -> 634 u/s second to second, SpeedMult up to 340: Skyrim's hidden horse swapped between its walk and its run (very different speeds) and the hold chased it.
+- epona_ride.inl: on Epona at a trot or faster Skyrim's rider input gets a full stick forward (its run, steady); SpeedMult alone sets her speed. Her walk and other horses keep the stick's pace. The hold's model is per state (walking / running / sprinting), running and sprinting seeded at 4.3 u/s per point (learned 4.2-4.6), so it doesn't hunt at the start. The stick log shows all three and the input.
+- epona_horse.inl: the gait's stride phase follows her speed frame by frame (g_vFrame, 0.03 s), not g.speed's 0.12 s ease, so the legs keep up with a Skyrim horse's surges within its stride (rate 0..1.8x).
+- DLL dc0638885fe0 built; the deployed one is e8aa67224d4a (another session's 05:41 build of the same sources, with these changes in).
+- ~05:45 Frozen on top (user: "the mantling up top works as intended now but when getting to the top link just freezes
+  and i cant control him anymore", "i can free link by cancelling the climb despite being on top on the object
+  standing"). FreeClimb 05:30:39: "Mantle selected: motion=42 ... reason=sloped surface or crest; height=101.51
+  forward=94.10" then "Traversal hold ... motion=42 phase=0.000 reason=mantle support changed" and "Blocked movement"
+  every second for 9 s - FreeClimb's own climb-over held for good on a sloped rock top (the bridge's Up_Ed offset showed
+  the climb-over meanwhile). LetGoTick: in slot 42 for more than 2.4 s (its clip is 1.87 s) -> the same push-off L3 / B
+  give (Backward + Hop), once per climb-over, logged "its climb-over is stuck".
+- Pace again (user: "the climb speed is also faster than the animation" - with the clips at their own rate FreeClimb's
+  100 u/s outran them; at 19 u/s, the remake's own pace, it was too slow). The move clips follow the distance again
+  (one cycle per Root travel x FreeClimbClipRate, which stays 1.0), and FreeClimb.ini [Movement] is set to twice the
+  remake's pace (backup .before-2xpace): UpSpeed 38, DownSpeed 38, SideSpeed 38.5, WallRunSpeed 93.2,
+  DiagonalRunMultiplier 1.0 - the clips play at 2x and the hands stay in step. INI comment for FreeClimbClipRate
+  updated. Built clean; not deployed yet (Skyrim running).
+
+## 2026-12-01 - B-sprint: sprint footsteps without a Skyrim sprint
+
+- User: "since you made it an actual skyrim sprint there is a screenshake and my stamina wheel is out of sync",
+  "it also messes with the camera and fov". The real sprint (ActionSprintStart) sets off Skyrim's and other mods'
+  sprint camera/FOV effects, and log 2026-12-01 05:29 shows "sprinting true" well after "sprint: off": IsSprinting
+  comes up late, the stop was skipped, and Skyrim's own drain (GMST restored) ran on after B was let go.
+- sprint.inl: no Skyrim sprint, no GMST change. Skyrim's footstep handler is hooked (BGSImpactManager vtable [0]
+  slot 1, its BGSFootstepEvent sink): while Link sprints, the player's FootLeft/FootRight are played as
+  FootSprintLeft/FootSprintRight (same footstep set). No player footstep for 0.5 s while sprinting -> our own sprint
+  steps at Link's pace (1.7 OoT m per step). A Skyrim sprint seen while following on foot is stopped (once a second).
+  Logs: "sprint: footstep hook installed (N FootSprint footsteps loaded)", "sprint: off (...; N footsteps made sprint
+  steps, M sprint steps added)", "sprint: stopped a Skyrim sprint under follow mode".
+- Rolls (user: "link does a roll sometimes before he sprints, skyrim is counting that roll as sprint"): B also rolls in
+  the remake, and B held + moving started the sprint (and its cost) at once. OoT sends no roll flag, so it's read
+  from the pose: head above the lower ankle under 0.6 of his standing height (the tallest seen, forgotten at 2 u/s) =
+  rolling. The sprint starts after 0.25 s of B held, moving, not rolling; a roll ends one already on. Logs
+  "sprint: Link rolls (head N of M units up)", "sprint: off (rolling; ...)".
+- Built clean, deployed with Skyrim closed: DLL 36769eb54184 (backup OoTBridgeSkyrim.dll.before-sprintsteps = the
+  real-sprint build). Not tested in game.
+
+## 2026-12-01 - Magic arrows: the aim view and reticle again
+
+- User: "when i draw my bow i no longer have my oot crosshair when using elemental arrows, they also do not behave
+  like regular arrows when traveling". aim_camera.inl's list of ranged tools (the RT aim view) had "Bow" but never
+  FireArrow / IceArrow / LightArrow: with a magic arrow on RT no aim view came up, so no reticle (ShowReticle), and
+  FireArrow had no aim ray - the arrow (and the spell it carries) flew flat along Link's facing instead of at the
+  reticle like a plain arrow. The three are in the list now.
+- Built clean (build-magicarrowaim.log), copied to mod/SKSE/Plugins. Skyrim was running: the MO2 copy
+  (mods/OoT Bridge (test)) was locked; deployed there once Skyrim was closed. Not tested in game.
+  Deployed after Skyrim closed (backup .before-unstick). Not tested in game.
+
+## 2026-12-01 - The bomb's red, for real this time
+- User: "bomb isnt glowing red like you showed, they behave the same as if you did nothing". Cause: Community Shaders adds
+  a lit shader's emissive to the light before the albedo multiplies it (Lighting.hlsl: diffuseColor += emitColor), so
+  the red emissive on the navy bomb came out near black; the preview had added it on top.
+- export_bomb_fx.py red_overlays: meshes/oot/fx/bomb_red.nif, bombchu_red.nif - the item NIF's own shapes pushed 0.25 u
+  out along the normals, additive effect shader, texture = the remake's emissive map (Mt_Obj_Bomb_Emm, the bomb's
+  cellular heat pattern; Mt_Item_Bombchu_Emm) over a base fill of the body, x the albedo's alpha (the fuse's fibres add
+  nothing). item_models.inl loads it per bomb / bombchu and drives its alpha with the red level (bomb: the fuse pulse;
+  bombchu: OoT's blink) at x1.6, colours as before; the lit shapes' emissive is no longer touched. The preview now draws
+  the additive layer as the game does (scratch bomb_red_layer.png).
+- Built, deployed with Skyrim closed (backup .before-redlayer). Not seen in game.
+- Rolling into a wall (user: "the roll into wall isnt working, at least with adult link"). There was no bonk for either
+  age (listed as left out the turn before; OoT rolls on its open field and the guest flags carry no roll state).
+  - The roll is read from the pose: hitreact::SampleRoll (LinkModelFrame, after the pose) - on the ground, OoT pace
+    > 2.5 m/s, no reaction of ours on the model, head-from-hips direction < 0.15 up -> a roll for the next 0.35 s.
+    Checked offline on the remake's clips (scratchpad roll_check.json): Rolling_Long / _Sword_Shield go to -0.90 for
+    17 of 50 frames; Move_Run and Jump never under +0.88; Sword_Attack_Jump_Land bottoms at +0.30; BackFlip -1.00
+    (ruled out by moving backward).
+  - plugin.cpp follow step: the direct step refused by kWall / kClimb (no mantle) and both 30-degree slides refused
+    (still refused, or slid 60+ degrees) -> hitreact::OnRollWall(dx, dy): within the roll window, on the ground, the
+    step forward along his facing (> 0.6) -> Kind::Bonk: Wall_Hit (Player_Adult_04 / Player_Child_04: onto his
+    backside, hips 0.44 m, dazed, up at 1.8 s; young Link his own), shoved 40 units off the wall, OoT's input held to
+    85 %, the remake's SE_Player_Adult_WallHit / SE_Player_Child_WallHit (tools/make_drop_sounds.py TOOLS
+    Player_Adult / Player_Child; exported just those two - the script has another session's edits). No red flash.
+  - INI HitReactRollBonk=1. Baked 208 clips (115.3 MB). Deployed with Skyrim closed: DLL c58fabd1, OoTBridgeLinkAnims.bin
+    736060f6 (.before-bonk backups of DLL, bin, INI; DLL+PDB work/crash_builds/OoTBridgeSkyrim-bonk.*), the two WAVs to
+    the mod's Sound\oot\items. Not tested in game. Log: "hit reacts: OoT's Link is rolling", "bonked off a wall".

@@ -48,7 +48,13 @@ TOOLS = {
     "Weapon_Range_Bow": ["SE_Weapon_Range_Bow_Draw00", "SE_Weapon_Range_Bow_Release00", "SE_Weapon_FireArrow_Shoot00",
                          "SE_Weapon_IceArrow_Shoot00", "SE_Weapon_LightArrow_Shoot00"],
     "Weapon_Hammer": ["SE_Weapon_Hammer_AttackSwing00", "SE_Weapon_Hammer_AttackSideSwing00"],
-    "Player_Adult": ["SE_Player_Adult_Hammer_GroundHit_Stone00", "SE_Player_Adult_Hammer_GroundHit_Soil00"],
+    # the bomb's blast (src/bomb_fx.inl via item_tools.inl Explode, 2026-11-30: "a custom explosion, similar to the one in oot")
+    "Item_Bomb": ["SE_Item_Bomb_Explosion00", "SE_Item_Bomb_Explosion01"],
+    "Item_DekuNut": ["SE_Item_DekuNut_Explosion00"],
+    "Item_Bombchu": ["SE_Item_BombChu_Blink00"],   # the bombchu's blink (item_tools.inl, 2026-12-01)   # the nut's burst (bomb_fx.inl via item_tools.inl)
+    "Player_Adult": ["SE_Player_Adult_Hammer_GroundHit_Stone00", "SE_Player_Adult_Hammer_GroundHit_Soil00",
+                     "SE_Player_Adult_WallHit"],  # rolling into a wall (src/hit_react.inl, 2026-12-01)
+    "Player_Child": ["SE_Player_Child_WallHit"],
     # the shield deflect's clang (src/shield_deflect.inl): blades, claws / fists, arrows sent back; adult and child
     "Player": [f"SE_ReactionHit_Guard_Shield{s}_{k}" for s in ("Hylian", "Deku")
                for k in ("EnemySword00", "EnemySword01", "BodySoft00", "BulletWood00")] +
@@ -61,6 +67,9 @@ TOOLS = {
     "Twinrova_Bullet_FireBeam": ["SE_MirrorShield_Bullet_FireChargeBeam_BeamTop00"],
     "Weapon_Range_SlingShot": ["SE_Weapon_Range_SlingShot_Charge_00", "SE_Weapon_Range_SlingShot_Release_00"],
     "Weapon_DekuStick": ["SE_DekuStick_AttackWoosh_00", "SE_DekuStick_AttackWoosh_01"],
+    # the sword's hits (src/hit_fx.inl, 2026-12-01): a hit, the killing blow, a hit that does nothing, a wall struck
+    "ReactionHit": ["SE_ReactionHit_HitSword00", "SE_ReactionHit_HitSwordCritical", "SE_ReactionHit_Mukou_Metal00",
+                    "SE_ReactionHit_HitObj_Stone00", "SE_ReactionHit_HitObj_Stone01", "SE_ReactionHit_HitObj_Stone02"],
 }
 
 

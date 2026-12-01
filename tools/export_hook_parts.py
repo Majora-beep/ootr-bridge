@@ -63,7 +63,7 @@ def main():
     jobs.append(("hook_chain", strip))
     for name, parts in jobs:
         path = E.MESH_DIR / f"{name}.nif"
-        shapes = E.write_nif(path, f"OoT_{name}", parts, m)
+        shapes = E.write_nif(path, f"OoT_{name}", parts, m, look="hard")
         chk = E.verify_nif(path, shapes)
         out[name] = E.MESH_PREFIX + path.name
         print(f"{path.name}: {chk['verts']} verts, size {chk['size_m']} m")

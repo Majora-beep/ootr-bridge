@@ -220,6 +220,7 @@ struct Remark {
     int age = -1;          // 0 adult, 1 child
     int tunic = -1;        // 0 Kokiri, 1 Goron, 2 Zora
     int boots = -1;        // 0 Kokiri, 1 Iron, 2 Hover
+    int mask = -1;         // "mask" (2026-12-01): 0..9 ootbridge::kMaskKinds, kMaskNone, kMaskAny
     int fairy = -1, weaponDrawn = -1, masterSword = -1, interior = -1, night = -1;
     int speakerChild = -1, speakerGuard = -1, speakerSex = -1;  // sex: 0 male, 1 female
     std::vector<std::string> races, locKeywords;
@@ -229,6 +230,7 @@ struct Remark {
     int specificity = 0;
 };
 std::vector<Remark> g_remarks;
+constexpr int kMaskNone = 100, kMaskAny = 101;
 std::set<std::string> g_onceSaid;  // "once" remarks already said this session
 std::filesystem::file_time_type g_filesStamp{};
 size_t g_filesCount = 0;
@@ -373,7 +375,7 @@ void LoadRemarks(bool force) {
                 Remark r;
                 r.id = e.value("id", std::format("{}#{}", name, i));
                 static const std::set<std::string> known = {"id", "text", "age", "tunic", "boots", "fairy", "weaponDrawn",
-                                                            "masterSword", "interior", "night", "speaker", "speakerSex",
+                                                            "masterSword", "interior", "night", "speaker", "speakerSex", "mask",
                                                             "speakerRace", "locationKeyword", "weight", "rare", "once",
                                                             "comment", "_comment"};
                 for (const auto& [k, v] : e.items())
@@ -382,6 +384,14 @@ void LoadRemarks(bool force) {
                 r.age = Pick(e, "age", {"adult", "child"});
                 r.tunic = Pick(e, "tunic", {"kokiri", "goron", "zora"});
                 r.boots = Pick(e, "boots", {"kokiri", "iron", "hover"});
+                if (e.contains("mask")) {  // "none", "any" or a mask: keaton, skull, spooky, bunny, goron, zora, gerudo,
+                    const std::string m = e["mask"].get<std::string>();  // truth, amiibo0 (Link), amiibo1 (Zelda)
+                    if (navihints::IEq(m, "none")) r.mask = kMaskNone;
+                    else if (navihints::IEq(m, "any")) r.mask = kMaskAny;
+                    for (int k = 0; k < ootbridge::kMaskCount; ++k)
+                        if (navihints::IEq(m, ootbridge::kMaskKinds[k])) r.mask = k;
+                    if (r.mask < 0) spdlog::warn("outfit remarks: {}: \"{}\" has an unknown mask \"{}\"", name, r.id, m);
+                }
                 r.fairy = Tri(e, "fairy");
                 r.weaponDrawn = Tri(e, "weaponDrawn");
                 r.masterSword = Tri(e, "masterSword");
@@ -398,7 +408,7 @@ void LoadRemarks(bool force) {
                 r.weight = std::max(0.0f, e.value("weight", 1.0f));
                 r.rare = std::clamp(e.value("rare", 0.0f), 0.0f, 1.0f);
                 if (e.contains("once")) r.once = e["once"].is_string() ? e["once"].get<std::string>() : e["once"].get<bool>() ? r.id : "";
-                for (int v : {r.age, r.tunic, r.boots, r.fairy, r.weaponDrawn, r.masterSword, r.interior, r.night,
+                for (int v : {r.age, r.tunic, r.boots, r.mask, r.fairy, r.weaponDrawn, r.masterSword, r.interior, r.night,
                               r.speakerGuard, r.speakerSex})
                     r.specificity += v >= 0 ? 1 : 0;
                 r.specificity += (r.speakerChild == 1) + !r.races.empty() + !r.locKeywords.empty();
@@ -415,7 +425,7 @@ void LoadRemarks(bool force) {
 }
 
 struct LinkNow {
-    int age = 0, tunic = 0, boots = 0;
+    int age = 0, tunic = 0, boots = 0, mask = -1;
     bool fairy = false, drawn = false, master = false, interior = false, night = false;
     navihints::Place place;
 };
@@ -425,6 +435,9 @@ bool RemarkFits(const Remark& r, const LinkNow& l, RE::Actor* a) {
     if (r.age >= 0 && r.age != l.age) return false;
     if (r.tunic >= 0 && r.tunic != l.tunic) return false;
     if (r.boots >= 0 && r.boots != l.boots) return false;
+    if (r.mask == kMaskNone && l.mask >= 0) return false;
+    if (r.mask == kMaskAny && l.mask < 0) return false;
+    if (r.mask >= 0 && r.mask < kMaskNone && r.mask != l.mask) return false;
     if (!is(r.fairy, l.fairy) || !is(r.weaponDrawn, l.drawn) || !is(r.masterSword, l.master) ||
         !is(r.interior, l.interior) || !is(r.night, l.night))
         return false;
@@ -641,6 +654,7 @@ void Tick(RE::PlayerCharacter* player, bool loaded, bool blocked) {
     l.age = g_linkChild ? 1 : 0;
     l.tunic = g_linkChild ? 0 : itemmenu::WornTunic();
     l.boots = itemmenu::g_items && itemmenu::g_items->bootsValid ? std::min<int>(itemmenu::g_items->boots, 2) : 0;
+    l.mask = masks::Worn();
     l.fairy = g_navi.host && g_navi.posValid;
     l.drawn = player->AsActorState() && player->AsActorState()->IsWeaponDrawn();
     l.master = mastersword::IsMasterSword(player->GetEquippedObject(false)) ||

@@ -329,7 +329,7 @@ bool g_boomOut = false;  // the boomerang is in Link's hand (taken out by RT; th
 // slingshot, boomerang, hookshot/longshot and the magic arrows all go at it, ahead of the aim view's ray (that view
 // stays shut while locked - aim_camera.inl - but its last ray is kept 0.3 s, and OoT's own close camera may still be up).
 RE::Actor* LockedOn() {
-    if (!g_lock.active) return nullptr;
+    if (!g_lock.active || g_lock.talk) return nullptr;  // a talk focus isn't something to shoot at
     auto ptr = g_lock.target.get();
     RE::Actor* a = ptr.get();
     return a && !a->IsDead() && !a->IsDisabled() && a->Is3DLoaded() ? a : nullptr;
@@ -348,10 +348,13 @@ struct ToolSettings {
     float bombThrowDelayMs = 150.0f, bombThrowUp = 300.0f;  // throw animation to release; upward speed (u/s) of the arc
     float chuSpeed = 300.0f, chuFuseMs = 4000.0f, chuDropDelayMs = 300.0f;
     float hookshotRange = 850.0f, longshotRange = 1700.0f, chainSpeed = 2400.0f, pullSpeed = 1000.0f;
-    float wallLift = 1500.0f, wallLiftSpeed = 800.0f;  // the hookshot's wall lift: highest face it reels Link up (0 off)
+    // the hookshot's wall lift: only when the claw bites within wallLift units under the top (aimed at the top; 0 off)
+    float wallLift = 200.0f, wallLiftSpeed = 800.0f;
     float dinDelayMs = 900.0f, dinRadius = 600.0f, dinDamage = 50.0f;
     float nayruDelayMs = 1200.0f;
     float nutDelayMs = 400.0f, nutRadius = 500.0f;
+    // where the nut bursts, from Link (user, 2026-12-01: "deku nut effect appears too far away from link" - was 200 / 60)
+    float nutDistance = 60.0f, nutHeight = 30.0f;
     bool magicArrows = true;
 } g_tools;
 
@@ -396,6 +399,8 @@ void LoadToolSettings() {
             num("NayrusLoveDelayMs", g_tools.nayruDelayMs, 0, 3000);
             num("DekuNutDelayMs", g_tools.nutDelayMs, 0, 2000);
             num("DekuNutRadius", g_tools.nutRadius, 50, 2000);
+            num("DekuNutDistance", g_tools.nutDistance, 0, 500);
+            num("DekuNutHeight", g_tools.nutHeight, 0, 200);
         } catch (...) {
         }
     }
@@ -548,6 +553,7 @@ struct BombState {
     Clock::time_point lit{}, releaseAt{};
     RE::NiPoint3 pos{}, dir{}, vel{};
     float flashPhase = 0.0f;
+    float chuBlink = 0.0f;  // a bombchu's blink, 0..1 (OoT's EnBomChu_Draw; item_models.inl reddens it by this)
     bool flash = false;  // the red flash is on (item_models.inl draws the red copy)
     bool place = false;  // set down at Link's feet (A standing still) instead of thrown
 };
@@ -898,6 +904,9 @@ float FarGroundZ(RE::PlayerCharacter* player, const RE::NiPoint3& p) {
 // level ray at hand height finds no face (or the face steps far back), and a top just beyond is the ledge. An overhang,
 // no top within HookshotWallLift units above the claw, or a surface that is not upright (floor, ceiling, gentle slope):
 // the plain pull as before (stand at the claw, or hang and drop).
+// 2026-12-01 (user: "its always doing it when possible, i just want it to take me all the way up if i aim at the
+// top"): HookshotWallLift went 1500 -> 200, so the lift only happens when the claw lands near the top edge; hooked
+// lower down a tall face, Link hangs at the claw (FreeClimb's chance) and drops as before.
 constexpr float kLiftStep = 40.0f, kLiftGap = 45.0f, kLiftHands = 120.0f, kLiftProbeBack = 100.0f;
 constexpr float kLiftClawHop = 0.15f;  // the claw hops up to the lip before the reel starts (s)
 
@@ -1309,11 +1318,39 @@ void NoteOoTSword(int ootSword) {
     g_ootSword = ootSword;
 }
 
+void Explode(RE::PlayerCharacter* player, const BombState& b);
+}  // namespace itemtools
+namespace bombfx {  // src/bomb_fx.inl (included later): the OoT-style blast / nut burst (false: model missing)
+bool SpawnBlast(const RE::NiPoint3& at);
+bool SpawnNutFlash(const RE::NiPoint3& at);
+}
+namespace ootgrass {  // src/grass_cut.inl (included later): a blast / the boomerang (kind 6) cuts the grass round it
+void QueueBlast(const RE::NiPoint3& at, float radius, int kind);
+}
+namespace ootsmash {  // src/smash.inl (included later): a blast / the boomerang (kind 6) breaks the destructibles round it
+void QueueBlast(const RE::NiPoint3& at, float radius, int kind);
+}
+namespace oifhits {  // src/oif_hits.inl (included later): fire hits on the objects round it (Object Impact Framework)
+void QueueFire(const RE::NiPoint3& at, float radius, const char* what);
+}
+namespace itemtools {
+// 2026-11-30 (user: "a custom explosion, similar to the one in oot if not a direct port"): the remake's own blast
+// (bomb_fx.inl: its flipbooks, flash, ring and a light) and its explosion sound; Skyrim's gas-trap burst only when the
+// blast's model is missing.
 void Explode(RE::PlayerCharacter* player, const BombState& b) {
-    SpawnExplosion(player, kExplBombBlast, b.pos);
-    SpawnExplosion(player, kExplDustMed, b.pos);
+    static int sound = 0;
+    if (bombfx::SpawnBlast(b.pos)) {
+        ToolSound((sound++ & 1) ? "SE_Item_Bomb_Explosion01" : "SE_Item_Bomb_Explosion00");
+    } else {
+        SpawnExplosion(player, kExplBombBlast, b.pos);
+        SpawnExplosion(player, kExplDustMed, b.pos);
+    }
     RE::ShakeCamera(0.9f, b.pos, 0.6f);
     AreaHit(player, b.pos, g_tools.bombRadius, g_tools.bombDamage, 0.6f, b.chu ? "bombchu" : "bomb");
+    // as in OoT, the blast cuts the grass and breaks what can break within its radius (2026-12-01)
+    ootgrass::QueueBlast(b.pos, g_tools.bombRadius, 5);
+    ootsmash::QueueBlast(b.pos, g_tools.bombRadius, 5);
+    oifhits::QueueFire(b.pos, g_tools.bombRadius, b.chu ? "bombchu" : "bomb");  // hay, books, bottles, campfires (OIF)
 }
 
 // OoT's pickups (oot_drops.inl, included later): the hookshot's claw and the boomerang grab them as in OoT (user,
@@ -1657,6 +1694,7 @@ void ToolsFrame(RE::PlayerCharacter* player, float dt) {
             SpawnExplosion(player, kExplFireStorm, pp);
             const float dinMult = g_magic.dinScale ? g_magic.dinScale(player) : 1.0f;  // user: scales with Destruction
             AreaHit(player, pp, g_tools.dinRadius, g_tools.dinDamage * dinMult, 0.7f, "Din's Fire");
+            oifhits::QueueFire(pp, g_tools.dinRadius, "Din's Fire");  // sets hay, books, campfires alight (OIF)
         } else if (kind == 3) {
             if (g_magic.nayru) {
                 g_magic.nayru(player);  // OoT's: no damage for its duration (oot_magic.inl)
@@ -1664,9 +1702,14 @@ void ToolsFrame(RE::PlayerCharacter* player, float dt) {
                 CastOnSelf(player, RE::TESForm::LookupByID<RE::SpellItem>(kSpellDragonhide), player, "Nayru's Love");
             }
         } else if (kind == 4) {
-            RE::NiPoint3 c = pp + Forward(player) * 200.0f;
-            c.z += 60.0f;
-            SpawnExplosion(player, kExplFlash, c);
+            RE::NiPoint3 c = pp + Forward(player) * g_tools.nutDistance;  // OoT: thrown at Link's feet
+            c.z += g_tools.nutHeight;
+            // the remake's nut burst and its sound (bomb_fx.inl, 2026-11-30); Skyrim's light-beam flash without the model
+            if (bombfx::SpawnNutFlash(c)) {
+                ToolSound("SE_Item_DekuNut_Explosion00");
+            } else {
+                SpawnExplosion(player, kExplFlash, c);
+            }
             AreaHit(player, c, g_tools.nutRadius, 0.0f, 1.0f, "Deku Nut flash");
         }
     }
@@ -1701,6 +1744,28 @@ void ToolsFrame(RE::PlayerCharacter* player, float dt) {
             const float period = 1.2f - 1.1f * std::pow(k, 0.6f);
             b.flashPhase += dt / period;
             b.flash = std::fmod(b.flashPhase, 1.0f) > 0.6f;
+        } else {
+            // OoT's bombchu blink (2026-12-01: "Yes, add it", "use the correct blink settings for bombchus though"),
+            // zeldaret/oot z_en_bom_chu.c EnBomChu_Draw: a triangle wave on the frames left on its timer (20 per
+            // second) - a 20-frame cycle while 40 or more are left, 10 frames down to 10 left, 2 frames for the last
+            // 10 - whose intensity takes the env colour from (9, 9, 35) to (218, 43, 0). The remake's blink sound on
+            // each peak.
+            const int timer = std::max(0, static_cast<int>((fuse - age) / 50.0f));
+            int phase = 0, half = 1;
+            if (timer >= 40) {
+                phase = timer % 20;
+                half = 10;
+            } else if (timer >= 10) {
+                phase = timer % 10;
+                half = 5;
+            } else {
+                phase = timer & 1;
+                half = 1;
+            }
+            if (phase > half) phase = 2 * half - phase;
+            const float blink = static_cast<float>(phase) / static_cast<float>(half);
+            if (blink >= 0.999f && b.chuBlink < 0.999f) ToolSound("SE_Item_BombChu_Blink00");
+            b.chuBlink = blink;
         }
         if (!b.thrown) {
             b.dir = Forward(player);
@@ -2370,7 +2435,9 @@ void GuardTick(RE::PlayerCharacter* player, float dt) {
     held = r ? held + dt : 0.0f;
     auto* left = player ? player->GetEquippedObject(true) : nullptr;
     const bool shield = left && left->IsArmor();
-    const bool up = r && !OwnsSwing() && !ChildToolInHand();
+    // a talk focus (plugin.cpp Settings::talkFocus) never blocks: OoT's ZL is held back by the reader, and the guard
+    // flag of the press before the hold starts is ignored
+    const bool up = r && !OwnsSwing() && !ChildToolInHand() && !(g_lock.active && g_lock.talk);
     const auto now = Clock::now();
     if (up && !wasUp) {
         upAt = now;
@@ -2575,7 +2642,12 @@ struct Boomerang {
     // (or the aim point), bowed out to Link's right; back to the hand on a curve bowed the same way (an oval loop)
     RE::NiPoint3 from{}, end{}, side{};
     float t = 0.0f;
+    RE::NiPoint3 lastCut{};   // where it last cut grass / broke things (every kBoomCutStep units of its flight)
+    bool cutStarted = false;
 } g_boom;
+// The boomerang cuts grass and breaks breakables along its flight, as OoT's does (user, 2026-12-01: "also apply the grass
+// fix to the boomerang" - "well apply both fixes to the boomerang"): a sweep all round it every kBoomCutStep units.
+constexpr float kBoomCutStep = 45.0f, kBoomCutRadius = 70.0f;
 
 // The boomerang's curve: from -> to, bowed out by `side` x 35% of the distance; the point at t (0..1) and its length.
 RE::NiPoint3 BoomCurve(const RE::NiPoint3& from, const RE::NiPoint3& to, const RE::NiPoint3& side, float t, float& len) {
@@ -2606,6 +2678,7 @@ void ThrowBoomerang(RE::PlayerCharacter* player) {
     if (side.Unitize() < 1e-3f) side = RE::NiPoint3{1.0f, 0.0f, 0.0f};
     g_boom.side = side;
     g_boom.t = 0.0f;
+    g_boom.cutStarted = false;
     PlayLinkVoice("nut_throw");
     spdlog::info("tools: boomerang thrown{}", g_boom.target.get() ? " at the Z-target" : "");
     PlayChildShot("Child_Boomerang_Throw");
@@ -2618,6 +2691,12 @@ void BoomerangFrame(RE::PlayerCharacter* player, float dt) {
     if (const int n = ootdrops::GrabNear(b.pos, 60.0f, kCarrierBoom); n > 0)
         spdlog::info("tools: boomerang grabs {} OoT pickup(s)", n);
     ootdrops::CarryTo(kCarrierBoom, b.pos);
+    if (!b.cutStarted || (b.pos - b.lastCut).Length() >= kBoomCutStep) {
+        b.cutStarted = true;
+        b.lastCut = b.pos;
+        ootgrass::QueueBlast(b.pos, kBoomCutRadius, 6);
+        ootsmash::QueueBlast(b.pos, kBoomCutRadius, 6);
+    }
     b.spin += dt * 25.0f;
     g_boomShowUntil = Clock::now() + std::chrono::milliseconds(400);
     const float step = kBoomerangSpeed * dt;
@@ -2868,8 +2947,9 @@ void Tick(RE::PlayerCharacter* player, bool loaded, bool inEvent) {
     // Whenever following (2026-11-28: tied to aimcam::Aiming() it never hid - OoT's aim camera didn't engage while the bow
     // was drawn, so Skyrim's crosshair sat over OoT's bow UI). Activation prompts are separate HUD clips and stay.
     HideSkyrimCrosshair(g_engaged);
-    const int presses = rtPresses.exchange(0);
+    int presses = rtPresses.exchange(0);
     if (presses > 0) g_lastRtPress = Clock::now();
+    if (ootlift::TakeRT(presses)) presses = 0;  // carrying a pot / barrel: RT throws it (lift_throw.inl)
     static bool settingsRead = false;
     if (!settingsRead) {
         settingsRead = true;

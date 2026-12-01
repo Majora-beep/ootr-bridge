@@ -296,6 +296,29 @@ def main():
     print(f"wrote {out}; max |inv_bind*world - I| = {report['max_inv_bind_err']:.2e}")
 
 
+# Link's outfit materials with an env mask (tools/convert_textures.py look "hard", 2026-12-01): Skyrim's environment-map
+# shader, a vanilla cubemap, the material's glossiness - the tools' recipe (export_item_nifs.py look="hard")
+LINK_CUBEMAP = "textures\\cubemaps\\Ore_Steel_e.dds"
+SF1_ENVIRONMENT_MAPPING = 1 << 7
+
+
+def apply_hard_look(sh, spec, prefix, save=True):
+    """Env-map shader on a shape whose material has "env_mask" (also used by tools/apply_link_look.py on built NIFs)."""
+    if not spec.get("env_mask"):
+        return False
+    q = sh.shader.properties
+    q.Shader_Type = 1
+    q.Shader_Flags_1 |= SF1_ENVIRONMENT_MAPPING
+    q.Glossiness = float(spec["gloss"])
+    q.Spec_Str = 1.0
+    q.Env_Map_Scale = 1.0
+    if save:
+        sh.save_shader_attributes()
+    sh.set_texture("EnvMap", LINK_CUBEMAP)
+    sh.set_texture("EnvMask", prefix + spec["env_mask"])
+    return True
+
+
 def write_shape(nif, g, sk, W, tri_ids, shape_name, mat, names, index, world, local, skin_tmpl, cloth_tmpl,
                 alpha_tmpl, report, spec=None, prefix=TEX_PREFIX):
     """One BSTriShape from the triangles `tri_ids` of geometry g (its own vertices, renumbered)."""
@@ -335,6 +358,7 @@ def write_shape(nif, g, sk, W, tri_ids, shape_name, mat, names, index, world, lo
     sh.save_shader_attributes()
     sh.set_texture("Diffuse", prefix + spec["diffuse"])
     sh.set_texture("Normal", prefix + spec["normal"])
+    apply_hard_look(sh, spec, prefix)
     if spec["cutout"]:
         sh.has_alpha_property = True
         sh.alpha_property.properties.flags = alpha_tmpl.alpha_property.properties.flags

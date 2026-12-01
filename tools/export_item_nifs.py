@@ -81,6 +81,9 @@ MODELS = {
     # lens the model should appear on link on the skyrim side"); the remake has one per age
     "glasstruth_adult": "Armor_Adult_GlassTruth.Armor_Adult_GlassTruth",
     "glasstruth_child": "Armor_Child_GlassTruth.Armor_Child_GlassTruth",
+    # the masks on d-pad up (user, 2026-12-01: "port over the mask system from oot"; src/masks.inl), child Link's armor
+    **{f"mask_{k}": f"Armor_Child_Mask_{k}.Armor_Child_Mask_{k}" for k in
+       ("Keaton", "Skull", "Spooky", "Bunny", "Goron", "Zora", "Gerudo", "Truth", "Amiibo0", "Amiibo1")},
 }
 SHADER_FILES = ["ExternalBinaryString.bfres"]
 
@@ -150,14 +153,15 @@ def run_bfres2dae(models: list[str]) -> str:
     log = ""
     for m in models:
         logf = EXPORTED / f"item_export_{m}.log"
+        dae_path(m).unlink(missing_ok=True)
         with open(logf, "w") as fh:
             p = subprocess.Popen([str(exe), str(EXTRACTED), str(EXPORTED), f"Model/{m}.bfres"], cwd=STB,
                                  stdout=fh, stderr=subprocess.STDOUT)
             # It often writes everything and then hangs inside Switch Toolbox's DAE export, before its own "-> <dae>"
             # line: stop it once this run's DAE is complete (else each model sat out the whole time limit, 10 min
             # apiece). The textures are written before the DAE.
-            start = time.time() - 2
-            for _ in range(600):
+            start = 0.0   # the old DAE is removed first: only this run's counts (a re-export straight after the first
+            for _ in range(600):   # one found the first one's file "complete" and was stopped before its textures)
                 try:
                     p.wait(timeout=1)
                     break
@@ -267,6 +271,65 @@ def weights(sk: dict, nv: int) -> np.ndarray:
 
 AO_STRENGTH = 0.7
 SPEC_CLOTH, SPEC_METAL = 0.12, 0.55
+# look="hard" (Link's tools, user 2026-11-30: "it doesnt look like it fits in skyrim ... bombs and bombchus look extremely
+# flat and kinda matte"). The cloth numbers above gave the bomb ~5% specular at glossiness 15 and no reflections, and
+# the gold trims (Mtl = 1 in the remake) came out as yellow clay. Hard surfaces get Skyrim's own recipe for shiny
+# clutter and weapons instead: specular from the remake's roughness, a vanilla cubemap reflection through an env mask,
+# and per-texel glossiness. The env mask is a Community Shaders "complex material" (R env strength, G glossiness
+# scale, B metalness, A 0 = no parallax): with Extended Materials on, metal reflects in its albedo colour (gold looks
+# gold); vanilla Skyrim reads only R, as a plain env mask.
+SPEC_HARD, SPEC_HARD_METAL = 0.85, 1.0        # specular map at full smoothness: lacquer/plastic/wood, metal
+ENV_HARD, ENV_HARD_METAL = 0.65, 0.95         # env mask at full smoothness
+# Metal parts are full complex-material metal (CS blacks their albedo out and tints reflections by it). A 0.6 cap was
+# tried and dropped: the user picked the full-metal hammer on ShinyDull and asked for that logic on every metal part of
+# Link's tools (2026-11-30: "how you did the metal on that hammer, you should apply the same logic to all metal parts"),
+# then "a blend of the two" (full metal on ShinyDull vs 0.6 on Ore_Steel): 0.8 on Ore_Steel sat midway in the previews
+METAL_MAX = 0.8
+METAL_MAX_BY: dict = {}   # per model key (tools/export_relics_nifs.py: the shields at 0.5, "a bit too intense" at 0.8)
+# metalness capped on the coloured parts of a model (its grey steel keeps METAL_MAX): {key: {"metal": cap}}; used by
+# tools/export_relics_nifs.py (the Master Sword's hilt, guard and gem, user 2026-12-01: "the non blade parts of the
+# master sword are also a little dark")
+METAL_LIMIT: dict = {}
+
+
+def _by_prefix(table: dict, key: str):
+    """table[k] for the longest k that key starts with (recoloured variants: "sword_master_corrupt" -> "sword_master")."""
+    k = max((k for k in table if key.startswith(k)), key=len, default=None)
+    return table[k] if k is not None else None
+# Per-model looks beyond the remake's maps: where the albedo matches ("blue" / "green" dominant, or "all"), at least
+# this smoothness and metalness. The bomb (user, 2026-11-30: "the base of the bomb should be more shiny and slightly
+# metallic"): its navy shell; the fuse rope and gold cap keep their maps. The pickups (user, 2026-11-30: "touch up the
+# appearence of pickups like hearts, rupees and magic bottles", tools/export_drop_nifs.py): rupees are gems (the
+# remake gives them no roughness map; metalness tints the reflection in the rupee's colour), the heart glossy, the
+# jars' green glass.
+# Glass (user, 2026-11-30: "the rupees should look glass like, as they are gems after all" - the opaque ones read as
+# plastic): alpha blended at this opacity, one-sided with depth write (a convex gem: no self-sorting), white glass
+# reflections (no metalness) at this env strength, full specular.
+# 2026-12-01: opaque after all (user, with a photo of the remake's blue rupee: "you shouldnt really be able to see through
+# them" - 0.5, 0.75 and 0.9 all read see-through): a solid gem, its colour carried by tinted reflections (HARD_SHELL
+# metal 0.45) and its own glow (export_drop_nifs.py RUPEE_GLOW), alpha 1 = drawn opaque.
+GLASS = {"rupee_green": dict(alpha=1.0, env=1.0), "rupee_blue": dict(alpha=1.0, env=1.0),
+         "rupee_red": dict(alpha=1.0, env=1.0)}
+HARD_SHELL = {
+    "bomb": dict(smooth=0.85, metal=0.35, where="blue"),
+    "rupee_green": dict(smooth=1.0, metal=0.45, where="all"), "rupee_blue": dict(smooth=1.0, metal=0.45, where="all"),
+    "rupee_red": dict(smooth=1.0, metal=0.45, where="all"),
+    "heart": dict(smooth=0.85, metal=0.15, where="all"),
+    "magic_small": dict(smooth=0.9, metal=0.1, where="green"), "magic_large": dict(smooth=0.9, metal=0.1, where="green"),
+}
+GLOSS_MIN, GLOSS_MAX = 15.0, 140.0            # Skyrim glossiness (Phong exponent) for smoothness 0 and 1
+DEFAULT_CUBEMAP = "textures\\cubemaps\\ShinyBright_e.dds"
+CUBEMAPS = {   # vanilla Skyrim cubemaps (Skyrim - Textures*.bsa), by model; the hammer on ShinyDull = the user's
+    # option A (metal 0.8 on ShinyDull), the other steel on option B (Ore_Steel), 2026-11-30
+    "hammer": "textures\\cubemaps\\ShinyDull_e.dds", "hookshot": "textures\\cubemaps\\Ore_Steel_e.dds",
+    "ironboots": "textures\\cubemaps\\Ore_Steel_e.dds", "bomb": "textures\\cubemaps\\ShinyGlass_e.dds",
+    "bombchu": "textures\\cubemaps\\ShinyGlass_e.dds", "ocarina_fairy": "textures\\cubemaps\\ShinyGlass_e.dds",
+    "ocarina_time": "textures\\cubemaps\\ShinyGlass_e.dds",
+    # pickups (tools/export_drop_nifs.py)
+    "heart": "textures\\cubemaps\\ShinyGlass_e.dds", "rupee_green": "textures\\cubemaps\\ShinyGlass_e.dds",
+    "rupee_blue": "textures\\cubemaps\\ShinyGlass_e.dds", "rupee_red": "textures\\cubemaps\\ShinyGlass_e.dds",
+    "magic_small": "textures\\cubemaps\\ShinyGlass_e.dds", "magic_large": "textures\\cubemaps\\ShinyGlass_e.dds",
+}
 
 
 def _png(d: Path, name: str, size=None, gray=False):
@@ -291,10 +354,11 @@ def save_dds(arr: np.ndarray, path: Path, alpha: bool) -> None:
 _TEX_CACHE: dict[tuple, dict] = {}
 
 
-def material_textures(m: dict, mat: str, mode: str) -> dict:
+def material_textures(m: dict, mat: str, mode: str, look: str = "cloth") -> dict:
     """DDS pair for one material, from the PNGs bfres2dae wrote: diffuse = albedo x AO (alpha kept for cut-out and
     blended materials), normal = the remake's two-channel normal with blue rebuilt, alpha = specular (from the
-    roughness and metalness maps). Returns {diffuse, normal, alpha, metal, source}."""
+    roughness and metalness maps). look="hard" (tools) also writes the env mask (see SPEC_HARD) and returns the
+    shape's glossiness. Returns {diffuse, normal, alpha, metal, source[, env_mask, gloss]}."""
     files = m["mats"].get(mat, [])
     colour = next((f for f in files if not f.endswith("_Nrm.png")), None)
     nrm_f = next((f for f in files if f.endswith("_Nrm.png")), None)
@@ -302,7 +366,7 @@ def material_textures(m: dict, mat: str, mode: str) -> dict:
         raise SystemExit(f"{m['key']}: no colour texture for {mat} ({files})")
     stem = colour[:-4]
     pre = stem.rsplit("_", 1)[0]
-    key = (m["key"], stem, nrm_f, mode)   # materials sharing maps share one DDS pair
+    key = (m["key"], stem, nrm_f, mode, look)   # materials sharing maps share one DDS pair
     if key in _TEX_CACHE:
         return _TEX_CACHE[key]
     d = m["dir"]
@@ -312,8 +376,10 @@ def material_textures(m: dict, mat: str, mode: str) -> dict:
     ao = _png(d, f"{pre}_AO", size, gray=True) if mode != "glow" else None
     if ao is not None:
         rgb = rgb * (1 - AO_STRENGTH + AO_STRENGTH * ao)[..., None]
-    has_alpha = mode in ("cutout", "blend")
+    has_alpha = mode in ("cutout", "blend", "glass")
     alpha = alb[..., 3] if has_alpha else np.ones(size[::-1], np.float32)
+    if m["key"] in GLASS:
+        alpha = np.full(size[::-1], GLASS[m["key"]]["alpha"], np.float32)
     base = f"{m['key']}_{mat.replace('Mt_', '').lower()}"
     TEX_DIR.mkdir(parents=True, exist_ok=True)
     save_dds(np.dstack([rgb, alpha]), TEX_DIR / f"{base}_d.dds", alpha=has_alpha)
@@ -327,20 +393,55 @@ def material_textures(m: dict, mat: str, mode: str) -> dict:
     z = np.sqrt(np.clip(1 - x * x - y * y, 0, 1))
     rgh = _png(d, f"{pre}_Rgh", nsize, gray=True)
     smooth = (1 - rgh) if rgh is not None else np.full(nsize[::-1], 0.3, np.float32)
-    spec = SPEC_CLOTH * smooth ** 2
     mtl = _png(d, f"{pre}_Mtl", nsize, gray=True)
     metal = float(mtl.mean()) if mtl is not None else 0.0
-    if mtl is not None:
-        spec = spec * (1 - mtl) + SPEC_METAL * smooth * mtl
-    save_dds(np.dstack([(x + 1) / 2, (y + 1) / 2, (z + 1) / 2, spec]), TEX_DIR / f"{base}_n.dds", alpha=True)
     out = {"diffuse": f"{base}_d.dds", "normal": f"{base}_n.dds", "alpha": mode, "metal": metal,
            "source": [colour, nrm_f]}
+    if look == "hard":
+        mt = mtl if mtl is not None else np.zeros_like(smooth)
+        if m["key"] in HARD_SHELL:
+            sh_ = HARD_SHELL[m["key"]]
+            c = np.asarray(Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)).resize(nsize, Image.LANCZOS),
+                           np.float32) / 255
+            ch = {"blue": 2, "green": 1}.get(sh_["where"])
+            if ch is None:
+                shell = np.ones(c.shape[:2], np.float32)
+            else:   # that channel dominant
+                shell = np.clip((c[..., ch] - np.delete(c[..., :3], ch, axis=2).max(2) - 0.02) / 0.06, 0, 1)
+            smooth = smooth + (np.maximum(smooth, sh_["smooth"]) - smooth) * shell
+            mt = mt + (np.maximum(mt, sh_["metal"]) - mt) * shell
+        lim = _by_prefix(METAL_LIMIT, m["key"])
+        if lim:   # metalness capped where the albedo is coloured (not grey steel)
+            c = np.asarray(Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)).resize(nsize, Image.LANCZOS),
+                           np.float32) / 255
+            sat = c[..., :3].max(2) - c[..., :3].min(2)
+            coloured = np.clip((sat - 0.08) / 0.1, 0, 1)
+            mt = mt + (np.minimum(mt, lim["metal"]) - mt) * coloured
+        spec = SPEC_HARD * smooth ** 1.5 * (1 - mt) + SPEC_HARD_METAL * smooth * mt
+        g = GLOSS_MIN + (GLOSS_MAX - GLOSS_MIN) * smooth ** 2
+        gloss = float(np.percentile(g, 90))
+        env = ENV_HARD * smooth ** 2 * (1 - mt) + ENV_HARD_METAL * (0.25 + 0.75 * smooth) * mt
+        if m["key"] in GLASS:
+            env = np.full_like(env, GLASS[m["key"]]["env"])
+            spec = np.full_like(spec, 1.0)
+        gscale = np.clip(g / gloss, 8 / 255, 1)
+        save_dds(np.dstack([env, gscale, (_by_prefix(METAL_MAX_BY, m["key"]) or METAL_MAX) * mt, np.zeros_like(env)]),
+                 TEX_DIR / f"{base}_m.dds", alpha=True)
+        out.update(env_mask=f"{base}_m.dds", gloss=round(gloss, 1))
+    else:
+        spec = SPEC_CLOTH * smooth ** 2
+        if mtl is not None:
+            spec = spec * (1 - mtl) + SPEC_METAL * smooth * mtl
+    save_dds(np.dstack([(x + 1) / 2, (y + 1) / 2, (z + 1) / 2, spec]), TEX_DIR / f"{base}_n.dds", alpha=True)
     _TEX_CACHE[key] = out
     return out
 
 
 def material_mode(mat: str, m: dict) -> str:
-    """opaque / cutout (alpha test) / blend (alpha blend, two-sided) / glow (additive, self-lit)."""
+    """opaque / cutout (alpha test) / blend (alpha blend, two-sided) / glow (additive, self-lit) / glass (alpha blend,
+    one-sided, depth write, env-mapped: GLASS)."""
+    if m["key"] in GLASS:
+        return "glass" if GLASS[m["key"]]["alpha"] < 0.999 else "opaque"
     if mat == "Mt_LensesSpecular":               # the Lens's glassy sheen: its colour map is the _Emc texture
         return "glow"
     if mat == "Mt_Lenses":                       # the Lens's glass, seen through
@@ -424,6 +525,13 @@ HEAD_ITEMS = [
                "skinned Armor_Adult_GlassTruth, vertices moved into joint Head_2's bind frame."),
     dict(name="glasstruth_child", model="glasstruth_child", joint="Head_2",
          notes="Lens of Truth (child), as the adult's: Armor_Child_GlassTruth on Head_2."),
+    *[dict(name=f"mask_{k}", model=f"mask_{k}", joint="Head_2",
+           notes=f"{label} (child), worn while OoT's d-pad up has it on (PlayerStatus.EquipHeadArmor "
+                 f"Armor_Child_Mask_{k}, IsActiveHeadArmor) or a Relics of Hyrule mask stands for it (src/masks.inl). "
+                 f"Rigid piece of the skinned Armor_Child_Mask_{k}, vertices moved into joint Head_2's bind frame.")
+      for k, label in (("Keaton", "Keaton Mask"), ("Skull", "Skull Mask"), ("Spooky", "Spooky Mask"),
+                       ("Bunny", "Bunny Hood"), ("Goron", "Goron Mask"), ("Zora", "Zora Mask"), ("Gerudo", "Gerudo Mask"),
+                       ("Truth", "Mask of Truth"), ("Amiibo0", "Link mask"), ("Amiibo1", "Zelda mask"))],
 ]
 
 
@@ -531,6 +639,7 @@ def hand_parts(m: dict, wanted, origin) -> list:
 # ---------------------------------------------------------------- 5. NIF writing and checks
 
 SF1_SPECULAR, SF1_SKINNED, SF1_MODEL_SPACE_NORMALS, SF1_OWN_EMIT = 1 << 0, 1 << 1, 1 << 12, 1 << 22
+SF1_ENVIRONMENT_MAPPING = 1 << 7
 SF2_ZBUFFER_WRITE, SF2_DOUBLE_SIDED = 1 << 0, 1 << 4
 ALPHA_BLEND = 1 | (6 << 1) | (7 << 5)
 ALPHA_ADDITIVE = 1 | (6 << 1) | (0 << 5)
@@ -547,9 +656,10 @@ def templates():
     return _TMPL
 
 
-def write_nif(path: Path, root_name: str, parts: list, m: dict, emit=None, two_sided=False) -> list:
+def write_nif(path: Path, root_name: str, parts: list, m: dict, emit=None, two_sided=False, look="cloth") -> list:
     """emit: (r, g, b, mult) makes every shape self-lit in that colour (the bomb's red fuse flash).
-    two_sided: every shape drawn from both sides (thin leaves: the grass clippings)."""
+    two_sided: every shape drawn from both sides (thin leaves: the grass clippings).
+    look: "cloth" (Link's matte cloth shader) or "hard" (tools: env-mapped, see SPEC_HARD)."""
     _, cloth, feather = templates()
     path.parent.mkdir(parents=True, exist_ok=True)
     nif = pynifly.NifFile()
@@ -557,7 +667,8 @@ def write_nif(path: Path, root_name: str, parts: list, m: dict, emit=None, two_s
     report = []
     for i, p in enumerate(parts):
         mode = material_mode(p["material"], m)
-        tex = material_textures(m, p["material"], mode)
+        tex = material_textures(m, p["material"], mode, look)
+        env = look == "hard" and mode in ("opaque", "cutout", "glass")
         name = f"{root_name}_{p['part']}" + (f"_{i}" if any(q["part"] == p["part"] for q in parts[:i]) else "")
         props = pynifly.NiShapeBuf()
         props.bufType = PynBufferTypes.BSTriShapeBufType
@@ -570,6 +681,12 @@ def write_nif(path: Path, root_name: str, parts: list, m: dict, emit=None, two_s
         q = sh.shader.properties
         q.Shader_Flags_1 = (q.Shader_Flags_1 & ~(SF1_SKINNED | SF1_MODEL_SPACE_NORMALS)) | SF1_SPECULAR
         q.Glossiness = 40.0 if tex["metal"] > 0.25 else 15.0
+        if env:
+            q.Shader_Type = 1                                   # environment map
+            q.Shader_Flags_1 |= SF1_ENVIRONMENT_MAPPING
+            q.Glossiness = tex["gloss"]
+            q.Spec_Str = 1.0
+            q.Env_Map_Scale = 1.0
         if mode in ("blend", "glow"):
             q.Shader_Flags_2 = (q.Shader_Flags_2 | SF2_DOUBLE_SIDED) & ~SF2_ZBUFFER_WRITE
         if mode == "glow":
@@ -588,9 +705,15 @@ def write_nif(path: Path, root_name: str, parts: list, m: dict, emit=None, two_s
         sh.save_shader_attributes()
         sh.set_texture("Diffuse", TEX_PREFIX + tex["diffuse"])
         sh.set_texture("Normal", TEX_PREFIX + tex["normal"])
+        if env:
+            sh.set_texture("EnvMap", CUBEMAPS.get(m["key"], DEFAULT_CUBEMAP))
+            sh.set_texture("EnvMask", TEX_PREFIX + tex["env_mask"])
         if mode != "opaque":
             sh.has_alpha_property = True
-            if mode == "cutout":
+            if mode == "glass":
+                sh.alpha_property.properties.flags = ALPHA_BLEND
+                sh.alpha_property.properties.threshold = 0
+            elif mode == "cutout":
                 sh.alpha_property.properties.flags = feather.alpha_property.properties.flags
                 sh.alpha_property.properties.threshold = feather.alpha_property.properties.threshold
             else:
@@ -616,7 +739,7 @@ def verify_nif(path: Path, expect: list) -> dict:
             raise SystemExit(f"{path.name}: {s.name} {len(s.verts)}v/{len(s.tris)}t, expected {e}")
         if s.shader.properties.Shader_Flags_1 & SF1_SKINNED or getattr(s, "is_skinned", False):
             raise SystemExit(f"{path.name}: {s.name} is skinned")
-        for slot in ("Diffuse", "Normal"):
+        for slot in ("Diffuse", "Normal") + (("EnvMask",) if s.textures.get("EnvMask") else ()):
             t = s.textures[slot]
             if not (ROOT / "mod" / t).exists():
                 raise SystemExit(f"{path.name}: {s.name} {slot} texture missing: {t}")
@@ -789,7 +912,7 @@ def main() -> None:
         m = models[it["model"]]
         parts = hand_parts(m, it["parts"], it["origin"])
         path = MESH_DIR / f"{it['name']}.nif"
-        shapes = write_nif(path, f"OoT_{it['name']}", parts, m)
+        shapes = write_nif(path, f"OoT_{it['name']}", parts, m, look="hard")
         chk = verify_nif(path, shapes)
         report[it["name"]] = {"nif": str(path.relative_to(ROOT)), "joint": it["joint"], "check": chk, "shapes": shapes}
         items[it["name"]] = [{"nif": MESH_PREFIX + path.name, "joint": it["joint"], "attach": it["attach"],
@@ -804,7 +927,7 @@ def main() -> None:
             # OoT's bomb flashes red, faster and faster, as the fuse runs down: a self-lit red copy the bridge
             # swaps in on the flashes (item_models.inl)
             fpath = MESH_DIR / "bomb_flash.nif"
-            fchk = verify_nif(fpath, write_nif(fpath, "OoT_bomb_flash", parts, m, emit=(1.0, 0.12, 0.04, 1.6)))
+            fchk = verify_nif(fpath, write_nif(fpath, "OoT_bomb_flash", parts, m, emit=(1.0, 0.12, 0.04, 1.6), look="hard"))
             items["bomb"][0]["flash_nif"] = MESH_PREFIX + fpath.name
             print(f"{fpath.name}: {fchk['verts']} verts (red flash copy)")
         if it["attach"] == "joint":
@@ -813,7 +936,7 @@ def main() -> None:
     for it in HEAD_ITEMS:
         m = models[it["model"]]
         path = MESH_DIR / f"{it['name']}.nif"
-        shapes = write_nif(path, f"OoT_{it['name']}", head_parts(m, it["joint"]), m)
+        shapes = write_nif(path, f"OoT_{it['name']}", head_parts(m, it["joint"]), m, look="hard")
         chk = verify_nif(path, shapes)
         report[it["name"]] = {"nif": str(path.relative_to(ROOT)), "joint": it["joint"], "check": chk, "shapes": shapes}
         items[it["name"]] = [{"nif": MESH_PREFIX + path.name, "joint": it["joint"], "attach": "joint",
@@ -834,7 +957,7 @@ def main() -> None:
             base, side = joint.rsplit("_", 1)
             fname = f"{it['name']}_{base.lower().replace('_2', '')}_{side.lower()}.nif"
             path = MESH_DIR / fname
-            shapes = write_nif(path, f"OoT_{it['name']}_{joint}", parts, m)
+            shapes = write_nif(path, f"OoT_{it['name']}_{joint}", parts, m, look="hard")
             chk = verify_nif(path, shapes)
             report[path.stem] = {"nif": str(path.relative_to(ROOT)), "joint": joint, "check": chk, "shapes": shapes}
             items[it["name"]].append({
@@ -864,7 +987,7 @@ def main() -> None:
         print("previews in", PREVIEW_DIR)
     (PREVIEW_DIR / "report.json").write_text(json.dumps(report, indent=1))
     # drop DDS files of ours that this run no longer writes (other files in the folder, e.g. the menu icons, stay)
-    written = {n for t in _TEX_CACHE.values() for n in (t["diffuse"], t["normal"])}
+    written = {n for t in _TEX_CACHE.values() for n in (t["diffuse"], t["normal"], t.get("env_mask")) if n}
     for f in TEX_DIR.glob("*.dds"):
         if f.name.startswith(tuple(f"{k}_" for k in MODELS)) and f.name not in written and "chain" not in f.name:  # chain: export_hook_parts.py
             f.unlink()

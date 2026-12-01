@@ -18,16 +18,21 @@
 //    CatchProjectile): a reflect sends the projectile itself back, an absorb removes it; flame streams are cut at the
 //    shield (their projectiles removed in front), so the spray visibly stops there.
 //  - MirrorShield=1 every catch reflects (the first phase): back along Link's aim - the Z-target, else the nearest foe
-//    in front, else the caster. Missiles go back themselves; sprays and beams answer with the element's bolt
-//    (MirrorReflectFire / Frost / Shock: Firebolt, Ice Spike, Lightning Bolt) every MirrorReflectEvery seconds of
-//    contact.
+//    in front, else the caster. Missiles go back themselves; a spray or beam goes on from the shield for as long as it
+//    touches it (user, 2026-12-01: the deflect for spray attacks should be OoT's witch beam bounce, not a timed bolt):
+//    Link casts the caster's own spell (Flames, Frostbite, Sparks...) at the aim every MirrorStreamEvery seconds until
+//    MirrorStreamGap seconds pass without contact or the shield goes down (EmitStreams). The beam hurts everyone along
+//    it (HurtAlongBeam, MirrorBeam*), and Link stands in his guard while it bounces (SetHold). MirrorStream=0 answers with
+//    the element's bolt instead (MirrorReflectFire / Frost / Shock: Firebolt, Ice Spike, Lightning Bolt) every
+//    MirrorReflectEvery seconds of contact.
 //    MirrorShield=2 every catch is absorbed (the second phase): a count per blast (a spray: one per
 //    MirrorShieldSpraySeconds of contact), MirrorShieldBlasts of one element charge the shield, the other element
 //    resets it; lowering the shield fires the element's big spell (MirrorReleaseFire / Frost / Shock: Fireball, Ice
 //    Storm, Chain Lightning) at MirrorShieldPower effectiveness along Link's aim. A charge not used goes after
 //    MirrorShieldHold seconds of the shield down.
-//    MirrorShield=3 (default) both: a catch inside the timed-block window of a raise (deflect.inl DeflectWindow) reflects,
-//    a catch on a held shield is absorbed.
+//    MirrorShield=3 (default) both: sprays and beams bounce the whole time the shield is up (MirrorSprayHeld=1, OoT's
+//    first phase); other blasts bounce inside the timed-block window of a raise (deflect.inl DeflectWindow) and are
+//    absorbed on a held shield (the second phase). MirrorSprayHeld=0: sprays follow the timed rule too.
 //  - each caught blast costs MirrorShieldStamina stamina (sprays per second); with too little the spell gets through.
 //  - the remake's own sounds: its guard sound per element on a catch, the shield's charge levels (fire / ice), the
 //    failure when the charge breaks, the bounce and the released beam (tools/make_drop_sounds.py). The equipped Mirror
@@ -50,6 +55,15 @@ struct Cfg {
     float stamina = 3.0f;         // per caught blast
     float holdSecs = 10.0f;       // a charge lasts this long with the shield down
     bool breath = false;
+    bool sprayHeld = true;        // mode 3: sprays and beams bounce the whole time the shield is up (OoT's first phase)
+    int stream = 1;               // 1: a bounced spray goes on as the caster's own spell from Link; 0: element bolts
+    float streamEvery = 0.1f;     // seconds between the stream's casts
+    float streamGap = 0.3f;       // the stream stops this long after the spray last touched the shield
+    bool beamDamage = true;       // the bounced beam hurts everyone along it (the casts only draw it)
+    float beamRadius = 60.0f;     // units either side of the beam's line
+    float beamRange = 2000.0f;    // the longest beam (the spell's own projectile range when shorter)
+    float beamPower = 1.0f;       // x the spell's own damage per second
+    bool hold = true;             // Link stands in his guard while a beam bounces (OoT's stick held neutral)
     std::string reflectSpell[3] = {"Firebolt", "Ice Spike", "Lightning Bolt"};
     std::string releaseSpell[3] = {"Fireball", "Ice Storm", "Chain Lightning"};
 } g_cfg;
@@ -92,6 +106,15 @@ void LoadSettings() {
             if (key == "MirrorShieldExclude") g_cfg.exclude = SplitList(value);
             if (key == "MirrorShieldBlasts") g_cfg.blasts = std::clamp(std::stoi(value), 1, 10);
             if (key == "MirrorShieldBreath") g_cfg.breath = std::stoi(value) != 0;
+            if (key == "MirrorSprayHeld") g_cfg.sprayHeld = std::stoi(value) != 0;
+            if (key == "MirrorStream") g_cfg.stream = std::clamp(std::stoi(value), 0, 1);
+            num("MirrorStreamEvery", g_cfg.streamEvery, 0.02f, 1.0f);
+            num("MirrorStreamGap", g_cfg.streamGap, 0.1f, 2.0f);
+            if (key == "MirrorBeamDamage") g_cfg.beamDamage = std::stoi(value) != 0;
+            if (key == "MirrorBeamHold") g_cfg.hold = std::stoi(value) != 0;
+            num("MirrorBeamRadius", g_cfg.beamRadius, 10.0f, 300.0f);
+            num("MirrorBeamRange", g_cfg.beamRange, 200.0f, 8000.0f);
+            num("MirrorBeamPower", g_cfg.beamPower, 0.0f, 10.0f);
             num("MirrorShieldAngle", g_cfg.angle, 10.0f, 180.0f);
             num("MirrorShieldSpraySeconds", g_cfg.spraySecs, 0.1f, 10.0f);
             num("MirrorReflectEvery", g_cfg.reflectEvery, 0.1f, 5.0f);
@@ -107,12 +130,17 @@ void LoadSettings() {
         }
     }
     spdlog::info("mirror shield: MirrorShield={} angle {:.0f}, {} blasts (spray {:.1f} s each), power {:.1f}, stamina "
-                 "{:.0f}, hold {:.0f} s, breath {}", g_cfg.mode, g_cfg.angle, g_cfg.blasts, g_cfg.spraySecs, g_cfg.power,
-                 g_cfg.stamina, g_cfg.holdSecs, g_cfg.breath);
+                 "{:.0f}, hold {:.0f} s, breath {}; sprays bounce while held {}, stream {} every {:.2f} s (gap {:.2f} s)",
+                 g_cfg.mode, g_cfg.angle, g_cfg.blasts, g_cfg.spraySecs, g_cfg.power, g_cfg.stamina, g_cfg.holdSecs,
+                 g_cfg.breath, g_cfg.sprayHeld, g_cfg.stream, g_cfg.streamEvery, g_cfg.streamGap);
+    spdlog::info("mirror shield: bounced beam damage {} (radius {:.0f}, up to {:.0f} units, x{:.1f}), Link held in his "
+                 "guard {}", g_cfg.beamDamage, g_cfg.beamRadius, g_cfg.beamRange, g_cfg.beamPower, g_cfg.hold);
 }
 
 // ---- state shared with the engine's magic thread (CheckAbsorb) ----
 std::atomic<bool> g_active{false};     // a Mirror Shield up this frame
+std::atomic<bool> g_holding{false};    // a beam bouncing off it: Link held in his guard (host flag kStickHold)
+bool Holding() { return g_holding.load(); }
 std::atomic<float> g_px{0.0f}, g_py{0.0f}, g_yaw{0.0f};  // the player's position and facing this frame
 struct Catch {
     RE::ActorHandle caster;
@@ -253,10 +281,11 @@ RE::Actor* AimTarget(RE::PlayerCharacter* player, RE::Actor* fallback) {
     return best ? best : fallback;
 }
 
-void Cast(RE::PlayerCharacter* player, RE::MagicItem* sp, RE::Actor* target, float effectiveness) {
+void Cast(RE::PlayerCharacter* player, RE::MagicItem* sp, RE::Actor* target, float effectiveness,
+          bool hostileOnly = false) {
     if (!sp) return;
     if (auto* caster = player->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant)) {
-        caster->CastSpellImmediate(sp, false, target, effectiveness, false, 0.0f, player);
+        caster->CastSpellImmediate(sp, false, target, effectiveness, hostileOnly, 0.0f, player);
     }
 }
 
@@ -269,7 +298,18 @@ const char* GuardSound(int el) {
     }
 }
 
+// A spray or beam bouncing off the shield: while it touches the shield, Link casts the same spell along his aim.
+struct Stream {
+    RE::ActorHandle caster;
+    RE::MagicItem* item = nullptr;
+    int element = kMagic;
+    long long started = 0, lastContact = 0, lastEmit = 0, lastSound = 0;
+    int casts = 0;
+    std::set<std::uint32_t> hitLogged;  // actors the beam has hurt (logged once each)
+};
+
 struct State {
+    std::map<std::uint32_t, Stream> streams;  // caster handle -> the spray bouncing off the shield
     int element = -1;          // the charge's element, -1 none
     float blasts = 0.0f;       // caught so far (sprays add fractions)
     int level = 0;             // whole blasts announced (charge sounds)
@@ -394,7 +434,21 @@ void Release(RE::PlayerCharacter* player) {
 void Reflect(RE::PlayerCharacter* player, const Catch& c, RE::Actor* caster) {
     const long long now = NowNs();
     const std::uint32_t key = c.caster.native_handle();
-    if (c.spray) {  // a spray / held beam: answered with the element's bolt now and then while it touches the shield
+    if (c.spray && g_cfg.stream == 1 && c.item) {  // a spray / held beam: goes on from the shield (EmitStreams)
+        auto& st = s.streams[key];
+        if (!st.started || st.item != c.item) {
+            st = Stream{};
+            st.started = now;
+            st.caster = c.caster;
+            st.item = c.item;
+            st.element = c.element;
+            spdlog::info("mirror shield: {}'s {} bounces off the shield - Link sends it on along his aim",
+                         caster ? caster->GetName() : "?", c.item->GetName());
+        }
+        st.lastContact = now;
+        return;
+    }
+    if (c.spray) {  // MirrorStream=0: answered with the element's bolt now and then while it touches the shield
         if (now - s.lastReflect[key] < static_cast<long long>(g_cfg.reflectEvery * 1e9)) return;
         s.lastReflect[key] = now;
         RE::SpellItem* sp = c.element < 3 ? SpellByName(g_cfg.reflectSpell[c.element]) : nullptr;
@@ -412,6 +466,144 @@ void Reflect(RE::PlayerCharacter* player, const Catch& c, RE::Actor* caster) {
     itemtools::ToolSound("SE_Weapon_Shield_Mirror_BeamReflected00");
     spdlog::info("mirror shield: {}'s {} bounces back at {}", caster ? caster->GetName() : "?",
                  c.item ? c.item->GetName() : "spell", target ? target->GetName() : "-");
+}
+
+// The bounced sprays, every frame: each one still touching the shield is cast again by Link (the caster's own spell,
+// a concentration spell, so a quick run of casts reads as a stream) at whoever he aims at, as OoT's witch beam leaves
+// the Mirror Shield along Link's aim for as long as it hits it. The shield down or the spray gone ends it.
+// The bounced beam hurts whatever it touches (user, 2026-12-01: "that beam he redirects should damage anything it
+// touches"): every actor but Link (and his mount) within MirrorBeamRadius of the line from his shield to the aim, up to
+// the spell's own projectile range (MirrorBeamRange at most), in his line of sight, takes the spell's hostile value
+// damage (health / stamina / magicka; Flames' 8 per second...) x MirrorBeamPower for the time since the last cast,
+// after its resistance to the element and to magic (each capped at Skyrim's 85 %). The casts themselves carry no
+// damage then (hostile effectiveness 0): they draw the beam and make the one it reaches turn on Link.
+float BeamRange(const RE::MagicItem* item) {
+    float range = g_cfg.beamRange;
+    for (auto* eff : item->effects) {
+        if (!eff || !eff->baseEffect || !eff->baseEffect->data.projectileBase) continue;
+        const float r = eff->baseEffect->data.projectileBase->data.range;
+        if (r > 50.0f) range = std::min(range, r);
+        break;
+    }
+    return range;
+}
+
+float Hurt(RE::MagicItem* item, RE::Actor* a, float dt) {
+    auto* av = a->AsActorValueOwner();
+    if (!av) return 0.0f;
+    auto dealt = 0.0f;
+    auto isPool = [](RE::ActorValue v) {
+        return v == RE::ActorValue::kHealth || v == RE::ActorValue::kStamina || v == RE::ActorValue::kMagicka;
+    };
+    using A = RE::EffectArchetypes::ArchetypeID;
+    for (auto* eff : item->effects) {
+        auto* base = eff ? eff->baseEffect : nullptr;
+        if (!base || !base->IsHostile()) continue;
+        const auto arch = base->GetArchetype();
+        if (arch != A::kValueModifier && arch != A::kDualValueModifier && arch != A::kPeakValueModifier) continue;
+        float amount = eff->GetMagnitude() * dt * g_cfg.beamPower;
+        if (base->data.resistVariable != RE::ActorValue::kNone)
+            amount *= 1.0f - std::clamp(av->GetActorValue(base->data.resistVariable), 0.0f, 85.0f) / 100.0f;
+        amount *= 1.0f - std::clamp(av->GetActorValue(RE::ActorValue::kResistMagic), 0.0f, 85.0f) / 100.0f;
+        if (amount <= 0.0f) continue;
+        if (isPool(base->data.primaryAV)) {
+            av->DamageActorValue(base->data.primaryAV, amount);
+            if (base->data.primaryAV == RE::ActorValue::kHealth) dealt += amount;
+        }
+        if (arch == A::kDualValueModifier && isPool(base->data.secondaryAV) && base->data.secondAVWeight > 0.0f)
+            av->DamageActorValue(base->data.secondaryAV, amount * base->data.secondAVWeight);
+    }
+    return dealt;
+}
+
+void HurtAlongBeam(RE::PlayerCharacter* player, Stream& st, RE::Actor* target, float dt) {
+    if (!st.item) return;
+    RE::NiPoint3 from = player->GetPosition();
+    from.z += player->GetHeight() * 0.6f;
+    RE::NiPoint3 dir;
+    if (target) {
+        RE::NiPoint3 to = target->GetPosition();
+        to.z += target->GetHeight() * 0.6f;
+        dir = to - from;
+    } else {
+        const float yaw = player->GetAngleZ();
+        dir = {std::sin(yaw), std::cos(yaw), 0.0f};
+    }
+    if (dir.Unitize() < 0.001f) return;
+    const float range = BeamRange(st.item);
+    RE::NiPointer<RE::Actor> mount;
+    if (!player->GetMount(mount)) mount.reset();
+    auto* pl = RE::ProcessLists::GetSingleton();
+    if (!pl) return;
+    for (auto& h : pl->highActorHandles) {
+        auto a = h.get();
+        if (!a || a.get() == player || a.get() == mount.get() || a->IsDead()) continue;
+        RE::NiPoint3 p = a->GetPosition();
+        const float height = a->GetHeight();
+        // the actor as a vertical segment (feet to head): its nearest point to the beam's line, by sampling
+        float best = 1e9f;
+        float along = 0.0f;
+        for (int i = 0; i <= 4; ++i) {
+            RE::NiPoint3 q = p;
+            q.z += height * static_cast<float>(i) / 4.0f;
+            const RE::NiPoint3 d = q - from;
+            const float t = d.Dot(dir);
+            if (t < 0.0f || t > range) continue;
+            const RE::NiPoint3 off = d - dir * t;
+            const float dist = off.Length();
+            if (dist < best) {
+                best = dist;
+                along = t;
+            }
+        }
+        const float reach = g_cfg.beamRadius + std::min(a->GetBoundMax().x, 60.0f);  // a big body is easier to hit
+        if (best > reach) continue;
+        bool unused = false;
+        if (!player->HasLineOfSight(a.get(), unused)) continue;
+        const float dealt = Hurt(st.item, a.get(), dt);
+        const std::uint32_t key = a->GetHandle().native_handle();
+        if (st.hitLogged.insert(key).second)
+            spdlog::info("mirror shield: the bounced {} hits {} ({:.0f} units out; {:.1f} health this cast)",
+                         st.item->GetName(), a->GetName(), along, dealt);
+    }
+}
+
+void EmitStreams(RE::PlayerCharacter* player, bool up, long long now) {
+    for (auto it = s.streams.begin(); it != s.streams.end();) {
+        auto& st = it->second;
+        auto casterPtr = st.caster.get();
+        RE::Actor* caster = casterPtr.get();
+        const bool gone = !up || !caster || caster->IsDead() ||
+                          now - st.lastContact > static_cast<long long>(g_cfg.streamGap * 1e9);
+        if (gone) {
+            spdlog::info("mirror shield: the bounced {} ends ({}) after {:.1f} s, {} casts",
+                         st.item ? st.item->GetName() : "spray", !up ? "shield down" : "spray stopped",
+                         static_cast<double>(now - st.started) / 1e9, st.casts);
+            it = s.streams.erase(it);
+            continue;
+        }
+        if (now - st.lastEmit >= static_cast<long long>(g_cfg.streamEvery * 1e9)) {
+            const float dt = st.lastEmit ? std::clamp(static_cast<float>(static_cast<double>(now - st.lastEmit) / 1e9),
+                                                      0.0f, 0.3f)
+                                         : g_cfg.streamEvery;
+            st.lastEmit = now;
+            RE::Actor* target = AimTarget(player, caster);
+            if (g_cfg.beamDamage) {
+                Cast(player, st.item, target, 0.0f, true);  // draws the beam; the damage is HurtAlongBeam's
+                HurtAlongBeam(player, st, target, dt);
+            } else {
+                Cast(player, st.item, target, 1.0f);
+            }
+            if (st.casts++ == 0 || now - st.lastSound > 1000000000LL) {
+                itemtools::ToolSound("SE_Weapon_Shield_Mirror_BeamReflected00");
+                st.lastSound = now;
+            }
+            if (st.casts == 1)
+                spdlog::info("mirror shield: the bounced {} goes at {}", st.item ? st.item->GetName() : "spray",
+                             target ? target->GetName() : "-");
+        }
+        ++it;
+    }
 }
 
 // A spell missile in front of the raised Mirror Shield (item_tools.inl ShieldStopProjectiles). True: dealt with.
@@ -490,6 +682,18 @@ void CutStreams(RE::PlayerCharacter* player) {
     }
 }
 
+void SetHold(RE::PlayerCharacter* player, bool hold) {
+    const bool following = g_followWanted && g_ootHasPad;
+    const bool pin = hold && !following;
+    if (hold != g_holding.exchange(hold))
+        spdlog::info("mirror shield: Link {} ({})", hold ? "holds the beam in his guard" : "lets the beam go",
+                     following ? "OoT's stick held neutral" : "Skyrim's movement refused");
+    g_holdMovement = pin;
+    if (pin && player) {
+        if (auto* pc = RE::PlayerControls::GetSingleton()) pc->data.moveInputVec = RE::NiPoint2{0.0f, 0.0f};
+    }
+}
+
 void Tick(RE::PlayerCharacter* player, bool loaded) {
     if (g_cfg.mode == 0) return;
     auto* left = (player && loaded) ? player->GetEquippedObject(true) : nullptr;
@@ -507,9 +711,14 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
         std::lock_guard lock(g_mutex);
         q.swap(g_queue);
     }
-    if (!player || !loaded) return;
+    if (!player || !loaded) {
+        SetHold(player, false);
+        return;
+    }
     if (!mirror) {
         if (s.element >= 0) Reset(player, "the Mirror Shield taken off", false);
+        s.streams.clear();
+        SetHold(player, false);
         s.wasUp = false;
         return;
     }
@@ -536,13 +745,21 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
             itemtools::ToolSound(GuardSound(c.element));
             s.lastGuardSound = now;
         }
-        const bool reflect = g_cfg.mode == 1 || (g_cfg.mode == 3 && c.timed);
+        // OoT's first phase: a beam bounces for as long as the shield is in it (sprays on a held shield too, unless
+        // MirrorSprayHeld=0); other blasts only inside the raise's timed window, absorbed after it
+        const bool reflect = g_cfg.mode == 1 || (g_cfg.mode == 3 && (c.timed || (c.spray && g_cfg.sprayHeld)));
         if (reflect) {
             Reflect(player, c, caster);
         } else {
             Absorb(player, c.element, amount);
         }
     }
+    EmitStreams(player, up, now);
+    // OoT: Link holding the beam on his shield stands in his guard and can't step away (user, 2026-12-01: "link should
+    // do the correct animation and should be stuck in place"). Following: host flag kStickHold - the reader feeds OoT a
+    // neutral stick and passes its buttons, so R keeps OoT's own guard (Guard_Crouch; Z + R its standing shield guard)
+    // and he stays put. Follow off: Skyrim's block pose, its movement input refused (g_holdMovement in plugin.cpp).
+    SetHold(player, g_cfg.hold && up && !s.streams.empty());
     // OoT: lowering the charged shield fires the stored beam
     if (s.wasUp && !up && s.element >= 0) {
         if (s.blasts + 1e-3f >= static_cast<float>(g_cfg.blasts)) {

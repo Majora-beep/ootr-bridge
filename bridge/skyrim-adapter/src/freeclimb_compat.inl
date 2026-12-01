@@ -38,13 +38,14 @@ namespace freeclimb {
 
 struct Config {
     bool follow = true;            // FreeClimbFollow: walls follow can't mantle hand Link over to FreeClimb
-    float pushSeconds = 0.35f;     // FreeClimbPushSeconds: pushing into such a wall this long starts the climb
+    float pushSeconds = 0.25f;     // FreeClimbPushSeconds: pushing into such a wall this long starts the climb
     float catchSeconds = 2.5f;     // FreeClimbCatchSeconds: how long Link waits at the wall for Y / LB+Y
     bool ootClips = true;          // FreeClimbOoTClips: Link's model plays the remake's Wall_Climb clips on the wall
     float wallOffset = 0.0f;       // FreeClimbWallOffset: extra units toward the wall (+) / away (-) for Link's model
     bool autoWallGap = true;       // FreeClimbAutoWallGap: Link's hands put on the wall (measured each frame)
     float fastSpeed = 220.0f;      // FreeClimbFastSpeed: units/s along the wall from which the Move_Fast clips play
     float hopSpeed = 480.0f;       // FreeClimbHopSpeed: units/s along the wall from which a move counts as a hop
+    float clipRate = 1.0f;         // FreeClimbClipRate: the climb clips' speed at FreeClimb's full climbing speed (1 = their own)
     bool autoGrab = true;          // FreeClimbAutoGrab: the bridge presses FreeClimb's keyboard chord at the wall
     bool hook = true;              // FreeClimbHook: hooked onto a bare wall, Link is held there for FreeClimb to take
     float hookSeconds = 2.0f;      // FreeClimbHookSeconds: how long he's held at the claw before dropping as before
@@ -69,6 +70,8 @@ bool ParseKey(const std::string& key, const std::string& value) {
         g_cfg.fastSpeed = std::clamp(std::stof(value), 20.0f, 2000.0f);
     } else if (key == "FreeClimbHopSpeed") {
         g_cfg.hopSpeed = std::clamp(std::stof(value), 50.0f, 5000.0f);
+    } else if (key == "FreeClimbClipRate") {
+        g_cfg.clipRate = std::clamp(std::stof(value), 0.1f, 5.0f);
     } else if (key == "FreeClimbAutoGrab") {
         g_cfg.autoGrab = std::stoi(value) != 0;
     } else if (key == "FreeClimbHook") {
@@ -86,6 +89,8 @@ struct State {
     bool jumpToAttach = true;     // its JumpToAttach (what the handover's jump relies on)
     float maxNormalZ = 0.70f;     // its [Detection] MaxNormalZ: steeper surfaces only
     float requiredStamina = 12.0f;
+    // its [Movement] speeds (units/s): the climb clips play at their own rate at these (freeclimb_pose.inl)
+    float upSpeed = 100.0f, downSpeed = 78.0f, sideSpeed = 82.0f, runSpeed = 379.5f, diagRun = 1.15f;
     bool staminaOn = true;
     // on the wall
     bool attached = false;        // FreeClimb holds the player now
@@ -93,6 +98,11 @@ struct State {
     int gravityFrames = 0;
     Clock::time_point gravityBackAt{}, attachedAt{}, zeroSince{};
     bool logAttached = false;     // its log: a Motion line since the last Released
+    bool traversalKeyboard = false;  // its "Traversal input: keyboard" (grabbed with the keyboard chord)
+    bool logLive = false;         // its log could be opened: its attach / release lines decide "on the wall"
+    int rejectsThis = 0;          // its "Climb entry rejected" lines since this handover
+    float rejectT = 0.0f;         // seconds into the handover of the first one
+    std::string rejectWhy;
     std::string slot;             // its log's current motion slot ("" = not known)
     Clock::time_point slotAt{};
     std::uint64_t motionLines = 0;
@@ -146,7 +156,7 @@ void OnLogLine(std::string_view line) {
             if (g.motionLines++ == 0) spdlog::info("freeclimb: its log names its motions (first: {}); the pose follows them", slot);
             g.slot = slot;
             g.slotAt = now;
-            g.logAttached = true;
+            g.logAttached = slot != "0";  // "-> 0": no motion, off the wall
         }
     }
     // its pose layer binding to the player (PoseRuntime::attach) = on the wall; its pose release = off
@@ -156,6 +166,18 @@ void OnLogLine(std::string_view line) {
         spdlog::info("freeclimb: its log: on the wall");
     }
     if (line.find("Pose release:") != std::string_view::npos) g.logAttached = false;
+    if (const auto r = line.find("Traversal input: "); r != std::string_view::npos) {
+        g.traversalKeyboard = line.substr(r + 17).rfind("keyboard", 0) == 0;
+        spdlog::info("freeclimb: it climbs on {} input{}", g.traversalKeyboard ? "keyboard" : "gamepad",
+                     g.traversalKeyboard ? " - the bridge passes the pad on as its keys (stick WASD, Y Space, LB Shift)" : "");
+    }
+    if (const auto r = line.find("Climb entry rejected: "); r != std::string_view::npos && g.handoff && !g.caught) {
+        std::string why(line.substr(r + 22, 60));
+        why = why.substr(0, why.find(';'));
+        if (g.rejectsThis++ == 0) g.rejectT = Secs(now - g.handoffAt);
+        g.rejectWhy = why;
+        spdlog::info("freeclimb: FreeClimb refused the grab ({}), try {}", why, g.rejectsThis);
+    }
     if (const auto r = line.find("Released: "); r != std::string_view::npos) {
         g.logAttached = false;
         g.slot.clear();
@@ -198,6 +220,10 @@ void PollLog() {
     HANDLE h = ::CreateFileW(g_log.path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return;
+    if (!g.logLive) {
+        g.logLive = true;
+        spdlog::info("freeclimb: its log is readable - its own attach / release lines now decide when Link is on the wall");
+    }
     LARGE_INTEGER size{};
     if (::GetFileSizeEx(h, &size)) {
         const auto sz = static_cast<std::uint64_t>(size.QuadPart);
@@ -243,6 +269,11 @@ void OnDataLoaded() {
     g.maxNormalZ = std::clamp(getf("Detection", "MaxNormalZ", 0.70f), 0.0f, 1.0f);
     g.staminaOn = ::GetPrivateProfileIntA("Stamina", "Enabled", 1, ini.c_str()) != 0;
     g.requiredStamina = getf("Stamina", "RequiredToGrab", 12.0f);
+    g.upSpeed = std::max(1.0f, getf("Movement", "UpSpeed", 100.0f));
+    g.downSpeed = std::max(1.0f, getf("Movement", "DownSpeed", 78.0f));
+    g.sideSpeed = std::max(1.0f, getf("Movement", "SideSpeed", 82.0f));
+    g.runSpeed = std::max(1.0f, getf("Movement", "WallRunSpeed", 379.5f));
+    g.diagRun = std::max(0.1f, getf("Movement", "DiagonalRunMultiplier", 1.15f));
     {
         char buf[64]{};
         ::GetPrivateProfileStringA("Gamepad", "Entry", "LB+Y", buf, sizeof(buf), ini.c_str());
@@ -290,8 +321,15 @@ void Tick(RE::PlayerCharacter* player) {
     const float need = g.handoff && !g.caught ? 0.1f : 0.45f;
     const bool wasOff = g.gravityOff;
     g.gravityOff = (gOff && Secs(now - g.zeroSince) >= need) || (wasOff && (gOff || now - g.gravityBackAt < std::chrono::milliseconds(250)));
-    if (g.logAttached && now - g.slotAt > std::chrono::seconds(30)) g.logAttached = false;  // a lost Released line
-    const bool attached = g.gravityOff || g.logAttached;
+    // 2026-12-01: gravity read 0 for ~0.8 s as Link ran up a slope (FreeClimb's log: nothing that minute) and follow
+    // paused - "link will just stand completely still". With its log readable only its own lines count; gravity back
+    // to normal for 2 s clears a release line that never came.
+    if (g.logAttached && !zeroG && g.gravityBackAt.time_since_epoch().count() != 0 && now - g.gravityBackAt > std::chrono::seconds(2)) {
+        g.logAttached = false;
+        spdlog::info("freeclimb: its log said climbing, but gravity has been normal for 2 s - off the wall");
+    }
+    const bool longZeroG = gOff && Secs(now - g.zeroSince) >= 1.5f;  // a grab its log didn't report (blips were <= 0.8 s)
+    const bool attached = g.logLive ? (g.logAttached || longZeroG || (g.attached && g.gravityOff && !g.logAttached && wasOff)) : g.gravityOff;
     if (attached != g.attached) {
         g.attached = attached;
         if (attached) g.attachedAt = now;
@@ -398,8 +436,20 @@ WORD ScanFor(std::string k) {
 }
 
 std::vector<WORD> g_letGo;  // FreeClimb's [Controls] Backward + Hop: a push off the wall (L3 on the wall, 2026-11-30)
+// the pad passed on to FreeClimb's keys while it climbs on keyboard input: Forward, Backward, Left, Right, RunModifier, Hop
+std::array<WORD, 6> g_relayKey{};
+std::array<bool, 6> g_relayDown{};
 
 void LoadChord(const std::string& ini) {
+    {
+        static constexpr const char* kKeys[6][2] = {{"Forward", "W"}, {"Backward", "S"}, {"Left", "A"},
+                                                    {"Right", "D"}, {"RunModifier", "Shift"}, {"Hop", "Space"}};
+        for (int i = 0; i < 6; ++i) {
+            char v[32]{};
+            ::GetPrivateProfileStringA("Controls", kKeys[i][0], kKeys[i][1], v, sizeof(v), ini.c_str());
+            g_relayKey[i] = ScanFor(v);
+        }
+    }
     {
         char back[32]{}, hop[32]{};
         ::GetPrivateProfileStringA("Controls", "Backward", "S", back, sizeof(back), ini.c_str());
@@ -452,7 +502,8 @@ void ChordTick(float t) {
     }
     const int attempt = g.chordStage / 3;
     if (attempt >= 2) return;
-    const float base = 0.15f + 1.15f * static_cast<float>(attempt);
+    // try 2 at 1.3 s, or as soon as FreeClimb refused try 1 (its keys up first)
+    const float base = attempt == 0 ? 0.15f : g.rejectsThis > 0 ? std::max(0.65f, g.rejectT + 0.1f) : 1.3f;
     const int step = g.chordStage % 3;
     if (step == 0 && t >= base) {
         SendScans(g_chord.data(), g_chord.size() - 1, false);
@@ -481,16 +532,78 @@ void ReleaseLetGo() {
     g_letGoStage = 0;
 }
 
+// The pad, read straight from XInput (Skyrim may not have it, OoT's input is held anyway).
+struct PadNow { bool ok = false; float lx = 0.0f, ly = 0.0f; std::uint16_t buttons = 0; };
+PadNow ReadPad() {
+    struct Raw { std::uint32_t packet; std::uint16_t buttons; std::uint8_t lt, rt; std::int16_t lx, ly, rx, ry; };
+    using GetState = std::uint32_t(__stdcall*)(std::uint32_t, Raw*);
+    static GetState get = [] {
+        HMODULE m = ::LoadLibraryW(L"xinput1_4.dll");
+        if (!m) m = ::LoadLibraryW(L"xinput9_1_0.dll");
+        return m ? reinterpret_cast<GetState>(::GetProcAddress(m, "XInputGetState")) : nullptr;
+    }();
+    PadNow p;
+    for (std::uint32_t i = 0; get && i < 4 && !p.ok; ++i) {
+        Raw r{};
+        if (get(i, &r) == 0) {
+            p.ok = true;
+            p.lx = r.lx / 32767.0f;
+            p.ly = r.ly / 32767.0f;
+            p.buttons = r.buttons;
+        }
+    }
+    return p;
+}
+
+// 2026-12-01 ("i triggered it but link got stuck in i couldnt climb up or down despite being in the animation"):
+// grabbed with the bridge's keyboard chord, FreeClimb climbs on keyboard input ("Traversal input: keyboard") and
+// ignores the pad's stick. So while it does, the pad goes on to its keys: stick -> Forward / Backward / Left / Right,
+// LB -> RunModifier, Y -> Hop (SendInput; key down / up only on changes).
+void RelayTick(bool active) {
+    std::array<bool, 6> want{};
+    if (active) {
+        const PadNow p = ReadPad();
+        if (p.ok) {
+            constexpr float kDead = 0.35f;
+            want = {p.ly > kDead, p.ly < -kDead, p.lx < -kDead, p.lx > kDead, (p.buttons & 0x0100) != 0, (p.buttons & 0x8000) != 0};
+        }
+    }
+    for (int i = 0; i < 6; ++i) {
+        if (want[i] == g_relayDown[i] || !g_relayKey[i]) continue;
+        SendScans(&g_relayKey[i], 1, !want[i]);
+        g_relayDown[i] = want[i];
+    }
+}
+
 void LetGoTick(RE::PlayerCharacter* player) {
     static bool l3Was = true;  // a click already held at the catch (the grab) doesn't count
     const auto now = Clock::now();
-    const bool l3 = paraglide::PadDown(0x0040);  // XINPUT_GAMEPAD_LEFT_THUMB
-    if (l3 && !l3Was && g_letGoStage == 0 && Secs(now - g.attachedAt) > 0.4f && g_letGo.size() == 2 && SkyrimIsForeground()) {
+    // L3, or B (FreeClimb's own pad drop, which it ignores while it climbs on keyboard input)
+    const bool l3 = paraglide::PadDown(0x0040) || (g.traversalKeyboard && paraglide::PadDown(0x2000));
+    // 2026-12-01 ("when getting to the top link just freezes and i cant control him anymore" / "i can free link by
+    // cancelling the climb despite being on top on the object standing"): FreeClimb's climb-over (slot 42, 1.87 s) put
+    // itself on hold for good on a sloped rock top ("Traversal hold ... motion=42 phase=0.000 reason=mantle support
+    // changed"). Still in it 2.4 s after it began: the same cancel L3 / B gives, pressed for the player.
+    static bool unstuck = false;
+    bool stuck = false;
+    if (g.slot == "42") {
+        stuck = !unstuck && Secs(now - g.slotAt) > 2.4f;
+    } else {
+        unstuck = false;
+    }
+    const bool press = (l3 && !l3Was) || stuck;
+    if (press && g_letGoStage == 0 && Secs(now - g.attachedAt) > 0.4f && g_letGo.size() == 2 && SkyrimIsForeground()) {
         SendScans(&g_letGo[0], 1, false);
         g_letGoDown = true;
         g_letGoStage = 1;
         g_letGoAt = now;
-        spdlog::info("freeclimb: L3 on the wall - pushing off (FreeClimb's Backward + Hop keys)");
+        if (stuck) {
+            unstuck = true;
+            spdlog::info("freeclimb: its climb-over is stuck ({:.1f} s in slot 42) - cancelling the climb for the player",
+                         Secs(now - g.slotAt));
+        } else {
+            spdlog::info("freeclimb: L3 / B on the wall - pushing off (FreeClimb's Backward + Hop keys)");
+        }
     }
     l3Was = l3;
     if (g_letGoStage == 1 && Secs(now - g_letGoAt) >= 0.08f) {
@@ -505,6 +618,7 @@ void LetGoTick(RE::PlayerCharacter* player) {
 void End(RE::PlayerCharacter* player, const char* why) {
     ReleaseChord();
     ReleaseLetGo();
+    RelayTick(false);
     if (g.hook) {
         g.hookResult = g.caught ? 1 : 0;  // PullTick reads it: the pull ends, or hangs on and drops as before
     }
@@ -545,6 +659,7 @@ bool FollowPaused(RE::PlayerCharacter* player) {
     if (g.attached) {
         ReleaseChord();
         LetGoTick(player);  // L3: push off the wall
+        RelayTick(g.traversalKeyboard && g_letGoStage == 0 && SkyrimIsForeground());  // the pad as its keys
         if (!g.caught) {
             g.caught = true;
             ++g.climbs;
@@ -554,6 +669,7 @@ bool FollowPaused(RE::PlayerCharacter* player) {
         g.releasedAt = {};
         return true;
     }
+    RelayTick(false);  // off the wall: the relayed keys up at once
     if (!g.caught && g.hook) {
         // hooked onto a bare wall: held at the claw (never falling: no fall damage, the pull's drop is the fallback),
         // facing it. Skyrim's Jump is pressed once (a rise is let through: JumpToAttach), and the pad is Skyrim's, so
@@ -577,6 +693,15 @@ bool FollowPaused(RE::PlayerCharacter* player) {
         const float since = Secs(now - g.handoffAt);
         if (since < 0.1f) player->SetHeading(g.wallHeading);  // square to the wall (follow turned him this frame)
         ChordTick(since);  // FreeClimbAutoGrab: the grab pressed for the player (keyboard chord)
+        // refused twice, or both tries done and nothing for 0.4 s: Link carries on now (2026-12-01: he stood the whole
+        // 2.5 s after FreeClimb refused - "body clearance blocked" at a rock face)
+        if (g_cfg.autoGrab && !player->IsInMidair() &&
+            (g.rejectsThis >= 2 || (g.chordStage >= 6 && !g.keysDown && now - g.chordUpAt > std::chrono::milliseconds(400)))) {
+            ++g.misses;
+            g.cooldownUntil = now + std::chrono::seconds(2);
+            End(player, g.rejectsThis ? "FreeClimb refused the grab" : "FreeClimb didn't take the grab");
+            return false;
+        }
         // (not while the bridge's own chord keys are down or just up: its A + D read as the stick hard sideways - the
         // 2026-11-30 test ended two auto-grabs that way)
         const bool ownKeys = g.keysDown || (g.chordUpAt.time_since_epoch().count() != 0 && now - g.chordUpAt < std::chrono::milliseconds(300));
@@ -635,6 +760,7 @@ bool HookCatch(RE::PlayerCharacter* player, const RE::NiPoint3& at, float headin
     g.wallHeading = heading;
     g.hookResult = -1;
     g.chordStage = 0;
+    g.rejectsThis = 0;
     Begin(player, "hooked onto a bare wall");
     const std::string msg = g_cfg.autoGrab ? std::string("Hookshot: grabbing the wall...") : std::format("Hookshot: {} to climb", g.padChord);
     RE::SendHUDMessage::ShowHUDMessage(msg.c_str(), nullptr, false);
@@ -692,7 +818,8 @@ int ConsiderWall(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const RE:
     const float gap = Secs(now - g.pushSeen);
     g.pushTime = gap < 0.15f ? g.pushTime + gap : 0.0f;
     g.pushSeen = now;
-    if (!jumping && g.pushTime < g_cfg.pushSeconds) return 1;
+    // a jump starts it at once only out of combat (OoT's sidesteps / backflips lift Link too: 2026-12-01)
+    if (!(jumping && !g_lock.active) && g.pushTime < g_cfg.pushSeconds) return 1;
     // hand over: face the wall, pause follow; FollowPaused presses the jump
     g.handoff = true;
     g.caught = false;
@@ -703,6 +830,7 @@ int ConsiderWall(RE::PlayerCharacter* player, const RE::NiPoint3& pos, const RE:
     g.pushTime = 0.0f;
     g.wallHeading = std::atan2(-n.x, -n.y);
     g.chordStage = 0;
+    g.rejectsThis = 0;
     player->SetHeading(g.wallHeading);
     Begin(player, jumping ? "Link jumped at a wall" : "Link pushed into a wall");
     const std::string msg = g_cfg.autoGrab ? std::string("Climbing...") : std::format("Climb: {}", g.padChord);

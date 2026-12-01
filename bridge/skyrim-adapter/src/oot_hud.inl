@@ -72,6 +72,7 @@ struct Snapshot {
     float wheelX = 0.0f, wheelY = 0.0f;  // the wheel's centre, shares of the screen
     float wheelAlpha = 0.0f;             // 0 hidden
     bool exhausted = false;              // ran dry: red until full again, as in BotW
+    int wheelStyle = 0;                  // g_settings.staminaWheelStyle: 0 BotW, 1 Skyward Sword
     // the Lens of Truth's overlay (user, 2026-11-29, through the "Lens of Truth mechanics" session: "exactly how it is
     // in oot"): its fade, how long since it came on (the ripple), Link's chest on screen, the marks over the secret
     // vampires / werewolves it shows
@@ -145,11 +146,14 @@ void UpdateWheel(RE::PlayerCharacter* player, Snapshot& s) {
     if (!full) lastLowNs = now;
     const float sinceLow = lastLowNs ? static_cast<float>(now - lastLowNs) / 1e9f : 1e9f;
     float alpha = full ? std::clamp(1.0f - (sinceLow - 0.8f) / 0.4f, 0.0f, 1.0f) : 1.0f;  // full again: 0.8 s, then fade
-    // beside Link's head (the follow-mode player is Link): his head on screen, then right of it by a share of the height
+    // beside Link (the follow-mode player is Link): BotW's by his head, Skyward Sword's lower, by his waist (user,
+    // 2026-11-30: "the skyward sword stamina bar is lower in relation to the player than the botw one"); that point on
+    // screen, then DrawWheel's layout offsets
+    s.wheelStyle = g_settings.staminaWheelStyle;
     auto* cam = alpha > 0.0f ? RE::Main::WorldRootCamera() : nullptr;
     if (cam) {
         RE::NiPoint3 head = player->GetPosition();
-        head.z += std::clamp(player->GetHeight(), 60.0f, 200.0f) * 0.85f;
+        head.z += std::clamp(player->GetHeight(), 60.0f, 200.0f) * (s.wheelStyle == 1 ? 0.5f : 0.85f);
         float x = 0, y = 0, z = 0;
         if (cam->WorldPtToScreenPt3(head, x, y, z, 1e-5f) && z > 0.0f) {
             y = 1.0f - y;  // the projection's y runs up
@@ -266,7 +270,13 @@ void Tick(RE::PlayerCharacter* player, bool loaded, const ootbridge::GuestState&
             s.down.usable = boots->usable != 0;
         }
         s.bootsOn = items.bootsValid && items.boots != 0;
-        if (const auto* lens = cell("GlassTruth")) {  // the remake keeps the Lens of Truth on d-pad up
+        // d-pad up: what the remake's head armor slot holds (2026-12-01, the mask system: the Lens of Truth or a mask,
+        // chosen on the Equipment tab); an older reader: the Lens of Truth, as before
+        const int head = itemmenu::DpadHead();
+        if (head >= 2 && head < 2 + ootbridge::kMaskCount) {
+            s.up.icon = std::string("Armor_Child_Mask_") + ootbridge::kMaskKinds[head - 2];
+            s.up.usable = g_linkChild;
+        } else if (const auto* lens = head == 0 ? nullptr : cell("GlassTruth")) {
             s.up.icon = lens->icon;
             s.up.usable = lens->usable != 0;
         }
@@ -522,11 +532,14 @@ void Label(DirectX::SpriteBatch& b, const std::wstring& s, float cx, float cy, f
     ootdialogue::Text(b, f, s, cx - w * 0.5f, cy - f.GetLineSpacing() * sc * 0.5f, sc, col, 1.0f);
 }
 
-// The stamina wheel (BotW / TotK / Skyward Sword): a thick inner wheel for the first StaminaPerWheel, a thin outer ring
+void DrawWheelSS(DirectX::SpriteBatch& b, const Snapshot& s, float W, float H);  // below
+
+// The stamina wheel (BotW / TotK): a thick inner wheel for the first StaminaPerWheel, a thin outer ring
 // for the rest (a full circle = PerOuterRing more, or all of it when there is more than that); the outer ring empties
 // first. Green; red while exhausted (pulsing). Segments are one sprite turned round the centre.
 void DrawWheel(DirectX::SpriteBatch& b, const Snapshot& s, float W, float H) {
     if (s.wheelAlpha <= 0.0f || s.staminaMax <= 0.0f) return;
+    if (s.wheelStyle == 1) return DrawWheelSS(b, s, W, H);
     using menuui::L;
     auto* sheet = menuui::gpu.sheet.Get();
     const float d = L("hud.wheel", 0, 0.078f) * H;
@@ -569,6 +582,44 @@ void DrawWheel(DirectX::SpriteBatch& b, const Snapshot& s, float W, float H) {
     }
     fillRing("wheel seg inner", inFrac);
     fillRing("wheel seg outer", outFrac);  // already a share of a full circle
+}
+
+// The Skyward Sword stamina gauge (user, 2026-11-30, from their reference shots): one lime-slice disc in a gold rim for
+// all of Skyrim's stamina (Skyward Sword has a single gauge), by Link's waist, on his right as far out as BotW's. It drains right to left - the used-up
+// part grows clockwise from 12 o'clock, so what is left when low is the slice just left of the top ("the low segments
+// should be on the left side"). Lime; flashing red under a quarter (the user wanted that, though Skyward Sword's own
+// doesn't); red, pulsing, while exhausted. The face is drawn whole and dark wedges (one sprite turned round the centre)
+// cover the used-up part, so the slices keep their shape (tools/make_oot_menu.py sswheel_sprites).
+void DrawWheelSS(DirectX::SpriteBatch& b, const Snapshot& s, float W, float H) {
+    using menuui::L;
+    auto* sheet = menuui::gpu.sheet.Get();
+    const RECT* empty = menuui::S("sswheel empty");
+    if (!empty) return;
+    const float d = L("hud.sswheel", 0, 0.06f) * H;  // the disc's diameter
+    const float cx = s.wheelX * W + L("hud.sswheel", 1, 0.15f) * H, cy = s.wheelY * H + L("hud.sswheel", 2, 0.0f) * H;
+    const int segs = std::max(8, static_cast<int>(L("hud.sswheel", 3, 120.0f)));
+    const float canvas = d * 1.46f;  // the sprites' square spans the rim and the tab (SSWHEEL_RMAX disc radii)
+    const float a = s.wheelAlpha;
+    const float frac = std::clamp(s.stamina / s.staminaMax, 0.0f, 1.0f);
+    const float t = static_cast<float>(NowNs() % 1000000000LL) / 1e9f;  // one cycle a second
+    const DirectX::XMFLOAT3 lime{0.6f, 0.92f, 0.2f}, red{0.95f, 0.22f, 0.14f};
+    DirectX::XMFLOAT3 col = lime;
+    if (s.exhausted) {
+        const float p = 0.8f + 0.2f * std::sin(t * 6.2831853f);
+        col = {red.x * p, red.y * p, red.z * p};
+    } else if (frac < 0.25f) {  // nearly empty: flashing between lime and red, faster as it runs out
+        const float k = 0.5f + 0.5f * std::sin(t * 6.2831853f * (frac < 0.12f ? 3.0f : 2.0f));
+        col = {lime.x + (red.x - lime.x) * k, lime.y + (red.y - lime.y) * k, lime.z + (red.z - lime.z) * k};
+    }
+    menuui::Spr(b, "sswheel face", cx, cy, canvas, canvas, menuui::Col(col.x, col.y, col.z, a));
+    const float w = static_cast<float>(empty->right - empty->left), h = static_cast<float>(empty->bottom - empty->top);
+    const float used = segs * (1.0f - frac);
+    for (int i = 0; i < static_cast<int>(std::ceil(used)); ++i) {
+        const float part = std::min(1.0f, used - i);  // the boundary wedge covers by the remainder
+        b.Draw(sheet, DirectX::XMFLOAT2{cx, cy}, empty, menuui::Col(1, 1, 1, a * part), 6.2831853f * (i + 0.5f) / segs,
+               DirectX::XMFLOAT2{w * 0.5f, h * 0.5f}, canvas / w);
+    }
+    menuui::Spr(b, "sswheel frame", cx, cy, canvas, canvas, menuui::Col(1, 1, 1, a));
 }
 
 // The Lens of Truth's screen overlay, drawn under the hearts and the compass (hearts_hud.inl g_drawUnder). The remake's
@@ -617,8 +668,17 @@ void DrawLens(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     }
 }
 
+// The remake's vignette (Vignetting_00), black, while Z-targeting (lock_camera.inl); under the Lens and the HUD.
+void DrawLockVignette(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
+    if (H > 0.0f) lockcam::g_aspect = W / H;
+    const float a = lockcam::g_vignette.load();
+    if (a <= 0.003f || !menuui::EnsureArt(device)) return;
+    menuui::Put(b, menuui::gpu.sheet.Get(), menuui::S("lens vignette"), 0, 0, W, H, menuui::Col(0.0f, 0.0f, 0.0f, a));
+}
+
 void DrawLensCallback(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     try {
+        DrawLockVignette(b, device, W, H);
         DrawLens(b, device, W, H);
     } catch (...) {
         spdlog::error("hud: the Lens overlay threw; off for this session");
@@ -693,7 +753,7 @@ void Draw(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
                              pad.usable ? white : menuui::Col(0.45f, 0.45f, 0.45f, 0.6f));
             }
         };
-        slot(s.up, cy - arm, false, s.lensActive);
+        slot(s.up, cy - arm, false, s.lensActive || masks::Worn() >= 0);  // lit while the Lens or a mask is on
         slot(s.down, cy + arm, true, s.bootsOn);
         if (!s.left.icon.empty()) menuui::Icon(b, s.left.icon, cx - side, cy, is);
         menuui::Spr(b, "navi", cx + side, cy, is, is, menuui::Col(1, 1, 1, 0.65f));

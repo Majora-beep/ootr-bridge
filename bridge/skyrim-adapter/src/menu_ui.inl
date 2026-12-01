@@ -605,9 +605,10 @@ void DrawQuick(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) 
 }
 }  // namespace itemmenu
 
-// ---- the Equipment tab (item_menu.inl's Draw calls this): two rows in the remake's equipment cells - the boots (the
-// pair d-pad down puts on is gold, "Worn" under the pair Link has on) and, under them, the tunics (2026-11-29: the
-// Kokiri, Goron and Zora tunics; the worn one gold and "Worn"; adult only) ----
+// ---- the Equipment tab (item_menu.inl's Draw calls this): the remake's equipment cells - the boots (the pair d-pad
+// down puts on is gold, "Worn" under the pair Link has on) and the tunics (2026-11-29: Kokiri, Goron, Zora; the worn
+// one gold and "Worn"; adult only) side by side, and under them d-pad up (2026-12-01, the mask system: the Lens of Truth
+// and the remake's ten masks; the one d-pad up puts on is gold, "Worn" while it is on). Cell places: EquipCellPos. ----
 namespace itemmenu {
 void DrawEquipment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float H) {
     using namespace menuui;
@@ -618,33 +619,43 @@ void DrawEquipment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float
     DrawFrame(b, f, 1, false);  // the Equipment tab
     const int cur = std::clamp(equipCursor.load(), 0, kEquipCells - 1);
     const int dpad = DpadBoot();
-    constexpr float kScale = 0.75f, kStep = 460.0f, kX0 = -1350.0f;  // cells, menu units (3840 x 2160, centre origin)
-    constexpr float kBootsHead = -640.0f, kBootsY = -330.0f, kTunicsHead = 60.0f, kTunicsY = 370.0f;
-    const auto heading = [&](const char* glyph, const std::wstring& text, float y) {
-        float x = f.X(kX0 - 150.0f);
+    constexpr float kScale = 0.6f, kHeadScale = 0.55f, kRow0Head = -730.0f, kHeadHead = -150.0f;
+    const auto heading = [&](const char* glyph, const std::wstring& text, float x0, float y) {
+        float x = f.X(x0 - 150.0f);
         if (glyph) {
             Spr(b, glyph, x, f.Y(y), 90.0f * f.k, 90.0f * f.k);
             x += 70.0f * f.k;
         }
         menuui::Text(b, text, x, f.Y(y), 80.0f * f.k, -1, {0.95f, 0.9f, 0.8f, 1});
     };
-    // the boots: "Boots" with d-pad down's glyph, as the HUD's d-pad
-    heading("xbox DOWN", Word("boots", L"Boots"), kBootsHead);
+    const auto pos = [&](int c, float& x, float& y) {
+        int row;
+        float mx, my;
+        EquipCellPos(c, row, mx, my);
+        x = f.X(mx), y = f.Y(my);
+    };
+    const auto worn = [&](float x, float y, float scale) {
+        menuui::Text(b, Word("worn", L"Worn"), x, y + 345.0f * scale * f.k, 52.0f * f.k, 0, {0.75f, 0.95f, 0.6f, 1});
+    };
+    const auto slotOf = [&](const char* value) -> const ootbridge::ItemSlot* {
+        for (std::uint32_t i = 0; i < std::min<std::uint32_t>(snap.slotCount, ootbridge::kMaxItemSlots); ++i) {
+            if (std::strcmp(snap.slots[i].value, value) == 0) return &snap.slots[i];
+        }
+        return nullptr;
+    };
     std::string infoIcon;
     std::wstring infoName, infoCaption, infoNote;
     bool infoDim = false;
+    // the boots: "Boots" with d-pad down's glyph, as the HUD's d-pad
+    heading("xbox DOWN", Word("boots", L"Boots"), kEqX0, kRow0Head);
     for (int k = 0; k < 2; ++k) {
-        const ootbridge::ItemSlot* slot = nullptr;
-        for (std::uint32_t i = 0; i < std::min<std::uint32_t>(snap.slotCount, ootbridge::kMaxItemSlots); ++i) {
-            if (std::strcmp(snap.slots[i].value, kBootValues[k]) == 0) slot = &snap.slots[i];
-        }
+        const ootbridge::ItemSlot* slot = slotOf(kBootValues[k]);
         const bool owned = slot && slot->owned, usable = owned && slot->usable;
-        const float x = f.X(kX0 + k * kStep), y = f.Y(kBootsY);
+        float x, y;
+        pos(k, x, y);
         DrawCell(b, f, x, y, 16, owned && dpad == k + 1, k == cur, owned ? std::string(slot->icon) : std::string(), usable, -1,
                  false, kScale);
-        if (owned && snap.bootsValid && snap.boots == k + 1) {
-            menuui::Text(b, Word("worn", L"Worn"), x, y + 260.0f * f.k, 56.0f * f.k, 0, {0.75f, 0.95f, 0.6f, 1});
-        }
+        if (owned && snap.bootsValid && snap.boots == k + 1) worn(x, y, kScale);
         if (k != cur) continue;
         if (owned) {
             infoIcon = slot->icon;
@@ -658,18 +669,17 @@ void DrawEquipment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float
         }
     }
     // the tunics
-    heading(nullptr, Word("tunics", L"Tunics"), kTunicsHead);
-    const int worn = WornTunic();
+    heading(nullptr, Word("tunics", L"Tunics"), kEqTunicX0, kRow0Head);
+    const int tunic = WornTunic();
     const bool child = g_linkChild;
     for (int k = 0; k < 3; ++k) {
         const bool owned = TunicOwned(k), usable = owned && (!child || k == 0);
-        const float x = f.X(kX0 + k * kStep), y = f.Y(kTunicsY);
+        float x, y;
+        pos(kTunicCell0 + k, x, y);
         const bool here = kTunicCell0 + k == cur;
-        DrawCell(b, f, x, y, 16, owned && worn == k, here, owned ? std::string(kTunicIcons[k]) : std::string(), usable, -1,
+        DrawCell(b, f, x, y, 16, owned && tunic == k, here, owned ? std::string(kTunicIcons[k]) : std::string(), usable, -1,
                  false, kScale);
-        if (owned && worn == k) {
-            menuui::Text(b, Word("worn", L"Worn"), x, y + 260.0f * f.k, 56.0f * f.k, 0, {0.75f, 0.95f, 0.6f, 1});
-        }
+        if (owned && tunic == k) worn(x, y, kScale);
         if (!here) continue;
         if (owned) {
             infoIcon = kTunicIcons[k];
@@ -677,13 +687,61 @@ void DrawEquipment(DirectX::SpriteBatch& b, ID3D11Device* device, float W, float
             infoCaption = Caption(kTunicIcons[k]);
             infoDim = !usable;
             if (!usable) infoNote = Word("adult_only", L"Adult Only");
-            else if (worn != k) infoNote = Word("tunic_hint", L"Select: wear it");
+            else if (tunic != k) infoNote = Word("tunic_hint", L"Select: wear it");
         } else {
             infoNote = Word("not_owned", L"Not found yet");
         }
         if (usable && !TunicsKnown()) infoNote = L"Skyrim side only: restart the reader so OoT Link changes too";
     }
-    if (notice.load() == 2 && NowNsI() < noticeUntilNs.load()) infoNote = Word("adult_only", L"Adult Only");
+    // d-pad up: the Lens of Truth, then the masks (child Link's, as in OoT)
+    heading("xbox UP", Word("dpad_up", L"D-pad Up"), kEqX0, kHeadHead);
+    const int head = DpadHead();
+    const bool headOn = HeadOn();
+    const ootbridge::ItemSlot* lens = slotOf("GlassTruth");
+    for (int h = 0; h < kHeadCells; ++h) {
+        const int c = kHeadCell0 + h;
+        std::string icon;
+        std::wstring fallback;
+        bool owned, usable;
+        if (h == 0) {
+            owned = lens && lens->owned;
+            usable = owned;
+            icon = "Armor_GlassTruth";
+            fallback = L"Lens of Truth";
+        } else {
+            owned = MaskOwned(h - 1);
+            usable = owned && child;
+            icon = std::string("Armor_Child_Mask_") + ootbridge::kMaskKinds[h - 1];
+            fallback = L"Mask";
+        }
+        float x, y;
+        pos(c, x, y);
+        const bool on = owned && head == h + 1;
+        DrawCell(b, f, x, y, 16, on, c == cur, owned ? icon : std::string(), usable, -1, false, kHeadScale);
+        if (on && headOn) worn(x, y, kHeadScale);
+        if (c != cur) continue;
+        if (owned) {
+            infoIcon = icon;
+            infoName = Name(icon, h == 0 && lens ? lens->name : "");
+            if (infoName.empty()) infoName = fallback;
+            infoCaption = Caption(icon);
+            infoDim = !usable;
+            if (!usable) infoNote = Word("child_only", L"Child Only");
+            else if (head != h + 1) infoNote = Word("head_hint", L"Select: put it on D-pad up");
+            else if (h > 0) infoNote = Word("head_mask_hint", L"D-pad up: put it on or take it off");
+        } else {
+            infoNote = Word("not_owned", L"Not found yet");
+        }
+    }
+    if (NowNsI() < noticeUntilNs.load()) {
+        switch (notice.load()) {
+            case 1: infoNote = Word("child_only", L"Child Only"); break;
+            case 2: infoNote = Word("adult_only", L"Adult Only"); break;
+            case 3: infoNote = Word("not_owned", L"Not found yet"); break;
+            case 5: infoNote = L"Restart the reader to change D-pad up"; break;
+            default: break;
+        }
+    }
     DrawInfo(b, f, infoIcon, infoName, infoCaption, infoNote, infoDim);
     DrawHints(b, f, !infoIcon.empty());
 }

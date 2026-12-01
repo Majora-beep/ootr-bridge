@@ -44,6 +44,7 @@ struct Cfg {
     bool night = true;     // OoTEnemyNight: Stalchildren (and Poes) out at night
     bool puff = true;      // OoTEnemyPuff: defeated enemies vanish in a cloud of smoke, their loot on the ground
     bool eyeLight = true;  // OoTEnemyEyeLight: glowing eyes light their surroundings
+    bool fireLight = true; // OoTEnemyFireLight: Fire Keese and Bubbles' flames light their surroundings
 } g_cfg;
 
 const Cfg& C() {
@@ -70,6 +71,7 @@ const Cfg& C() {
             if (key == "OoTEnemyNight") g_cfg.night = std::stoi(value) != 0;
             if (key == "OoTEnemyPuff") g_cfg.puff = std::stoi(value) != 0;
             if (key == "OoTEnemyEyeLight") g_cfg.eyeLight = std::stoi(value) != 0;
+            if (key == "OoTEnemyFireLight") g_cfg.fireLight = std::stoi(value) != 0;
         } catch (...) {
             spdlog::warn("oot enemies: bad INI value {}={}", key, value);
         }
@@ -115,9 +117,11 @@ struct Enemy {
     std::vector<LightSpec> lights;           // its eyes' light, then the others (the Poe's lantern)
     bool eyeTried = false;
     std::vector<std::string> hang;           // joints kept hanging straight down (the Poe's lantern)
+    float flareCol[3]{1.0f, 0.42f, 0.3f}, flareRadius = 4.5f, flareStrength = 2.2f;  // the scream's eye flare light
     std::vector<std::string> bones;
     std::vector<Clip> clips;
-    Role idle, walk, run, combatIdle, alert, attack, hit, block, die, appear, disappear;
+    Role idle, walk, run, combatIdle, alert, attack, hit, block, die, appear, disappear, shout;
+    std::unordered_map<std::string, Role> moves;  // "m_<name>" roles: the OoT behaviours' own moves (oot_behave.inl)
     bool loaded = false, failed = false;
     int Find(std::string_view n) const {
         for (std::size_t i = 0; i < clips.size(); ++i)
@@ -157,6 +161,13 @@ bool LoadConfig() {
             e.undead = v.value("undead", false);
             e.lift = v.value("lift", 0.0f);
             e.hover = v.value("hover", 0.0f);
+            if (v.contains("flare")) {  // the scream's eye flare: its light (the NIF's OoTFlare draws it)
+                const auto& f = v["flare"];
+                if (f.contains("colour"))
+                    for (int q = 0; q < 3; ++q) e.flareCol[q] = f["colour"][q].get<float>();
+                e.flareRadius = f.value("radius", e.flareRadius);
+                e.flareStrength = f.value("strength", e.flareStrength);
+            }
             if (v.contains("hang"))
                 for (const auto& h : v["hang"]) e.hang.push_back(h.get<std::string>());  // the Poes: Creature Motion cannot fly their human skeleton
             e.bob = v.value("bob", 0.0f);  // metres up (the Skulltula hangs below its origin, from its thread)
@@ -267,6 +278,9 @@ bool LoadClips(Enemy& e) {
     ParseRole(e, "die", e.die);
     ParseRole(e, "appear", e.appear);        // tunnelling out (the night Stalchildren)
     ParseRole(e, "disappear", e.disappear);  // burrowing back at dawn
+    ParseRole(e, "shout", e.shout);          // its Skyrim shout going off (the ReDead's paralysing scream)
+    for (const auto& [k, v] : e.roleSpec.items())
+        if (k.starts_with("m_")) ParseRole(e, k.c_str(), e.moves[k.substr(2)]);
     if (e.idle.Empty()) return fail("no idle clip");
     e.loaded = true;
     spdlog::info("oot enemies: {} - {} clips, {} bones", e.key, e.clips.size(), nb);
@@ -399,6 +413,13 @@ struct Inst {
     float eyeOn = 0.0f;                          // 0..1 brightness, eased
     bool eyeLogged = false, lightsFailed = false;
     std::vector<std::pair<RE::NiAVObject*, RE::NiMatrix3>> hangs;  // hanging joints and their rest turn
+    RE::NiNode* flare = nullptr;                 // the scream's eye flare (OoTFlare), hidden until it screams
+    RE::NiNode* flame = nullptr;                 // a Bubble's flames (OoTFlame), turned to the camera, flickering
+    bool flameOut = false;                       // put out (oot_behave.inl: Link's shield, a tool)
+    float flareT = -1.0f, flareLen = 2.9f;       // seconds into it (-1 = off), how long it lasts
+    Light flareLight;
+    Light fireLight;  // a burning enemy's own light (Fire Keese, Bubbles' flames): FireLightFrame
+    float fireOn = 0.0f, fireT = 0.0f;
     RE::NiNode* haze = nullptr;  // a ghost's haze (OoTHaze in the NIF), turned to the camera
     std::vector<RE::NiPointer<RE::BSTempEffect>> carried;  // the actor's own effect shaders, again over the model
     std::unordered_set<const RE::TESEffectShader*> carriedFrom;
@@ -415,7 +436,10 @@ struct Inst {
     float actionRate = 1.0f;
     float speed = 0.0f, health = -1.0f, deadFor = 0.0f, topple = 0.0f;
     RE::NiPoint3 lastPos;
-    bool posValid = false, attacking = false, combat = false, failed = false, vanished = false;
+    bool posValid = false, attacking = false, combat = false, failed = false, vanished = false, shouting = false;
+    float voiceRecovery = 0.0f;
+    bool lock = false;  // an OoT behaviour plays its own moves (oot_behave.inl): Skyrim's attacks / walk wait
+    RE::NiPoint3 extra{};  // a model offset an OoT behaviour adds (units, the actor's frame: the Keese's flutter)
     std::uint32_t seenTick = 0;
 };
 RE::TESForm* FormOf(const std::string& spec, std::uint16_t* level, int* copies);
@@ -598,6 +622,7 @@ void EyeFrame(Inst& in, float dt, float want, float size) {
         ld.radius = {r, r, r};
         light.SetLightAttenuation(r);
         ld.fade = (sp.strength > 0.0f ? sp.strength : EyeC().strength) * in.eyeOn;
+        bridgelight::Finish(L.light.get());
         L.check -= dt;
         if (L.scene != ssn || (L.check <= 0.0f && !EyeRegistered(ssn, L.light.get()))) {
             if (L.scene && L.scene != ssn) L.scene->RemoveLight(L.light.get());
@@ -627,8 +652,213 @@ void EyeFrame(Inst& in, float dt, float want, float size) {
     }
 }
 
+// The scream's eye flare (user, 2026-11-30: "make sure to add lighting effects to the attack so it looks close to oot";
+// the remake lights a ReDead's eyes for its scream - Enm_ReDead_Attack_EyeLights with a point light and
+// Enm_ReDead_Attack_EyeLensFlare, a streak from each eye): OoTFlare shown for the Shout clip, turned to the camera,
+// flashing up in 0.12 s, flickering, fading over the clip's last 0.7 s; a point light there in the flare's colour
+// (JSON "flare": colour, radius in metres, strength) lights the one it screams at and the room.
+void FaceCamera(RE::NiNode* node) {
+    auto* cam = RE::PlayerCamera::GetSingleton();
+    if (!node || !node->parent || !cam || !cam->cameraRoot) return;
+    RE::NiPoint3 z = cam->cameraRoot->world.translate - node->world.translate;
+    if (z.Length() < 1.0f) return;
+    z.Unitize();
+    RE::NiPoint3 x = RE::NiPoint3{0.0f, 0.0f, 1.0f}.Cross(z);
+    if (x.Length() < 1e-3f) x = {1.0f, 0.0f, 0.0f};
+    x.Unitize();
+    const RE::NiPoint3 y = z.Cross(x);
+    RE::NiMatrix3 bw;
+    for (int q = 0; q < 3; ++q) {
+        bw.entry[q][0] = (&x.x)[q];
+        bw.entry[q][1] = (&y.x)[q];
+        bw.entry[q][2] = (&z.x)[q];
+    }
+    node->local.rotate = node->parent->world.rotate.Transpose() * bw;
+}
+
+// A Bubble's fire aura (user, 2026-11-30: "make sure the bubbles have their fire effect too", then "the flames should
+// completely cover the bubble" with the remake's Red Bubble as reference): OoTFlame turned to the camera (kept
+// upright); each sprite Puff0..5 plays the remake's looping flame (Fire_DekuStick_Loop_01_Fia, 12 frames, its child
+// quads Puff<i>_<f>) at 20 frames/s from its own phase, one frame shown at a time, breathing a little; all gone while
+// put out or dead.
+void FlameFrame(Inst& in, RE::Actor* a, float dt) {
+    if (!in.flame) return;
+    const bool out = in.flameOut || a->IsDead() || in.puffed || in.vanished;
+    if (out) {
+        in.flame->GetFlags().set(RE::NiAVObject::Flag::kHidden);
+        return;
+    }
+    in.flame->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+    static float t = 0.0f;
+    t += dt;
+    const float ph = static_cast<float>(in.formId & 0xFF) * 0.37f;
+    constexpr float kFps = 20.0f;
+    int i = 0;
+    for (auto& ch : in.flame->GetChildren()) {
+        auto* n = ch ? ch->AsNode() : nullptr;
+        if (!n || std::string_view(n->name.c_str()).rfind("Puff", 0) != 0) continue;
+        auto& frames = n->GetChildren();
+        const int count = static_cast<int>(frames.size());
+        if (count > 0) {
+            const int cur = static_cast<int>(std::floor(t * kFps + ph * 7.0f + static_cast<float>(i) * 2.1f)) % count;
+            for (int f = 0; f < count; ++f)
+                if (auto& fr = frames[f]) {
+                    if (f == cur) fr->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+                    else fr->GetFlags().set(RE::NiAVObject::Flag::kHidden);
+                }
+        }
+        n->local.scale = 1.0f + 0.06f * std::sin(t * (3.0f + 0.7f * static_cast<float>(i)) + ph + static_cast<float>(i));
+        ++i;
+    }
+    FaceCamera(in.flame);
+}
+
+void FlareFrame(Inst& in, RE::Actor* a, float dt, float size) {
+    if (!in.flare) return;
+    auto off = [&]() {
+        in.flareT = -1.0f;
+        in.flare->GetFlags().set(RE::NiAVObject::Flag::kHidden);
+        if (in.flareLight.light && in.flareLight.scene) in.flareLight.scene->RemoveLight(in.flareLight.light.get());
+        in.flareLight.scene = nullptr;
+    };
+    if (in.flareT < 0.0f) return;
+    if (a->IsDead() || in.puffed) {
+        off();
+        return;
+    }
+    in.flareT += dt;
+    const float t = in.flareT, len = in.flareLen;
+    if (t >= len) {
+        off();
+        return;
+    }
+    float env = t < 0.12f ? t / 0.12f : (t > len - 0.7f ? (len - t) / 0.7f : 1.0f);
+    env = std::clamp(env, 0.0f, 1.0f);
+    const float flicker = 0.88f + 0.12f * std::sin(t * 37.0f) * std::sin(t * 23.0f + 1.3f);
+    in.flare->GetFlags().reset(RE::NiAVObject::Flag::kHidden);
+    in.flare->local.scale = (0.35f + 0.65f * env) * flicker;
+    FaceCamera(in.flare);
+    // its light, at the flare
+    auto* ssn = EyeScene();
+    if (!ssn) return;
+    auto& L = in.flareLight;
+    if (!L.light) {
+        auto* l = RE::NiPointLight::Create();
+        if (!l) return;
+        l->name = "OoTBridgeEnemyFlare";
+        in.flare->AttachChild(l, true);
+        L.light.reset(l);
+    }
+    auto& light = *L.light;
+    const float ws = light.parent && light.parent->world.scale > 1e-4f ? light.parent->world.scale : 1.0f;
+    light.local.scale = 1.0f / ws;
+    auto& ld = light.GetLightRuntimeData();
+    ld.ambient = {0.0f, 0.0f, 0.0f};
+    ld.diffuse = {in.e->flareCol[0], in.e->flareCol[1], in.e->flareCol[2]};
+    const float r = in.e->flareRadius * kModelUnits * std::clamp(size, 0.5f, 2.0f) * (0.6f + 0.4f * env);
+    ld.radius = {r, r, r};
+    light.SetLightAttenuation(r);
+    ld.fade = in.e->flareStrength * env * flicker;
+    bridgelight::Finish(L.light.get());
+    if (L.scene != ssn) {
+        RE::ShadowSceneNode::LIGHT_CREATE_PARAMS p{};
+        p.dynamic = true;
+        p.shadowLight = false;
+        p.portalStrict = false;
+        p.affectLand = true;
+        p.affectWater = true;
+        p.neverFades = true;
+        p.fov = 1.0472f;
+        p.falloff = 1.0f;
+        p.nearDistance = 5.0f;
+        p.depthBias = 1.0f;
+        p.sceneGraphIndex = 0;
+        p.restrictedNode = nullptr;
+        p.lensFlareData = nullptr;
+        ssn->AddLight(L.light.get(), p);
+        L.scene = ssn;
+    }
+}
+
+// A burning enemy lights what is round it (user, 2026-12-01, with True Light's darker interiors: "do both" - Poe
+// lanterns already shine, EnemyEyes extra lights): a Fire Keese (rule fx "fire") and a Bubble with its flames
+// (OoTFlame) carry a flickering point light in the fire's colour - orange, or the blue / green Bubble's own - eased
+// in and out, out when it dies, is put out (flameOut) or goes up in smoke. Radius 2.5 m at its normal size, the same
+// dynamic shadowless light as the eyes; INI [Enemies] OoTEnemyFireLight.
+void FireLightOff(Inst& in) {
+    if (in.fireLight.light && in.fireLight.scene) in.fireLight.scene->RemoveLight(in.fireLight.light.get());
+    in.fireLight.scene = nullptr;
+}
+
+void FireLightFrame(Inst& in, RE::Actor* a, float dt, float size, bool inRange) {
+    const bool keeseFire = in.rule && in.rule->fx == "fire";
+    const bool flames = in.flame && !in.flameOut;
+    const bool want = C().fireLight && inRange && (keeseFire || flames) && !a->IsDead() && !in.puffed && !in.vanished;
+    in.fireOn += ((want ? 1.0f : 0.0f) - in.fireOn) * Ease(dt, want ? 0.25f : 0.12f);
+    if (!want && in.fireOn < 0.03f) {
+        in.fireOn = 0.0f;
+        FireLightOff(in);
+        return;
+    }
+    auto* host = in.flame ? in.flame : in.model;
+    auto* ssn = EyeScene();
+    if (!host || !ssn) return;
+    auto& L = in.fireLight;
+    if (!L.light) {
+        auto* l = RE::NiPointLight::Create();
+        if (!l) return;
+        l->name = "OoTBridgeEnemyFire";
+        host->AttachChild(l, true);
+        L.light.reset(l);
+        spdlog::info("oot enemies: {:08X} {}{} gives off firelight", in.formId, in.e->key,
+                     in.rule && !in.rule->variant.empty() ? " " + in.rule->variant : std::string());
+    }
+    in.fireT += dt;
+    const float t = in.fireT + static_cast<float>(in.formId & 0xFF) * 0.13f;
+    const float flicker = 0.82f + 0.1f * std::sin(t * 17.0f) + 0.08f * std::sin(t * 41.0f + 0.7f);
+    RE::NiColor col{1.0f, 0.5f, 0.18f};  // fire orange (Fire Keese, red Bubble)
+    if (!keeseFire && in.rule) {
+        if (in.rule->variant == "blue") col = {0.35f, 0.55f, 1.0f};
+        else if (in.rule->variant == "green") col = {0.45f, 1.0f, 0.35f};
+    }
+    auto& light = *L.light;
+    const float ws = light.parent && light.parent->world.scale > 1e-4f ? light.parent->world.scale : 1.0f;
+    light.local.scale = 1.0f / ws;
+    auto& ld = light.GetLightRuntimeData();
+    ld.ambient = {0.0f, 0.0f, 0.0f};
+    ld.diffuse = col;
+    const float r = 2.5f * kModelUnits * std::clamp(size, 0.5f, 2.0f) * (0.9f + 0.1f * flicker);
+    ld.radius = {r, r, r};
+    light.SetLightAttenuation(r);
+    ld.fade = 1.3f * in.fireOn * flicker;
+    bridgelight::Finish(L.light.get());
+    if (L.scene != ssn) {
+        if (L.scene) L.scene->RemoveLight(L.light.get());
+        RE::ShadowSceneNode::LIGHT_CREATE_PARAMS p{};
+        p.dynamic = true;
+        p.shadowLight = false;
+        p.portalStrict = false;
+        p.affectLand = true;
+        p.affectWater = true;
+        p.neverFades = true;
+        p.fov = 1.0472f;
+        p.falloff = 1.0f;
+        p.nearDistance = 5.0f;
+        p.depthBias = 1.0f;
+        p.sceneGraphIndex = 0;
+        p.restrictedNode = nullptr;
+        p.lensFlareData = nullptr;
+        ssn->AddLight(L.light.get(), p);
+        L.scene = ssn;
+    }
+}
+
 void Detach(Inst& in) {
     EyeOff(in);
+    FireLightOff(in);
+    in.fireOn = 0.0f;
+    if (in.flareLight.light && in.flareLight.scene) in.flareLight.scene->RemoveLight(in.flareLight.light.get());
+    in.flareLight.scene = nullptr;
     StopFx(in);
     in.fxOn = false;
     Unhide(in);
@@ -722,6 +952,11 @@ bool Build(Inst& in) {
     in.root.reset(root);
     in.model = model;
     if (auto* h = model->GetObjectByName("OoTHaze")) in.haze = h->AsNode();
+    if (auto* f = model->GetObjectByName("OoTFlame")) in.flame = f->AsNode();
+    if (auto* f = model->GetObjectByName("OoTFlare")) {
+        in.flare = f->AsNode();
+        if (in.flare) in.flare->GetFlags().set(RE::NiAVObject::Flag::kHidden);
+    }
     for (const auto& name : in.e->hang)
         if (auto* h = model->GetObjectByName(name)) in.hangs.emplace_back(h, h->local.rotate);
     const auto& bones = in.e->bones;
@@ -1035,7 +1270,7 @@ void Decide(Inst& in, RE::Actor* a, float dt, float size) {
         in.fxOn = false;  // its element comes back with it
         in.pile = 0.0f;
     }
-    if (in.mode == Inst::Mode::kIntro || in.mode == Inst::Mode::kOutro) {  // tunnelling: nothing else meanwhile
+    if (in.lock || in.mode == Inst::Mode::kIntro || in.mode == Inst::Mode::kOutro) {  // tunnelling / an OoT move
         in.health = a->AsActorValueOwner()->GetActorValue(RE::ActorValue::kHealth);
         in.attacking = a->AsActorState()->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone;
         in.combat = a->IsInCombat();
@@ -1057,6 +1292,27 @@ void Decide(Inst& in, RE::Actor* a, float dt, float size) {
     const bool attacking = a->AsActorState()->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone;
     if (attacking && !in.attacking && !hurt) StartAction(in, e.attack, Inst::Mode::kAction, e.rate);
     in.attacking = attacking;
+    // its shout going off (user, 2026-11-30: "does stuff like redeads have their custom glare attack?" - Relics of
+    // Hyrule's ReDeads scream a paralysing / slowing shout, its Gibdos a disarming one; the remake's Shout clip now goes
+    // with it, not with the start of a fight): the behaviour's IsShouting, or the voice recovery just set by a shout
+    bool shoutNow = false;
+    a->GetGraphVariableBool("IsShouting", shoutNow);
+    float rec = 0.0f;
+    if (auto* proc = a->GetActorRuntimeData().currentProcess; proc && proc->high) rec = proc->high->voiceRecoveryTime;
+    const bool shoutStarted = (shoutNow && !in.shouting) || (rec > in.voiceRecovery + 2.0f && in.voiceRecovery < 1.0f);
+    in.shouting = shoutNow;
+    in.voiceRecovery = rec;
+    const bool shoutPlaying = in.mode == Inst::Mode::kAction && !e.shout.Empty() && !in.seq.empty() &&
+                              std::find(e.shout.alts.begin(), e.shout.alts.end(), in.seq) != e.shout.alts.end();
+    if (shoutStarted && !hurt && !shoutPlaying && StartAction(in, e.shout, Inst::Mode::kAction, 1.0f, 0.1f)) {
+        spdlog::info("oot enemies: {:08X} {} shouts", in.formId, e.key);
+        if (in.flare) {  // its eyes blaze for the scream (the remake's Enm_ReDead_Attack_EyeLights / _EyeLensFlare)
+            in.flareT = 0.0f;
+            float len = 0.0f;
+            for (int c : in.seq) len += e.clips[c].Duration();
+            in.flareLen = std::clamp(len, 1.2f, 4.0f);
+        }
+    }
     // combat started
     const bool combat = a->IsInCombat();
     if (combat && !in.combat && in.mode == Inst::Mode::kLoco) StartAction(in, e.alert, Inst::Mode::kAction, 1.0f, 0.2f);
@@ -1287,7 +1543,7 @@ void Frame(RE::PlayerCharacter* player, float dt) {
                 }
             }
         }
-        r.local.translate = t;
+        r.local.translate = t + in.extra / hs;
         r.local.scale = size / hs;
         if (in.mode == Inst::Mode::kDead && !in.puffed) {
             float dieLen = 0.0f;
@@ -1314,6 +1570,9 @@ void Frame(RE::PlayerCharacter* player, float dt) {
         // the hand, whatever the hand does (the remake's lantern swings on physics); its rest turn kept
         for (auto& [node, rest] : in.hangs)
             if (node->parent && in.model) node->local.rotate = node->parent->world.rotate.Transpose() * in.model->world.rotate * rest;
+        FlareFrame(in, a, dt, size);  // the scream's eye flare
+        FlameFrame(in, a, dt);        // a Bubble's flames
+        FireLightFrame(in, a, dt, size, a->GetPosition().GetDistance(pp) < EyeC().range);  // ...and its / a Fire Keese's light
         // a ghost's haze (the Poes; the remake screenshot, 2026-11-30): its planes face the camera; gone when it dies
         if (in.haze) {
             if (a->IsDead() || in.puffed) {

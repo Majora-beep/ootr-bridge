@@ -62,8 +62,13 @@ ENEMIES = {
     "lizalfos": dict(model="Enemy_Lizalfos.Enemy_Lizalfos", anims=["Enemy_Lizalfos_Animation"]),
     "dinolfos": dict(model="Enemy_Dinolfos.Enemy_Dinolfos", anims=["Enemy_Dinolfos_Animation"]),
     "dodongo": dict(model="Enemy_Dodongo.Enemy_Dodongo", anims=["Enemy_Dodongo_Animation"]),
-    "redead": dict(model="Enemy_ReDead.Enemy_ReDead", anims=["Enemy_ReDead_Animation"]),
-    "gibdo": dict(model="Enemy_Gibdo.Enemy_Gibdo", anims=["Enemy_ReDead_Animation"]),
+    # their scream's eye flare (user, 2026-11-30: "make sure to add lighting effects to the attack so it looks close to
+    # oot"; the remake's Enm_ReDead_Attack_EyeLights / _EyeLensFlare: a light and a lens-flare streak from each eye):
+    # "flare" = the eyes in the bind pose (metres: the ReDead's mask eye holes, the Gibdo's eye meshes), the colour
+    "redead": dict(model="Enemy_ReDead.Enemy_ReDead", anims=["Enemy_ReDead_Animation"],
+                   flare=dict(eyes=[(0.045, 2.07, 0.21), (-0.045, 2.07, 0.21)], colour=(1.0, 0.42, 0.3))),
+    "gibdo": dict(model="Enemy_Gibdo.Enemy_Gibdo", anims=["Enemy_ReDead_Animation"],
+                  flare=dict(eyes=[(0.049, 2.054, 0.155), (-0.049, 2.054, 0.155)], colour=(1.0, 0.42, 0.3))),
     "skulltula": dict(model="Enemy_Skulltula.Enemy_Skulltula", anims=["Enemy_Skulltula_Animation"],
                       variants={"white": dict(tint=(0.95, 0.95, 0.9), amount=0.6)}),
     "skulltula_gold": dict(model="Enemy_Skulltula_Gold.Enemy_Skulltula_Gold", anims=["Enemy_Skulltula_Gold_Animation"],
@@ -73,7 +78,12 @@ ENEMIES = {
     "wolfos": dict(model="Enemy_Wolfos.Enemy_Wolfos", anims=["Enemy_Wolfos_Animation"],
                    variants={"white": dict(tint=(0.92, 0.95, 1.0), amount=0.7),
                              "black": dict(tint=(0.16, 0.15, 0.18), amount=0.6)}),
-    "bubble": dict(model="Enemy_Bubble.Enemy_Bubble", anims=["Enemy_Bubble_Animation"]),
+    # OoT's Bubbles are flaming skulls - Red, Blue and Green flames (user, 2026-11-30: "make sure the bubbles have their
+    # fire effect too"): each colour its own NIF with a crown of flame sprites round the skull (OoTFlame, turned to the
+    # camera and flickered by the plugin, out while doused); the White Bubble has none
+    "bubble": dict(model="Enemy_Bubble.Enemy_Bubble", anims=["Enemy_Bubble_Animation"],
+                   variants={"red": dict(flame=(1.0, 0.38, 0.08)), "blue": dict(flame=(0.25, 0.55, 1.0)),
+                             "green": dict(flame=(0.35, 1.0, 0.3))}),
     "moblin": dict(model="Enemy_Moblin.Enemy_Moblin", anims=["Enemy_Moblin_Animation"]),
     "armos": dict(model="Enemy_Amos.Enemy_Amos", anims=["Enemy_Amos_Animation"]),
     "tektite": dict(model="Enemy_Tektite_Red.Enemy_Tektite_Red", anims=["Enemy_Tektite_Red_Animation"],
@@ -250,6 +260,19 @@ BODY_GLOW = {
     "poe": {"Mt_Light"}, "poe_big": {"Mt_Light"},  # their lantern's lamp
 }
 SOLID = {"Mt_Metal", "Mt_Light"}  # the Poe's lantern: a solid thing, not part of the ghost
+
+# Skyrim's look for the creatures (user, 2026-11-30: "apply the fix the other chat did to links gear to make these
+# creatures look they fit in skyrim a bit more"): export_item_nifs.py's look="hard" - specular and glossiness from the
+# remake's own roughness map, Skyrim's environment-map shader with a vanilla cubemap through an env mask that is a
+# Community Shaders complex material (R env, G glossiness scale, B metalness x the remake's Mtl), so armour, blades and
+# the Gold Skulltula's shell shine and reflect in their own colour while rough hide and bone stay matte (their maps
+# say so). Opaque and cut-out shapes only: the glowing eyes keep Skyrim's glow shader, the Poes' ghost stays blended.
+ENEMY_CUBEMAP = "textures\cubemaps\ShinyDull_e.dds"
+ENEMY_CUBEMAPS = {"ironknuckle": "textures\cubemaps\Ore_Steel_e.dds", "stalfos": "textures\cubemaps\Ore_Steel_e.dds",
+                  "moblin": "textures\cubemaps\Ore_Steel_e.dds", "dinolfos": "textures\cubemaps\Ore_Steel_e.dds",
+                  "lizalfos": "textures\cubemaps\Ore_Steel_e.dds", "skulltula_gold": "textures\cubemaps\ShinyGlass_e.dds",
+                  "armos": "textures\cubemaps\ShinyDull_e.dds"}
+SF1_ENV_MAP = 1 << 7
 
 
 def eye_glow(key: str, m: dict, mat: str, diffuse: str, save: bool = True) -> str | None:
@@ -535,6 +558,199 @@ def lantern_light(key: str, m: dict, skel: list) -> dict | None:
     return None
 
 
+def flare_textures() -> tuple[str, str]:
+    """A soft round glow and a thin horizontal streak (generated: white, alpha shaped; the shader's colour tints)."""
+    n = 256
+    y, x = np.mgrid[0:n, 0:n] / (n - 1) * 2 - 1
+    out = []
+    for name, a in (("flare_glow_d.dds", np.clip(1 - np.sqrt(x * x + y * y), 0, 1) ** 2.2),
+                    ("flare_streak_d.dds", np.exp(-(y / 0.05) ** 2) * np.clip(1 - np.abs(x), 0, 1) ** 1.5
+                     + 0.6 * np.clip(1 - np.sqrt(x * x + (y * 3) ** 2), 0, 1) ** 3)):
+        dst = TEX_DIR / name
+        if not dst.exists():
+            a = np.clip(a, 0, 1)
+            E.save_dds(np.dstack([np.ones((n, n)), np.ones((n, n)), np.ones((n, n)), a]), dst, alpha=True)
+        out.append(name)
+    return out[0], out[1]
+
+
+def add_flare(nif, key: str, skel: list, spec: dict) -> None:
+    """The scream's eye flare: node OoTFlare under the head between the eyes (level in the model's frame), a glow disc
+    and one streak per eye, all additive, a little toward the camera so the face doesn't hide them. Hidden by the
+    plugin until the shout; it turns the node to the camera, swells and fades it, and lights a point light there."""
+    eyes = np.asarray(spec["eyes"], float)
+    centre = eyes.mean(axis=0)
+    head = next(j for j in skel if j["name"] == "Head")
+    Hw = np.asarray(head["world"])
+    at = np.eye(4)
+    at[:3, :3] = np.linalg.inv(Hw[:3, :3])
+    at[:3, 3] = (np.linalg.inv(Hw) @ np.r_[centre, 1.0])[:3]
+    node = nif.add_node("OoTFlare", LX.xform_buf(at), "Head")
+    glow, streak = flare_textures()
+    U, toward = E.UNITS, 0.1 * E.UNITS
+    planes = [("Flare_Glow", glow, 0.0, 0.2, 0.2, 1.4)]
+    for i, e in enumerate(eyes):
+        planes.append((f"Flare_Streak{i}", streak, float(e[0] - centre[0]), 0.55, 0.05, 2.0))
+    for name, tex, dx, w, h, bright in planes:
+        x0, x1, hw, hh = (dx - w) * U, (dx + w) * U, h * U, h * U
+        props = pynifly.NiShapeBuf()
+        props.bufType = PynBufferTypes.BSTriShapeBufType
+        sp = nif.createShapeFromData(f"{key}_{name}", [(x0, -hh, toward), (x1, -hh, toward), (x1, hh, toward), (x0, hh, toward)],
+                                     [(0, 1, 2), (0, 2, 3)], [(0, 1), (1, 1), (1, 0), (0, 0)], [(0, 0, 1)] * 4,
+                                     props=props, parent=node)
+        q = sp.shader.properties
+        q.bufType = PynBufferTypes.BSEffectShaderPropertyBufType
+        q.extraDataCount = 0
+        q.controllerID = 0xFFFFFFFF
+        q.Shader_Type = 0
+        q.Shader_Flags_1 = SF1_ZBUFFER_TEST
+        q.Shader_Flags_2 = SF2_DOUBLE_SIDED
+        q.UV_Offset_U, q.UV_Offset_V, q.UV_Scale_U, q.UV_Scale_V = 0.0, 0.0, 1.0, 1.0
+        q.textureClampMode = 0
+        for i, c in enumerate((*spec["colour"], 1.0)):
+            q.baseColor[i] = c
+        q.baseColorScale = bright
+        q.falloffStartAngle, q.falloffStopAngle, q.falloffStartOpacity, q.falloffStopOpacity = 1.0, 0.0, 1.0, 1.0
+        q.softFalloffDepth = 0.0
+        q.LightingInfluence = 0
+        q.EnvMapMinLOD = 0
+        sp.shader.name = sp.name
+        sp.set_texture("Diffuse", TEX_PREFIX + tex)
+        sp.save_shader_attributes()
+        sp.has_alpha_property = True
+        sp.alpha_property.properties.flags = ALPHA_ADDITIVE_FX
+        sp.alpha_property.properties.threshold = 0
+        sp.save_alpha_property()
+    print(f"  {key}: scream flare on Head ({len(eyes)} eyes)")
+
+
+def flame_texture() -> str:
+    """A flame: tongues rising from a round base, ragged by stretched noise; white, the shader's colour tints it."""
+    name = "flame_tongues_d.dds"
+    dst = TEX_DIR / name
+    if dst.exists():
+        return name
+    n = 256
+    v, u = np.mgrid[0:n, 0:n] / (n - 1)  # v: 0 top .. 1 bottom
+    x = u * 2 - 1
+    h = 1.0 - v  # 0 bottom .. 1 top
+    rng = np.random.default_rng(11)
+    noise = np.zeros((n, n))
+    for ox, oy, amp in ((5, 3, 0.5), (10, 6, 0.3), (20, 12, 0.2)):
+        g = rng.random((oy, ox))
+        noise += amp * np.asarray(Image.fromarray((g * 255).astype(np.uint8)).resize((n, n), Image.BICUBIC)) / 255
+    # tongues: the edge pushed in and out by the noise, more so higher up; ragged tips; a hotter core low down
+    width = 0.62 * np.clip(1 - h, 0, 1) ** 0.55 * np.clip(h * 5, 0, 1) ** 0.4 + 0.02
+    wob = x + (noise - 0.5) * 0.5 * h
+    body = np.clip(1 - np.abs(wob) / np.maximum(width * (0.75 + 0.6 * noise), 1e-3), 0, 1) ** 0.8
+    top = np.clip((noise * 1.25 + 0.55 - h * 1.15) * 2.0, 0, 1)
+    a = np.clip(body * top * 1.3, 0, 1)
+    core = np.clip(1 - np.abs(x) / np.maximum(width * 0.45, 1e-3), 0, 1) * np.clip(1 - h * 1.6, 0, 1)
+    rgb = np.clip(0.55 + 0.45 * core, 0, 1)
+    E.save_dds(np.dstack([rgb, rgb, rgb, a]), dst, alpha=True)
+    return name
+
+
+FIRE_TEX = "Fire_DekuStick_Loop_01_Fia"  # the remake's looping flame: 12 frames, R heat, G the flame's cooler body
+FIRE_FRAMES, FIRE_CELL = 12, (128, 256)
+# the Bubble's flame colours: white-hot core -> its colour -> its dark edge (by heat)
+FIRE_RAMPS = {"red": ((1.0, 0.96, 0.7), (1.0, 0.5, 0.1), (0.75, 0.12, 0.03)),
+              "blue": ((0.9, 0.97, 1.0), (0.3, 0.62, 1.0), (0.08, 0.2, 0.75)),
+              "green": ((0.92, 1.0, 0.85), (0.4, 1.0, 0.3), (0.08, 0.5, 0.1))}
+# the sprites of its fire aura (user's reference, 2026-11-30: the Red Bubble inside a fireball, flames rising high above
+# it, licking in front, its face showing): name, base point (x, y m from the skull's middle, y up), width, height,
+# toward the camera (m), brightness, phase (of the 12-frame loop)
+FIRE_SPRITES = (  # (user, 2026-11-30: "still not completely covering them" - the jaw and wings were out: the Bubble
+                  # spans 1.1 m across its wings, its jaw ~0.4 m under the skull's middle; then "the flames make it
+                  # hard to see the bubble": dimmer, the front ones faint)
+                ("Puff0", 0.0, -0.52, 1.0, 1.45, -0.16, 0.85, 0.0),    # behind it all
+                ("Puff1", -0.36, -0.42, 0.6, 1.0, -0.12, 0.75, 0.35),  # behind the wings
+                ("Puff2", 0.36, -0.42, 0.6, 1.0, -0.12, 0.75, 0.7),
+                ("Puff3", 0.0, 0.05, 0.55, 0.85, -0.08, 0.8, 0.18),    # rising off the top
+                ("Puff4", 0.0, -0.52, 0.6, 0.7, 0.2, 0.16, 0.52),      # in front, faint: over the jaw and the wings
+                ("Puff5", -0.32, -0.42, 0.45, 0.7, 0.18, 0.18, 0.85),  # (the Bubble shows through)
+                ("Puff6", 0.32, -0.42, 0.45, 0.7, 0.18, 0.18, 0.6))
+
+
+def fire_atlas(variant: str) -> str:
+    """The remake's looping flame coloured for this Bubble, its 12 frames in a 4 x 3 atlas (white, additive)."""
+    name = f"bubble_fire_{variant}_d.dds"
+    dst = TEX_DIR / name
+    src = ROOT / "work" / "bubblefx" / "png"
+    cw, ch = FIRE_CELL
+    atlas = np.zeros((3 * ch, 4 * cw, 4), np.float32)
+    core, mid, edge = (np.array(c, np.float32) for c in FIRE_RAMPS[variant])
+    for f in range(FIRE_FRAMES):
+        im = np.asarray(Image.open(src / f"{FIRE_TEX}_Slice_{f}_.png").convert("RGBA").resize((cw, ch), Image.LANCZOS),
+                        np.float32) / 255
+        heat, body = im[..., 0], im[..., 1]
+        xx = np.linspace(-1, 1, cw)[None, :]
+        yy = np.linspace(0, 1, ch)[:, None]
+        edge_fade = np.clip((1 - np.abs(xx)) / 0.18, 0, 1) * np.clip(yy / 0.08, 0, 1)  # the remake's frames run off
+        heat, body = heat * edge_fade, body * edge_fade                              # their sides and top
+        h = np.clip(heat, 0, 1)[..., None]
+        col = np.where(h > 0.6, mid + (core - mid) * ((h - 0.6) / 0.4) ** 2, edge + (mid - edge) * (h / 0.6))  # white only at the hottest
+        a = np.clip(heat * 0.9 + body * 0.22, 0, 1)
+        r, c = divmod(f, 4)
+        atlas[r * ch:(r + 1) * ch, c * cw:(c + 1) * cw] = np.dstack([col, a])
+    E.save_dds(atlas, dst, alpha=True)
+    return name
+
+
+def add_flame(nif, key: str, skel: list, colour, variant: str = "red") -> None:
+    """The Bubble's fire aura as the remake / the reference shows it: node OoTFlame under Head at the skull (turned to
+    the camera by the plugin), flame sprites Puff0.. (FIRE_SPRITES) each with the 12 frames of the remake's looping flame
+    as child quads Puff<i>_<f> (the plugin shows one frame per sprite, each at its own phase): behind and round the
+    whole Bubble reaching well above it, fainter ones in front over its jaw, wings and face."""
+    head = next(j for j in skel if j["name"] == "Head")
+    Hw = np.asarray(head["world"])
+    centre = np.array([0.0, 0.4, 0.07])
+    at = np.eye(4)
+    at[:3, :3] = np.linalg.inv(Hw[:3, :3])
+    at[:3, 3] = (np.linalg.inv(Hw) @ np.r_[centre, 1.0])[:3]
+    node = nif.add_node("OoTFlame", LX.xform_buf(at), "Head")
+    tex = fire_atlas(variant)
+    U = E.UNITS
+    e = 0.5 / 512.0
+    for name, bx, by, w, h, toward, bright, phase in FIRE_SPRITES:
+        sn = nif.add_node(name, LX.xform_buf(np.eye(4)), "OoTFlame")
+        x0, x1, y0, y1, z = (bx - w / 2) * U, (bx + w / 2) * U, by * U, (by + h) * U, toward * U
+        for f in range(FIRE_FRAMES):
+            r, c = divmod(f, 4)
+            u0, u1 = c / 4 + e, (c + 1) / 4 - e
+            v0, v1 = r / 3 + e, (r + 1) / 3 - e  # v0 the frame's top
+            props = pynifly.NiShapeBuf()
+            props.bufType = PynBufferTypes.BSTriShapeBufType
+            sp = nif.createShapeFromData(f"{name}_{f:02d}", [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)],
+                                         [(0, 1, 2), (0, 2, 3)], [(u0, v1), (u1, v1), (u1, v0), (u0, v0)],
+                                         [(0, 0, 1)] * 4, props=props, parent=sn)
+            q = sp.shader.properties
+            q.bufType = PynBufferTypes.BSEffectShaderPropertyBufType
+            q.extraDataCount = 0
+            q.controllerID = 0xFFFFFFFF
+            q.Shader_Type = 0
+            q.Shader_Flags_1 = SF1_ZBUFFER_TEST | SF1_SOFT_EFFECT
+            q.Shader_Flags_2 = SF2_DOUBLE_SIDED
+            q.UV_Offset_U, q.UV_Offset_V, q.UV_Scale_U, q.UV_Scale_V = 0.0, 0.0, 1.0, 1.0
+            q.textureClampMode = 0
+            for i in range(3):
+                q.baseColor[i] = 1.0
+            q.baseColor[3] = 1.0
+            q.baseColorScale = bright
+            q.falloffStartAngle, q.falloffStopAngle, q.falloffStartOpacity, q.falloffStopOpacity = 1.0, 0.0, 1.0, 1.0
+            q.softFalloffDepth = 6.0
+            q.LightingInfluence = 0
+            q.EnvMapMinLOD = 0
+            sp.shader.name = sp.name
+            sp.set_texture("Diffuse", TEX_PREFIX + tex)
+            sp.save_shader_attributes()
+            sp.has_alpha_property = True
+            sp.alpha_property.properties.flags = ALPHA_ADDITIVE_FX
+            sp.alpha_property.properties.threshold = 0
+            sp.save_alpha_property()
+    print(f"  {key}: fire aura ({variant}, {len(FIRE_SPRITES)} sprites x {FIRE_FRAMES} frames of {FIRE_TEX})")
+
+
 def tinted(src: Path, dst: Path, tint, amount: float) -> None:
     """A copy of a colour DDS leaning toward `tint` by luminance (keeps the shading and the alpha)."""
     im = np.asarray(Image.open(src).convert("RGBA")).astype(np.float32) / 255
@@ -566,7 +782,8 @@ def write(key: str, m: dict, skel: list, out: Path, variant: str | None, var: di
         ghost = ENEMIES[key].get("ghost") if mat not in SOLID else None
         try:
             mode = E.material_mode(mat, m)
-            tex = E.material_textures(m, mat, mode)
+            hard = mode in ("opaque", "cutout") and not (ghost and mat not in SOLID)
+            tex = E.material_textures(m, mat, mode, "hard" if hard else "cloth")
             if ghost:
                 mode = "blend"  # see-through (the texture's own cut-outs keep their alpha)
         except SystemExit as e:
@@ -628,6 +845,13 @@ def write(key: str, m: dict, skel: list, out: Path, variant: str | None, var: di
             if glow:
                 q.Shader_Flags_1 |= SF1_OWN_EMIT
             q.Glossiness = 30.0 if tex.get("metal", 0.0) > 0.3 else 15.0
+            env = hard and not glowmap and "env_mask" in tex  # Skyrim's shiny-object recipe (see ENEMY_CUBEMAP)
+            if env:
+                q.Shader_Type = 1  # environment map
+                q.Shader_Flags_1 |= SF1_ENV_MAP | E.SF1_SPECULAR
+                q.Glossiness = tex["gloss"]
+                q.Spec_Str = 1.0
+                q.Env_Map_Scale = 1.0
             if mode in ("cutout", "blend", "glow"):
                 q.Shader_Flags_2 |= SF2_DOUBLE_SIDED
             if ghost:
@@ -645,6 +869,9 @@ def write(key: str, m: dict, skel: list, out: Path, variant: str | None, var: di
             sh.set_texture("Normal", TEX_PREFIX + tex["normal"])
             if glowmap:
                 sh.set_texture("Glow", TEX_PREFIX + glowmap)
+            if env:
+                sh.set_texture("EnvMap", ENEMY_CUBEMAPS.get(key, ENEMY_CUBEMAP))
+                sh.set_texture("EnvMask", TEX_PREFIX + tex["env_mask"])
             if mode != "opaque":
                 sh.has_alpha_property = True
                 sh.alpha_property.properties.flags = feather.alpha_property.properties.flags if mode == "cutout" \
@@ -656,8 +883,12 @@ def write(key: str, m: dict, skel: list, out: Path, variant: str | None, var: di
                            "tris": int(len(tris)), "bones": len(used)})
     if ENEMIES[key].get("ghost", {}).get("haze"):
         add_haze(nif, key, m, skel, ENEMIES[key]["ghost"]["haze"])
+    if ENEMIES[key].get("flare"):
+        add_flare(nif, key, skel, ENEMIES[key]["flare"])
+    if (var or {}).get("flame"):
+        add_flame(nif, key, skel, var["flame"], variant)
     nif.save()
-    if ENEMIES[key].get("ghost", {}).get("haze"):
+    if ENEMIES[key].get("ghost", {}).get("haze") or ENEMIES[key].get("flare") or (var or {}).get("flame"):
         NY.fix_effect_shader(out)
     return report
 

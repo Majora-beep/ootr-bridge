@@ -347,11 +347,27 @@ def link_clips(name: str = "CLIPS") -> list[str]:
     """A clip list from tools/bake_link_anims.py (CLIPS: adult, CHILD_CLIPS: young Link's own)."""
     import ast
     tree = ast.parse((TOOLS / "bake_link_anims.py").read_text(encoding="utf-8"))
+    ns: dict = {"__builtins__": {}}
+    found = False
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets):
-            # a list literal, maybe with a comprehension of names (*[f"..." for ...]): evaluated with no builtins
-            return eval(compile(ast.Expression(node.value), "bake_link_anims.py", "eval"), {"__builtins__": {}})
-    raise SystemExit(f"no {name} list in tools/bake_link_anims.py")
+        # list literals, maybe with comprehensions (*[f"..." for ...]) and earlier lists (*DAMAGE_CLIPS), and "+=" on
+        # them (LIFT_CLIPS += [...]): evaluated in order with no builtins; assignments that need more (paths, calls)
+        # are skipped
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            target, aug = node.targets[0].id, False
+        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) and isinstance(node.target, ast.Name):
+            target, aug = node.target.id, True
+        else:
+            continue
+        try:
+            value = eval(compile(ast.Expression(node.value), "bake_link_anims.py", "eval"), ns)
+            ns[target] = ns[target] + value if aug else value
+        except Exception:
+            continue
+        found = found or target == name
+    if not found:
+        raise SystemExit(f"no {name} list in tools/bake_link_anims.py")
+    return ns[name]
 
 
 def sample_clips(clips: list[str], files: list[str], tag: str) -> dict[str, dict]:
@@ -464,6 +480,13 @@ def s_items(cfg: dict, a) -> None:
     py("export_scrub_nif.py")
     py("bake_scrub_anims.py")   # his clips, on the skinned NIF (after export_scrub_nif.py)
     # the remake's enemies for Relics of Hyrule's (src/oot_enemies.inl): models, then the clips OoTBridgeEnemies.json names
+    # the Bubble's flames (and the lit Deku Stick's): the remake's looping flame, 12 slices (export_enemy_nifs.FIRE_TEX)
+    fire_png = WORK / "bubblefx" / "png"
+    fire_png.mkdir(parents=True, exist_ok=True)
+    for t in ("Fire_DekuStick_Loop_01_Fia",):
+        bntx = EXTRACTED / "Tex" / f"{t}.bntx"
+        if decompress(romfs(cfg) / "Tex" / f"{t}.bntx.zs", bntx, a.force) or not (fire_png / f"{t}_Slice_0_.png").exists():
+            run([STB / "BntxDump.exe", bntx, fire_png], cwd=STB, stdout=subprocess.DEVNULL)
     py("export_enemy_nifs.py")
     py("bake_enemy_anims.py")   # after export_enemy_nifs.py (reads its <key>.json)
     # Nayru's Love crystal: the remake's iridescent noise texture on an octahedron (tools/export_nayru_nif.py)
@@ -482,6 +505,31 @@ def s_items(cfg: dict, a) -> None:
         if decompress(romfs(cfg) / "Tex" / f"{t}.bntx.zs", bntx, a.force) or not (gs_png / f"{t}.png").exists():
             run([STB / "BntxDump.exe", bntx, gs_png], cwd=STB, stdout=subprocess.DEVNULL)
     py("export_great_spin_nif.py")
+    # the bomb's blast and fuse glow: the remake's explosion flipbooks (Wpn_Explosion_Base_00's textures), flash, ring
+    # and glow (tools/export_bomb_fx.py; the plugin's bomb_fx.inl plays them with point lights)
+    fx_png = WORK / "bombfx" / "png"
+    fx_png.mkdir(parents=True, exist_ok=True)
+    for t in ("Explosion_Thick_SingleShot_00_Fca", "Explosion_Billowy_SingleShot_01_Fca", "Flare_Radial_Impact_00_Fi",
+              "Flare_Ramp_01_Ring_FiL", "Glow_Square_Blur_00_Fi", "Flare_Star_DekuNutStun_00_Fi",
+              "Noise_Streak_DekuNut_Ray_00_Fi"):
+        bntx = EXTRACTED / "Tex" / f"{t}.bntx"
+        have = (fx_png / f"{t}.png").exists() or (fx_png / f"{t}_Slice_0_.png").exists()
+        if decompress(romfs(cfg) / "Tex" / f"{t}.bntx.zs", bntx, a.force) or not have:
+            run([STB / "BntxDump.exe", bntx, fx_png], cwd=STB, stdout=subprocess.DEVNULL)
+    py("export_bomb_fx.py")
+    # the sword's hit effects: the remake's RctHit_* sparks, flares, ring and smoke (tools/export_hit_fx.py; the
+    # plugin's hit_fx.inl plays them where the blade lands)
+    hit_png = WORK / "hitfx" / "png"
+    hit_png.mkdir(parents=True, exist_ok=True)
+    for t in ("Spark_Line_01_Fi", "Spark_Chip_01_Fi", "Flare_Radial_03_Fi", "Flare_Radial_00_Fi", "Flare_Burst_00_Fi",
+              "Noise_Abstract_12_Fi", "Glow_Sphere_02_Fi", "Flare_Radial_04_Fi", "Flare_Lens_00_Fi", "Glow_Sphere_00_Fi",
+              "Smoke_Thin_00_Fca", "Flare_Radial_Impact_00_Fi", "Liquid_Specular_00_Fi"):
+        bntx = EXTRACTED / "Tex" / f"{t}.bntx"
+        have = (hit_png / f"{t}.png").exists() or (hit_png / f"{t}_Slice_0_.png").exists()
+        if decompress(romfs(cfg) / "Tex" / f"{t}.bntx.zs", bntx, a.force) or not have:
+            run([STB / "BntxDump.exe", bntx, hit_png], cwd=STB, stdout=subprocess.DEVNULL)
+    py("export_hit_fx.py")
+    py("export_stick_fire.py")   # the lit Deku Stick's flame (the Bubble's fire atlas, from export_enemy_nifs.py above)
     py("make_great_spin_esp.py")
     py("make_double_defense_esp.py")  # the Double Defense perk's plugin (Light Armor tree, no game data)
     py("make_tunics_esp.py")  # the Zora / Goron tunics' abilities (no game data)

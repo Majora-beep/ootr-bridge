@@ -12,6 +12,12 @@ void PoseOverlay();
 void UpdateHeld();
 void DropHeld();
 }
+namespace bombfx {  // src/bomb_fx.inl (included later): the fuse's red glow and light, the blasts
+void BombGlow(int id, RE::NiNode* node, float level, float centreUp);
+RE::BSEffectShaderMaterial* EffectMaterial(RE::NiAVObject* obj);
+void DropGlow(int id);
+void Frame();
+}
 
 namespace itemmodels {
 
@@ -124,6 +130,15 @@ void ShowSet(const char* name, bool on) {
     }
 }
 
+// The first drawn piece of a set (nullptr while hidden): deku_fire.inl finds the Deku Stick's tip on it.
+RE::NiNode* SetNode(const char* name) {
+    auto it = g_table.find(name);
+    if (it == g_table.end()) return nullptr;
+    for (auto& p : it->second)
+        if (p.node) return p.node.get();
+    return nullptr;
+}
+
 // A world point in Link's root frame (scale and turn undone).
 RE::NiPoint3 WorldToRoot(const RE::NiPoint3& worldPos) {
     const auto& rw = g_link.root->world;
@@ -172,11 +187,18 @@ struct BombVisual {
     int id = 0;
     bool chu = false;
     RE::NiPointer<RE::NiNode> node, plain, flash;
+    std::vector<RE::BSLightingShaderProperty*> shaders;  // the plain model's lit shapes
+    // its red: an additive layer over the model (meshes\oot\fx\bomb_red.nif / bombchu_red.nif, tools/export_bomb_fx.py
+    // red_overlays - the remake's emissive map), faded with the fuse. 2026-12-01: driving the lit shapes' own emissive
+    // showed nothing in game - Community Shaders multiplies it by the albedo, near black on the navy bomb.
+    RE::NiPointer<RE::NiNode> red;
+    std::vector<RE::BSEffectShaderMaterial*> redMats;
 };
 std::vector<BombVisual> g_bombVisuals;
 RE::NiPointer<RE::NiNode> g_bombHost;  // kept alive: the old root may go when the model is rebuilt (age switch)
 
 void DropBombVisual(BombVisual& v) {
+    bombfx::DropGlow(v.id);
     if (v.node && g_bombHost) g_bombHost->DetachChild(v.node.get());
     v.node.reset();
 }
@@ -194,7 +216,32 @@ bool MakeBombVisual(BombVisual& v) {
     node->name = v.chu ? "OoTBridgeBombchu" : "OoTBridgeBomb";
     node->AttachChild(plain, true);
     v.plain.reset(plain);
-    if (!v.chu && !g_bombFlashNif.empty()) {
+    // 2026-12-01 (user, from a screenshot: "the bomb has a red glow around it but the bomb itself doesnt gradually turn
+    // red like it should"): the ball's own emissive is driven every frame (UpdateBombs) instead of swapping to the red
+    // copy on each flash
+    std::function<void(RE::NiAVObject*)> walk = [&](RE::NiAVObject* o) {
+        if (!o) return;
+        if (auto* geo = o->AsGeometry()) {
+            if (auto* lsp = netimmerse_cast<RE::BSLightingShaderProperty*>(geo->GetGeometryRuntimeData().shaderProperty.get()))
+                v.shaders.push_back(lsp);
+        }
+        if (auto* nn = o->AsNode())
+            for (auto& ch : nn->GetChildren()) walk(ch.get());
+    };
+    walk(plain);
+    if (auto* red = LoadModelCopy(v.chu ? "oot\\fx\\bombchu_red.nif" : "oot\\fx\\bomb_red.nif")) {
+        node->AttachChild(red, true);
+        v.red.reset(red);
+        red->SetAppCulled(true);
+        std::function<void(RE::NiAVObject*)> mats = [&](RE::NiAVObject* o) {
+            if (!o) return;
+            if (auto* m = bombfx::EffectMaterial(o)) v.redMats.push_back(m);
+            if (auto* nn = o->AsNode())
+                for (auto& ch : nn->GetChildren()) mats(ch.get());
+        };
+        mats(red);
+    }
+    if (!v.chu && !g_bombFlashNif.empty() && !v.red) {   // the old red copy only when the red layer is missing
         if (auto* flash = LoadModelCopy(g_bombFlashNif.c_str())) {
             flash->SetAppCulled(true);
             node->AttachChild(flash, true);
@@ -207,6 +254,7 @@ bool MakeBombVisual(BombVisual& v) {
 }
 
 void UpdateBombs(RE::PlayerCharacter* player, bool adult) {
+    bombfx::Frame();  // the blasts play on whatever Link holds
     if (g_bombHost.get() != g_link.root.get()) {
         for (auto& v : g_bombVisuals) DropBombVisual(v);
         g_bombVisuals.clear();
@@ -254,6 +302,35 @@ void UpdateBombs(RE::PlayerCharacter* player, bool adult) {
         if (it->flash) {
             it->flash->SetAppCulled(!b.flash);
             it->plain->SetAppCulled(b.flash);
+        }
+        {
+            // OoT's bomb turns red and back, faster and redder as the fuse runs down: a smooth pulse on item_tools.inl's
+            // flash phase (its period 1.2 s when lit, 0.1 s at the end; peak where its flash was), stronger with the
+            // fuse, over a red that builds up through the last third. Bombchus too, on their own fuse (2026-12-01).
+            const float fuse = std::max(1.0f, b.chu ? itemtools::g_tools.chuFuseMs : itemtools::g_tools.bombFuseMs);
+            const float age = std::chrono::duration<float, std::milli>(decltype(b.lit)::clock::now() - b.lit).count();
+            const float k = std::clamp(age / fuse, 0.0f, 1.0f);
+            const float pulse = 0.5f - 0.5f * std::cos(6.2831853f * (b.flashPhase - 0.3f));
+            const float base = std::clamp((k - 0.66f) / 0.34f, 0.0f, 1.0f);
+            float red = std::clamp(std::pow(pulse, 1.4f) * (0.5f + 0.5f * k) + 0.35f * base * base, 0.0f, 1.0f);
+            float er = 1.0f, eg = 0.08f, eb = 0.03f, mult = 1.3f * std::pow(red, 1.3f);   // a tint first, fully red at the end
+            if (b.chu) {   // OoT's bombchu blink (item_tools.inl): its env colour (9, 9, 35) -> (218, 43, 0), linear
+                red = b.chuBlink;
+                er = 218.0f / 255.0f, eg = 43.0f / 255.0f, eb = 0.0f;
+                mult = 1.2f * red;
+            }
+            (void)mult;
+            if (it->red) {   // the red layer: additive, its alpha the red level
+                it->red->SetAppCulled(red < 0.01f);
+                for (auto* m : it->redMats) {
+                    m->baseColor = {er, eg, eb, red};
+                    m->baseColorScale = 1.6f;
+                }
+            }
+            // the same red as a light source: a red point light and halo at the ball's centre (0.19 m above the NIF's
+            // origin, the hands' midpoint)
+            // (the bombchu NIF's origin is its hands' midpoint, about mid-body)
+            bombfx::BombGlow(b.id, it->node.get(), red, (b.chu ? 0.04f : 0.19f) * kModelUnits);
         }
         RE::NiUpdateData u{};
         it->node->Update(u);
@@ -1311,6 +1388,19 @@ void Update(RE::PlayerCharacter* player) {
     const bool lens = lenstruth::Active();
     ShowSet("glasstruth_adult", lens && adult);
     ShowSet("glasstruth_child", lens && child);
+    // the mask Link wears (2026-12-01, the mask system: OoT's d-pad up, or a Relics of Hyrule mask put on in Skyrim):
+    // the remake's model on Head_2. It is child Link's; on adult Link (Relics of Hyrule's only) drawn MaskAdultScale larger
+    const int mask = lens ? -1 : masks::Worn();
+    for (int k = 0; k < ootbridge::kMaskCount; ++k) {
+        const std::string name = std::string("mask_") + ootbridge::kMaskKinds[k];
+        ShowSet(name.c_str(), mask == k);
+        if (mask != k) continue;
+        if (auto it = g_table.find(name); it != g_table.end()) {
+            for (auto& p : it->second) {
+                if (p.node) p.node->local.scale = adult ? masks::AdultScale() : 1.0f;
+            }
+        }
+    }
     SlingBand();
     UpdateChildFlight();
     itemget::UpdateHeld();

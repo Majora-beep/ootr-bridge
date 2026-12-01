@@ -36,6 +36,9 @@ struct Cfg {
     float trailSpeed = 450.0f;    // the blade tip's speed (units/s) that leaves a trail
     float trailSpacing = 5.0f;    // tip travel (units) between afterimages: gaps filled between frames
     float trailBright = 0.8f;     // of the blade glow's brightness
+    bool light = true;            // MasterSwordLight: the glowing blade lights what is round it (2026-12-01)
+    float lightRadius = 220.0f;   // MasterSwordLightRadius (units)
+    float lightStrength = 1.6f;   // MasterSwordLightStrength (at full glow, before the pulse)
 } g_cfg;
 
 void LoadSettings() {
@@ -80,6 +83,9 @@ void LoadSettings() {
             num("MasterSwordTrailSpeed", g_cfg.trailSpeed, 0.0f, 10000.0f);
             num("MasterSwordTrailSpacing", g_cfg.trailSpacing, 1.0f, 100.0f);
             num("MasterSwordTrailGlow", g_cfg.trailBright, 0.0f, 5.0f);
+            if (key == "MasterSwordLight") g_cfg.light = std::stoi(value) != 0;
+            num("MasterSwordLightRadius", g_cfg.lightRadius, 20.0f, 2000.0f);
+            num("MasterSwordLightStrength", g_cfg.lightStrength, 0.0f, 20.0f);
         } catch (...) {
         }
     }
@@ -212,6 +218,54 @@ void ApplyGlow(RE::NiAVObject* root, float amount, float pulse) {
             lsp->emissiveMult = it->second * g_cfg.bright * amount * pulse;
         }
     }
+}
+
+// The glow as a light source (user, 2026-12-01, with True Light's darker interiors: "what about the master sword glow?"):
+// a point light in the glow's cyan at the middle of the glowing blade - Link's copy while following, else the drawn
+// sword - rising and fading with the glow and its shimmer, flaring with a bonus hit. MasterSwordLight /
+// MasterSwordLightRadius / MasterSwordLightStrength; inverse-square like True Light's lights (bridge_light.inl).
+struct SwordLight {
+    RE::NiPointer<RE::NiPointLight> light;
+    RE::NiPointer<RE::NiNode> host;
+    RE::ShadowSceneNode* scene = nullptr;
+} g_light;
+
+void LightOff() {
+    if (g_light.light && g_light.scene) g_light.scene->RemoveLight(g_light.light.get());
+    g_light.scene = nullptr;
+    if (g_light.light && g_light.host) g_light.host->DetachChild(g_light.light.get());
+    g_light.light.reset();
+    g_light.host.reset();
+}
+
+void LightTick(RE::PlayerCharacter* player, float amount, float pulse) {
+    if (!g_cfg.light || amount <= 0.01f) {
+        LightOff();
+        return;
+    }
+    RE::NiAVObject* glow = g_riderRight.node ? g_riderRight.node->GetObjectByName("MasterSwordGlow") : nullptr;
+    if (!glow)
+        if (auto* r = player->Get3D(false)) glow = r->GetObjectByName("MasterSwordGlow");
+    auto* host = glow ? glow->AsNode() : nullptr;
+    if (!host || host->GetAppCulled()) {
+        LightOff();
+        return;
+    }
+    if (g_light.host.get() != host) {
+        LightOff();
+        auto* l = bombfx::MakeLight(host, "OoTBridgeMasterSwordLight");
+        if (!l) return;
+        g_light.light.reset(l);
+        g_light.host.reset(host);
+        spdlog::info("master sword: the glowing blade lights its surroundings (radius {:.0f})", g_cfg.lightRadius);
+    }
+    // at the middle of the glowing blade (its shells' bound)
+    const auto& w = host->world;
+    const float s = w.scale > 1e-4f ? w.scale : 1.0f;
+    if (host->worldBound.radius > 1.0f)
+        g_light.light->local.translate = (w.rotate.Transpose() * (host->worldBound.center - w.translate)) / s;
+    bombfx::SetLight(g_light.light.get(), 0.5f, 0.85f, 1.0f, g_cfg.lightRadius, g_cfg.lightStrength * amount * pulse);
+    if (!g_light.scene) g_light.scene = bombfx::AddLight(g_light.light.get());
 }
 
 bool FoeNear(RE::PlayerCharacter* player) {
@@ -359,6 +413,7 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
     if (!g_cfg.on || !player || !loaded) {
         if (!g_ghosts.empty()) ClearGhosts();
         g_haveLast = false;
+        if (g_light.light) LightOff();
         return;
     }
     auto* right = player->GetEquippedObject(false);
@@ -384,6 +439,7 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
     const float since = static_cast<float>(static_cast<double>(now - g_flashNs.load()) / 1e9);
     if (since >= 0.0f && since < 0.4f) pulse += 1.5f * (1.0f - since / 0.4f);
     TrailTick(player, now, dt);  // before the glow's own early out: the last afterimages still fade
+    LightTick(player, g_glow, pulse);  // the glow's light (out with it)
     static bool shown = false;
     if (g_glow <= 0.0f && !shown) return;
     shown = g_glow > 0.0f;

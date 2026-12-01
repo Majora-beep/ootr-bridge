@@ -345,12 +345,35 @@ RE::TESBoundObject* ResolveProduce(RE::TESForm* f, int& count, int depth = 0) {
 }
 
 // ---- one swing (main thread) ----
+// A cut around `centre`: within `reachIn`, in front of Link (SwordArc) or, `around`, all round. kind: OoT's attack kind
+// (0-4) or kBlastKind, a bomb's blast (2026-12-01, user: "bomb explosions should cut any grass and destroy any objects
+// that are breakable within its explosion radius" - item_tools.inl Explode queues it, Tick runs it).
+constexpr int kBlastKind = 5, kBoomerangKind = 6;   // the boomerang: its flight (2026-12-01, "apply both fixes to the boomerang")
+void Sweep(RE::PlayerCharacter* player, int kind, const RE::NiPoint3& centre, float reachIn, bool around);
+
 void Swing(RE::PlayerCharacter* player, int kind) {
-    static constexpr const char* kKinds[] = {"attack", "slash", "stab", "spin attack", "jump attack"};
     const bool spin = kind == ootbridge::guest_action::kSpin;
-    const float reach = spin ? greatspin::SpinReach() : g_settings.swordReach;  // the Great Spin cuts farther
+    // the Great Spin cuts farther
+    Sweep(player, kind, player->GetPosition(), spin ? greatspin::SpinReach() : g_settings.swordReach, spin);
+}
+
+struct QueuedSweep {
+    RE::NiPoint3 at;
+    float radius;
+    int kind;
+};
+std::vector<QueuedSweep> g_blastQueue;  // blasts (and the boomerang's path) to cut round on the next Tick (main thread)
+void QueueBlast(const RE::NiPoint3& at, float radius, int kind) {
+    if (g_blastQueue.size() < 16) g_blastQueue.push_back({at, radius, kind});
+}
+
+void Sweep(RE::PlayerCharacter* player, int kind, const RE::NiPoint3& centre, float reachIn, bool around) {
+    static constexpr const char* kKinds[] = {"attack", "slash", "stab", "spin attack", "jump attack", "bomb blast", "boomerang"};
+    const bool spin = around;
+    const float reach = reachIn;
     const float cosFront = std::cos(0.5f * g_settings.swordArcDeg * ootmap::kPi / 180.0f);
-    const auto pp = player->GetPosition();
+    const auto pp = centre;
+    const float fromLink = std::hypot(pp.x - player->GetPosition().x, pp.y - player->GetPosition().y);
     const float heading = player->GetAngleZ();
     const float fx = std::sin(heading), fy = std::cos(heading);
     auto* tes = RE::TES::GetSingleton();
@@ -363,8 +386,9 @@ void Swing(RE::PlayerCharacter* player, int kind) {
     std::vector<Hit> hits;
     std::string missed;  // nearby objects that were not grass (to tune GrassWords), a few
     int seen = 0;
-    tes->ForEachReferenceInRange(player, reach + g_cfg.maxSize * 0.5f + 50.0f, [&](RE::TESObjectREFR* ref) {
-        if (!ref || ref == player || ref->IsDisabled() || ref->IsDeleted() || !ref->Is3DLoaded() || hits.size() >= 16)
+    const std::size_t maxHits = kind == kBlastKind ? 40 : 16;
+    tes->ForEachReferenceInRange(player, fromLink + reach + g_cfg.maxSize * 0.5f + 50.0f, [&](RE::TESObjectREFR* ref) {
+        if (!ref || ref == player || ref->IsDisabled() || ref->IsDeleted() || !ref->Is3DLoaded() || hits.size() >= maxHits)
             return RE::BSContainer::ForEachResult::kContinue;
         auto* base = ref->GetBaseObject();
         if (!base || base->Is(RE::FormType::NPC))
@@ -464,7 +488,7 @@ void Swing(RE::PlayerCharacter* player, int kind) {
     auto* cell = player->GetParentCell();
     if (g_cfg.landGrass && cell && cell->IsExteriorCell()) {
         std::vector<float> angles;
-        if (spin) for (int i = 0; i < 8; ++i) angles.push_back(i * 0.7854f);
+        if (spin) for (int i = 0; i < 8; ++i) angles.push_back(i * 0.7854f);   // (a blast: round its centre)
         else {
             const float half = 0.5f * g_settings.swordArcDeg * ootmap::kPi / 180.0f;
             angles = {-half * 0.6f, 0.0f, half * 0.6f};
@@ -482,7 +506,11 @@ void Swing(RE::PlayerCharacter* player, int kind) {
             ++patches;
             if (bursts++ < 2) SpawnBurst({at.x, at.y, at.z + 8.0f}, 5.0f, 4, {kLandClipping});
         }
-        if (patches > 0) {
+        // the boomerang sweeps every 45 units of its flight: its ground grass rolls the table every 4th sweep that cut
+        // some (a sword swing or a blast: every time), so one throw finds about what a swing or two would
+        static int boomRolls = 0;
+        const bool roll = kind != kBoomerangKind || (patches > 0 && (boomRolls++ % 4) == 0);
+        if (patches > 0 && roll) {
             const int k = ootdrops::Choose(player, ootdrops::kLandGrass);
             if (k >= 0) {
                 RE::NiPoint3 at{pp.x + fx * reach * 0.7f, pp.y + fy * reach * 0.7f, pp.z};
@@ -498,7 +526,7 @@ void Swing(RE::PlayerCharacter* player, int kind) {
     static int logged = 0;
     if (cut > 0 || patches > 0 || (!missed.empty() && logged < 400) || logged < 20) {
         ++logged;
-        spdlog::info("grass: {} cut {} plant(s){}{}, {} land grass patch(es){}{}{}", kKinds[kind >= 0 && kind < 5 ? kind : 0],
+        spdlog::info("grass: {} cut {} plant(s){}{}, {} land grass patch(es){}{}{}", kKinds[kind >= 0 && kind < 7 ? kind : 0],
                      cut, harvested ? std::format(" ({} harvested)", harvested) : std::string(),
                      ownedSkipped ? std::format(", {} owned (crime reported, crop stolen)", ownedSkipped) : std::string(), patches,
                      drops.empty() ? "" : " -> " + drops, cut == 0 && !missed.empty() ? "; not grass near: " + missed : "",
@@ -536,6 +564,8 @@ void Tick(RE::PlayerCharacter* player, bool loaded) {
     last = now;
 
     if (pending >= 0) Swing(player, pending);
+    for (auto& q : g_blastQueue) Sweep(player, q.kind, q.at, q.radius, true);
+    g_blastQueue.clear();
 
     const auto pp = player->GetPosition();
     const auto regrow = std::chrono::duration<float>(g_cfg.regrowSeconds);

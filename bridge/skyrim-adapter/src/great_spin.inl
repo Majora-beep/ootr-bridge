@@ -40,6 +40,9 @@ struct Cfg {
     float damage = 3.0f;     // x a slash's damage (the plain spin is 1.5 x)
     float magic = 12.0f;     // OoT magic units (48 = the normal meter = 100 magicka)
     float stagger = 1.0f;    // staggerMagnitude (the plain spin 0.5)
+    // (2026-11-30, "the damage area should be wherever the sword is at the time") the extra reach is the blade drawn
+    // out to GreatSpinReach and swept with it (blade_hit.inl); this is that extension's half thickness, units
+    float band = 40.0f;
     bool look = true;
 } g_cfg;
 
@@ -76,6 +79,7 @@ void LoadSettings() {
             num("GreatSpinDamage", g_cfg.damage, 0.0f, 20.0f);
             num("GreatSpinMagic", g_cfg.magic, 0.0f, 96.0f);
             num("GreatSpinStagger", g_cfg.stagger, 0.0f, 2.0f);
+            num("GreatSpinBand", g_cfg.band, 0.0f, 300.0f);
         } catch (...) {
         }
     }
@@ -342,6 +346,7 @@ void MagicHit(RE::PlayerCharacter* p, RE::Actor* target, float amount) {
                  before, av->GetActorValue(RE::ActorValue::kHealth));
 }
 float Stagger(float plain) { return g_active ? g_cfg.stagger : plain; }
+float Band() { return g_cfg.band; }
 
 // Main thread, every frame. flags: GuestState::actionFlags (0 when OoT's attacks aren't watched).
 void Tick(RE::PlayerCharacter* p, bool loaded, std::uint8_t flags, bool inEvent) {

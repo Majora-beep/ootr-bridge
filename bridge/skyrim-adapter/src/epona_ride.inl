@@ -34,6 +34,10 @@ namespace itemtools {
 bool PutMountedBowAway(RE::PlayerCharacter* player);  // item_tools.inl
 }
 
+namespace eponahorse {
+float GaitSpeed(const RE::Actor* horse, int gear);  // plugin.cpp: Epona's gait's own speed on this horse, u/s (0: not her)
+}
+
 namespace epona {
 
 struct Cfg {
@@ -41,8 +45,13 @@ struct Cfg {
     bool on = true;              // EponaRide
     int carrots = 6;             // EponaCarrots (0 = no spurring)
     float spurSeconds = 1.6f;    // EponaSpurSeconds: one carrot's gallop
-    float canterSpeed = 600.0f;  // EponaCanterSpeed: her speed at full stick, Skyrim units a second (Link runs ~380)
-    float gallopSpeed = 950.0f;  // EponaGallopSpeed: ... while a spur lasts
+    // Epona herself (her model on): her speeds come from her own gallop (Move_Gear_Top's root motion at her size), so
+    // her legs match the ground (2026-11-30, user: "the horse movement and speed dont line up yet")
+    float canterRate = 1.0f;     // EponaCanterRate: at full stick, x her gallop's own speed (her clip at 1x)
+    float gallopRate = 1.4f;     // EponaGallopRate: while a spur lasts (her gallop played 1.4x; epona_horse.inl plays <= 1.45x)
+    // any other horse (no Epona model): Skyrim units a second (Link runs ~380)
+    float canterSpeed = 600.0f;  // EponaCanterSpeed
+    float gallopSpeed = 950.0f;  // EponaGallopSpeed
     float refillSeconds = 2.5f;  // EponaCarrotRefill: one carrot growing back
     float refillDelay = 1.0f;    // EponaRefillDelay: after the last spur, before they grow back
     float turnDeg = 140.0f;      // EponaTurnDeg: full-stick turn, degrees a second (less at a gallop)
@@ -85,6 +94,8 @@ void LoadSettings() {
             flag("EponaRide", g_cfg.on);
             if (key == "EponaCarrots") g_cfg.carrots = std::clamp(std::stoi(value), 0, 12);
             num("EponaSpurSeconds", g_cfg.spurSeconds, 0.2f, 10.0f);
+            num("EponaCanterRate", g_cfg.canterRate, 0.2f, 1.45f);
+            num("EponaGallopRate", g_cfg.gallopRate, 0.2f, 1.45f);
             num("EponaCanterSpeed", g_cfg.canterSpeed, 0.0f, 3000.0f);
             num("EponaGallopSpeed", g_cfg.gallopSpeed, 0.0f, 4000.0f);
             num("EponaCarrotRefill", g_cfg.refillSeconds, 0.1f, 60.0f);
@@ -190,6 +201,12 @@ struct State {
     RE::FormID boostOn = 0;
     float boostAdded = 0.0f, carryNet = 0.0f, target = 0.0f;
     Clock::time_point nextBoost{};
+    // the speed hold's model of the horse: u/s per SpeedMult point, walking/running and sprinting apart (learned when
+    // she is steady), so SpeedMult goes straight to the value for the target instead of hunting for it
+    float perMult[3] = {0.0f, 4.3f, 4.3f};  // walking, running, sprinting (2026-12-01 log: running ~4.2..4.6)
+    Clock::time_point multSetAt{}, groundSince{};
+    float inputY = 0.0f;  // what Skyrim's rider input got forward (logged)
+    float lastMult = -1.0f;
     RE::NiPoint3 lastPos{};
     float speed = 0.0f;
     bool posValid = false;
@@ -269,13 +286,35 @@ void Boost(RE::Actor* mount, bool on, float target = 0.0f) {
     }
     if (g_st.boostOn && g_st.boostOn != mount->GetFormID()) takeOff();
     const auto now = Clock::now();
-    if (now < g_st.nextBoost || g_st.speed < 40.0f) return;  // from a stand: Skyrim's own start first
-    g_st.nextBoost = now + std::chrono::milliseconds(250);
+    // in the air and just after: her speed there says nothing about SpeedMult (2026-11-30 log: a jump read 400 u/s, the
+    // hold pushed SpeedMult to 246 and she landed into 1043 u/s against a 555 target)
+    if (mount->IsInMidair()) g_st.groundSince = now;
+    const bool settled = now - g_st.groundSince > std::chrono::milliseconds(600);
     auto* av = mount->AsActorValueOwner();
     if (!av) return;
     const float cur = av->GetActorValue(RE::ActorValue::kSpeedMult);
-    const float ratio = std::clamp(target / g_st.speed, 0.5f, 2.0f);
-    const float want = std::clamp(cur * std::sqrt(ratio), 40.0f, 800.0f);  // half the gap a step: no overshoot
+    if (cur != g_st.lastMult) {
+        g_st.lastMult = cur;
+        g_st.multSetAt = now;
+    }
+    const auto* hs = mount->AsActorState();
+    const int gear = hs && hs->IsSprinting() ? 2 : hs && hs->IsWalking() ? 0 : 1;
+    // learn: SpeedMult unchanged for 0.6 s, on the ground, really moving
+    if (settled && cur > 1.0f && g_st.speed > 120.0f && now - g_st.multSetAt > std::chrono::milliseconds(600)) {
+        const float k = g_st.speed / cur;
+        float& m = g_st.perMult[gear];
+        m = m > 0.0f ? m + (k - m) * 0.3f : k;
+    }
+    if (now < g_st.nextBoost || g_st.speed < 40.0f || !settled) return;  // from a stand: Skyrim's own start first
+    g_st.nextBoost = now + std::chrono::milliseconds(250);
+    float want;
+    if (g_st.perMult[gear] > 0.0f) {
+        want = target / g_st.perMult[gear];
+        want = std::clamp(want, cur * 0.75f, cur * 1.33f);  // a step at most a third: a wrong model doesn't throw her
+    } else {
+        want = cur * std::sqrt(std::clamp(target / g_st.speed, 0.5f, 2.0f));  // no model yet: half the gap a step
+    }
+    want = std::clamp(want, 40.0f, 400.0f);
     const float delta = want - cur;
     if (std::abs(delta) < 2.0f) return;
     av->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kSpeedMult, delta);
@@ -285,6 +324,36 @@ void Boost(RE::Actor* mount, bool on, float target = 0.0f) {
     if (!g_st.boostOn) spdlog::info("epona: holding her speed at {:.0f} u/s (SpeedMult {:.0f} -> {:.0f})", target, cur, want);
     g_st.boostOn = mount->GetFormID();
     g_st.boostAdded += delta;
+}
+
+// On Epona: a speed moved into the nearest band where one of her gaits plays at 0.85..1.25x (walk ~54..79, trot
+// ~175..258, canter ~354..520, gallop ~525..773 u/s at her usual size). Between the bands (a trot too slow for its legs,
+// too fast for the walk's) no gait lines up without crawling or sliding, so the stick skips them. Others: unchanged.
+float GaitBand(const RE::Actor* mount, float v) {
+    if (v <= 0.0f || eponahorse::GaitSpeed(mount, 0) <= 0.0f) return v;
+    float best = v, gap = 1e9f;
+    for (int gear = 0; gear < 4; ++gear) {
+        const float n = eponahorse::GaitSpeed(mount, gear);
+        if (n <= 0.0f) continue;
+        const float lo = n * 0.85f, hi = n * (gear == 3 ? 1.45f : 1.25f);  // the gallop goes on to the spur's 1.4x
+        if (v >= lo && v <= hi) return v;
+        const float e = v < lo ? lo : hi;
+        if (std::abs(e - v) < gap) {
+            gap = std::abs(e - v);
+            best = e;
+        }
+    }
+    return best;
+}
+
+// Her speed at full stick and while spurred: Epona's own gallop on her (legs and ground in step), the INI's on others.
+float CanterTarget(const RE::Actor* mount) {
+    const float top = eponahorse::GaitSpeed(mount, 3);
+    return top > 0.0f ? top * C().canterRate : C().canterSpeed;
+}
+float GallopTarget(const RE::Actor* mount) {
+    const float top = eponahorse::GaitSpeed(mount, 3);
+    return top > 0.0f ? top * C().gallopRate : C().gallopSpeed;
 }
 
 void StartRide(RE::Actor* mount) {
@@ -480,17 +549,31 @@ bool Tick(RE::PlayerCharacter* player, RE::Actor* mount) {
             g_st.lastHeading = heading;
         }
     }
-    if (auto* pc = RE::PlayerControls::GetSingleton()) pc->data.moveInputVec = RE::NiPoint2{inX, g_st.pace};
+    // Forward to Skyrim: on Epona at a trot or faster, a full stick - Skyrim's horse stays in its run and SpeedMult alone
+    // sets her speed. Part stick swapped Skyrim's horse between its walk and run (very different speeds), the hold chased
+    // it (SpeedMult up to 340) and she surged 91 -> 939 u/s in seconds (2026-12-01 log, "still kinda looks like shes
+    // gliding"). Her walk (and other horses) keep the stick's pace.
+    float inY = g_st.pace;
+    if (g_st.pace > 0.12f && !backing && eponahorse::GaitSpeed(mount, 1) > 0.0f &&
+        (spurring || GaitBand(mount, CanterTarget(mount) * std::min(g_st.pace, 1.0f)) >= 0.8f * eponahorse::GaitSpeed(mount, 1)))
+        inY = 1.0f;
+    g_st.inputY = inY;
+    if (auto* pc = RE::PlayerControls::GetSingleton()) pc->data.moveInputVec = RE::NiPoint2{inX, inY};
     if (now >= g_st.nextDiag && (std::abs(sx) > 0.05f || std::abs(sy) > 0.05f || stick.rx != 0.0f)) {
         g_st.nextDiag = now + std::chrono::milliseconds(1000);
         spdlog::info("epona: stick ({:.2f}, {:.2f}) right ({:.2f}, {:.2f}) pace {:.2f}; {:.0f} u/s (target {:.0f}, SpeedMult "
-                     "{:.0f}); horse heading {:.2f}, rider {:.2f}, turn {}", sx, sy, stick.rx, stick.ry, g_st.pace, g_st.speed,
-                     g_st.target, mount->AsActorValueOwner()->GetActorValue(RE::ActorValue::kSpeedMult), mount->GetAngleZ(),
+                     "{:.0f}, u/s per point {:.2f} walking / {:.2f} running / {:.2f} sprinting, input {:.2f}); horse heading "
+                     "{:.2f}, rider {:.2f}, turn {}", sx, sy,
+                     stick.rx, stick.ry, g_st.pace, g_st.speed, g_st.target,
+                     mount->AsActorValueOwner()->GetActorValue(RE::ActorValue::kSpeedMult), g_st.perMult[0], g_st.perMult[1],
+                     g_st.perMult[2], g_st.inputY,
+                     mount->GetAngleZ(),
                      player->GetAngleZ(), g_st.nativeTurn == 1 ? "Skyrim's" : g_st.nativeTurn == 0 ? "direct" : "probing");
     }
 
     // the gallop: while a spur lasts (the horse's stamina held up meanwhile)
-    Boost(mount, true, spurring ? C().gallopSpeed : g_st.pace > 0.12f ? C().canterSpeed * std::min(g_st.pace, 1.0f) : 0.0f);
+    Boost(mount, true, spurring ? GallopTarget(mount)
+                                : g_st.pace > 0.12f ? GaitBand(mount, CanterTarget(mount) * std::min(g_st.pace, 1.0f)) : 0.0f);
     if (g_st.spurLogAt.time_since_epoch().count() != 0 && now >= g_st.spurLogAt) {
         g_st.spurLogAt = {};
         const auto* hs0 = mount->AsActorState();

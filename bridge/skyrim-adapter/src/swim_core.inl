@@ -15,6 +15,10 @@ namespace itemtools {
 int Boots();  // item_tools.inl: 0 his own, 1 Iron Boots, 2 Hover Boots
 }
 
+namespace uwcompat {
+bool BreathesFreely(RE::PlayerCharacter* player);  // src/underwater_compat.inl: Underwater NG's Deep Lungs grace is on
+}
+
 namespace swim {
 
 // adult Link; child Link x0.645 (SwimEnter/SwimLeave). 2026-11-28 (user: "while swimming if link gets too close to the
@@ -39,6 +43,8 @@ constexpr float kDashSpeed = 650.0f, kDashStamina = 15.0f, kDiveDepth = 220.0f, 
 // The Zora Tunic (src/tunics.inl sets these every tick; 1 = no tunic): swimming pace x g_speedMult, dash cost x
 // g_dashCostMult
 float g_speedMult = 1.0f, g_dashCostMult = 1.0f;
+// Underwater NG's Base swim speed (src/underwater_compat.inl reads its INI; 1 = without it): swimming pace x this too
+float g_baseSpeedMult = 1.0f;
 constexpr float kAirDrain = 10.0f, kDrownDamage = 4.0f, kHeadUnder = 70.0f;
 std::atomic<bool> g_dashRequest{false}, g_diveRequest{false};
 std::chrono::steady_clock::time_point g_dashUntil{}, g_diveHoldUntil{};
@@ -197,9 +203,10 @@ void UnderWaterTick(RE::PlayerCharacter* player, RE::NiPoint3& at, float dt) {
         return;
     }
     // his head under: his breath is his stamina - unless he breathes water (the Zora Tunic, src/tunics.inl; an
-    // Argonian, a potion or a spell of Waterbreathing)
+    // Argonian, a potion or a spell of Waterbreathing; Underwater NG's Deep Lungs grace at a dive's start)
     if (surface - at.z > kHeadUnder &&
-        player->AsActorValueOwner()->GetActorValue(RE::ActorValue::kWaterBreathing) <= 0.0f) {
+        player->AsActorValueOwner()->GetActorValue(RE::ActorValue::kWaterBreathing) <= 0.0f &&
+        !uwcompat::BreathesFreely(player)) {
         auto* av = player->AsActorValueOwner();
         if (av->GetActorValue(RE::ActorValue::kStamina) > 0.5f) {
             av->DamageActorValue(RE::ActorValue::kStamina, kAirDrain * dt);

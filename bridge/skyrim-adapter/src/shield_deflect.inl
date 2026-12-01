@@ -210,7 +210,8 @@ ProcessHitFn g_processHit = nullptr;
 
 void ProcessHitHook(RE::Actor* target, RE::HitData& hit) {
     if (target && target->IsPlayerRef()) {
-        TryDeflect(static_cast<RE::PlayerCharacter*>(target), hit);
+        // OoT's invincibility after a knockdown (hit_react.inl) comes first: the hit does nothing, nothing to deflect
+        if (!hitreact::FilterHit(hit)) TryDeflect(static_cast<RE::PlayerCharacter*>(target), hit);
     } else if (auto aggressor = hit.aggressor.get(); target && aggressor && aggressor->IsPlayerRef()) {
         mastersword::OnPlayerHit(target, hit);  // the player's hits: the Master Sword's x1.5 / banish
     }

@@ -1,0 +1,70 @@
+// What NPCs say about the mask Link wears (src/masks.inl, 2026-12-01). Same format as 00_Link.json, plus "mask":
+// "none" | "any" | keaton, skull, spooky, bunny, goron, zora, gerudo, truth, amiibo0 (the Link mask), amiibo1 (Zelda's).
+// A line that names the mask fits the moment more closely than the plain ones, so these come up first while it's worn.
+{
+  "remarks": [
+    // ---- any mask ----
+    { "id": "mask.any.festival", "mask": "any", "speaker": "adult", "weight": 2, "text": "Is there a festival I haven't heard about? Why the mask?" },
+    { "id": "mask.any.hiding", "mask": "any", "speaker": "adult", "weight": 2, "text": "Folk who hide their faces usually have a reason. What's yours?" },
+    { "id": "mask.any.child", "mask": "any", "speaker": "child", "weight": 4, "text": "Whoa! Where'd you get that mask? Can I try it on?" },
+    { "id": "mask.any.guard", "mask": "any", "speaker": "guard", "weight": 3, "text": "Keep that mask on if you like, but I'll be watching you all the same." },
+    { "id": "mask.any.guard_child", "mask": "any", "age": "child", "speaker": "guard", "weight": 4, "text": "Nice mask, kid. Don't go scaring the chickens with it." },
+    { "id": "mask.any.night", "mask": "any", "night": true, "interior": false, "speaker": "adult", "weight": 3, "text": "A masked stranger on the road at night. Gave me a fright, that did." },
+    { "id": "mask.any.khajiit", "mask": "any", "speakerRace": ["Khajiit"], "weight": 3, "text": "Khajiit knows a good mask when he sees one. Would you sell it? No? A pity." },
+
+    // ---- Keaton Mask ----
+    { "id": "mask.keaton.fox", "mask": "keaton", "speaker": "adult", "weight": 3, "text": "A fox with three tails? I've never seen a beast like that in Skyrim." },
+    { "id": "mask.keaton.guard_son", "mask": "keaton", "speaker": "guard", "weight": 4, "text": "My boy would give anything for a mask like that. Where'd you get it? I'd pay good coin." },
+    { "id": "mask.keaton.child", "mask": "keaton", "speaker": "child", "weight": 5, "text": "A fox! It's the best mask ever! Say something foxy!" },
+    { "id": "mask.keaton.hunter", "mask": "keaton", "speaker": "adult", "speakerSex": "male", "weight": 1, "text": "Careful wearing that in the woods. Some hunter might take you for a pelt." },
+
+    // ---- Skull Mask ----
+    { "id": "mask.skull.draugr", "mask": "skull", "speaker": "adult", "weight": 3, "text": "Gods, I thought a draugr had climbed out of its barrow! Take that thing off." },
+    { "id": "mask.skull.child", "mask": "skull", "speaker": "child", "weight": 5, "text": "That skull mask is so scary! I bet the other kids would run away screaming!" },
+    { "id": "mask.skull.priest", "mask": "skull", "locationKeyword": ["LocTypeTemple"], "weight": 5, "text": "Bone masks in a house of the Divines? Show some respect, child." },
+    { "id": "mask.skull.guard", "mask": "skull", "speaker": "guard", "weight": 3, "text": "Necromancer's trinket, is it? Keep it out of my sight." },
+
+    // ---- Spooky Mask ----
+    { "id": "mask.spooky.child", "mask": "spooky", "speaker": "child", "weight": 5, "text": "Aaah! Oh, it's just you. That face is creepy! Can I borrow it to scare my brother?" },
+    { "id": "mask.spooky.adult", "mask": "spooky", "speaker": "adult", "weight": 3, "text": "That face would give a troll nightmares. Who carved such a thing?" },
+    { "id": "mask.spooky.night", "mask": "spooky", "night": true, "weight": 4, "text": "Stay back! Spirits of the dead... oh. A child. Shor's bones, you nearly stopped my heart." },
+
+    // ---- Bunny Hood ----
+    { "id": "mask.bunny.ears", "mask": "bunny", "speaker": "adult", "weight": 3, "text": "Rabbit ears? You look like you're about to bolt off into the tundra." },
+    { "id": "mask.bunny.child", "mask": "bunny", "speaker": "child", "weight": 5, "text": "A bunny! Hop for me! Can you run as fast as a real one?" },
+    { "id": "mask.bunny.fast", "mask": "bunny", "speaker": "adult", "weight": 2, "text": "You were moving so fast I thought you were a hare. Is it the ears?" },
+    { "id": "mask.bunny.guard", "mask": "bunny", "speaker": "guard", "weight": 3, "text": "No running in the streets... especially not in that hood." },
+    { "id": "mask.bunny.spring", "mask": "bunny", "speakerSex": "female", "speaker": "adult", "weight": 2, "text": "Oh, how sweet! You look like the first spring hare on the plains." },
+
+    // ---- Goron Mask ----
+    { "id": "mask.goron.rock", "mask": "goron", "speaker": "adult", "weight": 3, "text": "What are you meant to be, a boulder with a face? A giant's child?" },
+    { "id": "mask.goron.orc", "mask": "goron", "speakerRace": ["Orc"], "weight": 4, "text": "Hah! That face is as broad as a stronghold chief's. I like it." },
+    { "id": "mask.goron.child", "mask": "goron", "speaker": "child", "weight": 5, "text": "You look like a big round rock man! Do you eat rocks too?" },
+    { "id": "mask.goron.mine", "mask": "goron", "locationKeyword": ["LocTypeMine"], "weight": 5, "text": "With a face like that you'd fit right in down the mine. Ever swung a pick?" },
+
+    // ---- Zora Mask ----
+    { "id": "mask.zora.fish", "mask": "zora", "speaker": "adult", "weight": 3, "text": "A fish face? Are you one of those river folk the old sailors talk about?" },
+    { "id": "mask.zora.argonian", "mask": "zora", "speakerRace": ["Argonian"], "weight": 4, "text": "A face of the waters. The Hist would approve of you, scale-friend." },
+    { "id": "mask.zora.child", "mask": "zora", "speaker": "child", "weight": 5, "text": "You look like a fish! Can you breathe underwater with it?" },
+    { "id": "mask.zora.dock", "mask": "zora", "locationKeyword": ["LocTypeDock", "LocTypeShip"], "weight": 5, "text": "Dressing up as a fish near the docks? The fishmongers will want a word with you." },
+
+    // ---- Gerudo Mask ----
+    { "id": "mask.gerudo.woman", "mask": "gerudo", "speaker": "adult", "speakerSex": "female", "weight": 3, "text": "A woman's face, painted like a desert raider. You're a strange one." },
+    { "id": "mask.gerudo.man", "mask": "gerudo", "speaker": "adult", "speakerSex": "male", "weight": 3, "text": "That's a striking face for a mask. Is she someone you know?" },
+    { "id": "mask.gerudo.redguard", "mask": "gerudo", "speakerRace": ["Redguard"], "weight": 4, "text": "That face looks like the sand-folk of the Alik'r. Have you crossed the desert?" },
+    { "id": "mask.gerudo.guard", "mask": "gerudo", "speaker": "guard", "weight": 3, "text": "Wearing a woman's face won't get you past me, whoever you are." },
+
+    // ---- Mask of Truth ----
+    { "id": "mask.truth.eye", "mask": "truth", "speaker": "adult", "weight": 3, "text": "That eye on your mask... it feels like it's staring right through me." },
+    { "id": "mask.truth.secrets", "mask": "truth", "speaker": "adult", "weight": 3, "text": "Stop looking at me like that. I haven't got anything to hide. Truly." },
+    { "id": "mask.truth.child", "mask": "truth", "speaker": "child", "weight": 5, "text": "Your mask has a big eye on it. Can it see what I'm thinking? Don't tell anyone!" },
+    { "id": "mask.truth.guard", "mask": "truth", "speaker": "guard", "weight": 4, "text": "Something about that mask makes me want to confess. I'll... just move along." },
+    { "id": "mask.truth.temple", "mask": "truth", "locationKeyword": ["LocTypeTemple"], "weight": 5, "text": "That mask bears the eye of a very old faith. Wear it with care, child." },
+
+    // ---- the Link and Zelda masks ----
+    { "id": "mask.link.face", "mask": "amiibo0", "speaker": "adult", "weight": 3, "text": "A mask of a boy's face, with a boy's face behind it. What's the point of that?" },
+    { "id": "mask.link.child", "mask": "amiibo0", "speaker": "child", "weight": 5, "text": "Your mask looks like a big-eyed boy with pointy ears. Is that you?" },
+    { "id": "mask.zelda.face", "mask": "amiibo1", "speaker": "adult", "weight": 3, "text": "That's a noble lady's face, if ever I saw one. Some princess from far away?" },
+    { "id": "mask.zelda.child", "mask": "amiibo1", "speaker": "child", "weight": 5, "text": "Ooh, a princess mask! Are you pretending to be royalty?" }
+  ]
+}

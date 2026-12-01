@@ -48,6 +48,12 @@ struct Config {
     bool smfMenuTakesPad = true;  // SmfMenuTakesPad: an SKSE Menu Framework window takes the controller from OoT
     bool miniMapPadCombos = false; // MiniMapPadCombos: 0 = Detailed MiniMap's D-pad-down pad combos switched off
     bool miniMapOoTLook = true;    // MiniMapOoTLook: Detailed MiniMap placed and styled like the remake's minimap, once
+    // MiniMapIcons: the icon kinds Detailed MiniMap draws, every other kind switched off. Written into its [Icons]
+    // only when this list changes (the marker keeps the last one applied), so its own menu's switches stay otherwise.
+    // "-" = leave its icons alone. User, 2026-12-01: "the minimap feels a bit cluttered with icons, maybe make some of
+    // them toggleable". Default: what OoT's minimaps show (entrances, chests, targets) plus who fights you and your
+    // followers; no townsfolk, guards, clutter, plants, food, weapons, armour or loose loot.
+    std::string miniMapIcons = "enemy,follower,door,destination,quest,chest";
 } g_cfg;
 
 bool ParseKey(const std::string& key, const std::string& value) {
@@ -57,6 +63,8 @@ bool ParseKey(const std::string& key, const std::string& value) {
         g_cfg.miniMapPadCombos = std::stoi(value) != 0;
     } else if (key == "MiniMapOoTLook") {
         g_cfg.miniMapOoTLook = std::stoi(value) != 0;
+    } else if (key == "MiniMapIcons") {
+        g_cfg.miniMapIcons = value;
     } else if (key == "MiniMapCorner") {  // the older key: -1 left the minimap alone
         if (std::stoi(value) < 0) g_cfg.miniMapOoTLook = false;
     } else {
@@ -164,6 +172,40 @@ void ApplyMiniMap() {
             ::WritePrivateProfileStringA("OoTBridge", "Look", std::to_string(kLookVersion).c_str(), marker.c_str());
             changed += fmt::format("{}OoT look ({} keys: lower left, square, flat, north up{})",
                                    changed.empty() ? "" : ", ", n, art);
+        }
+    }
+    // which icon kinds are drawn: MiniMapIcons, written only when the list differs from the one applied last
+    if (g_cfg.miniMapIcons != "-") {
+        static constexpr const char* kKinds[] = {
+            "enemy", "guard", "npc", "follower", "creature", "door", "food", "potion", "container", "weapon", "armor",
+            "loot", "quest", "body", "flora", "ore", "chest", "clutter", "nirnroot", "crimsonnirnroot", "destination",
+            "animalpart", "fish", "critter"};
+        std::string want;  // normalised: lower case, no spaces
+        for (char c : g_cfg.miniMapIcons) {
+            if (c != ' ' && c != '\t') want += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        const auto shown = [&](std::string_view kind) {
+            size_t p = 0;
+            while (p <= want.size()) {
+                const size_t e = std::min(want.find(',', p), want.size());
+                if (std::string_view(want).substr(p, e - p) == kind) return true;
+                p = e + 1;
+            }
+            return false;
+        };
+        const auto marker = std::filesystem::absolute("Data\\SKSE\\Plugins\\DetailedMiniMap_OoTBridge.txt", ec).string();
+        char last[512] = {};
+        if (!ec) ::GetPrivateProfileStringA("OoTBridge", "Icons", "", last, sizeof(last), marker.c_str());
+        if (!ec && want != last) {
+            int on = 0;
+            for (const char* k : kKinds) {
+                const bool s = shown(k);
+                on += s;
+                ::WritePrivateProfileStringA("Icons", fmt::format("Show_{}", k).c_str(), s ? "1" : "0", user.c_str());
+            }
+            ::WritePrivateProfileStringA("OoTBridge", "Icons", want.c_str(), marker.c_str());
+            changed += fmt::format("{}icons: {} of {} kinds shown ({})", changed.empty() ? "" : ", ", on,
+                                   std::size(kKinds), want);
         }
     }
     if (!changed.empty()) {

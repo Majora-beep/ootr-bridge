@@ -12,6 +12,8 @@ From the user's own romfs, through tools/export_item_nifs.py (extract, Switch To
   Item_DekuStick_Small          -> drop_stick.nif          (child Link)
   Obj_Bomb                      -> drop_bomb.nif
   Item_ScrubBusinessSeed        -> drop_scrub_seed.nif     the Business Scrub's seed (a rare drop, +1 to OoT's count)
+Materials: look="hard" (env-mapped, export_item_nifs.py SPEC_HARD / HARD_SHELL), as Link's tools; the drop bomb
+shares the tool bomb's DDS files, so both must use the same look.
 Frame: the remake's models are Y up; here turned Z up (a quarter turn about X: x, -z, y), origin at the bottom centre,
 so the plugin stands them on the ground and spins them about Z. Lengths in Skyrim units (metres x 70).
 Adds "drops" (name -> NIF) to the model table. Game-derived output stays local.
@@ -58,8 +60,12 @@ MODELS = {
     "scrub_seed": "Item_ScrubBusinessSeed.Item_ScrubBusinessSeed",
 }
 # OoT's rupee colours (green 1, blue 5, red 20), multiplied into the grey albedo; and their glint
-RUPEES = {"green": (0.25, 0.95, 0.30), "blue": (0.25, 0.50, 1.00), "red": (1.00, 0.18, 0.16)}
-RUPEE_GLOW = 0.35
+# deeper since 2026-12-01 (the remake's blue rupee in the user's photo is a deep sapphire): was green (0.25, 0.95, 0.30),
+# blue (0.25, 0.50, 1.00), red (1.00, 0.18, 0.16)
+RUPEES = {"green": (0.10, 0.80, 0.18), "blue": (0.10, 0.28, 1.00), "red": (0.95, 0.07, 0.07)}
+RUPEE_GLOW = 0.4   # 0.35 until 2026-12-01: the opaque gem carries its colour by its own glow too
+# the recovery heart glows all over in the remake (its emission map is white across the heart): a soft red self-light
+HEART_GLOW = (1.0, 0.16, 0.14, 0.7)   # 0.3 was too faint to see in game (user, 2026-12-01)
 TINT_DIR = ROOT / "work" / "drops"
 
 
@@ -102,7 +108,7 @@ def main() -> None:
     def write(name: str, m: dict, emit=None):
         parts = upright(E.hand_parts(m, None, (0.0, 0.0, 0.0)))
         path = E.MESH_DIR / f"drop_{name}.nif"
-        chk = E.verify_nif(path, E.write_nif(path, f"OoT_drop_{name}", parts, m, emit=emit))
+        chk = E.verify_nif(path, E.write_nif(path, f"OoT_drop_{name}", parts, m, emit=emit, look="hard"))
         out[name] = E.MESH_PREFIX + path.name
         print(f"{path.name}: {chk['verts']} verts, size {chk['size_m']} m")
 
@@ -116,14 +122,14 @@ def main() -> None:
                 q["pos"] = np.stack([-q["pos"][:, 0], nock - q["pos"][:, 2], -q["pos"][:, 1]], axis=1)
                 q["nrm"] = np.stack([-q["nrm"][:, 0], -q["nrm"][:, 2], -q["nrm"][:, 1]], axis=1)
             path = E.MESH_DIR / "nocked_arrow.nif"
-            chk = E.verify_nif(path, E.write_nif(path, "OoT_nocked_arrow", parts, m))
+            chk = E.verify_nif(path, E.write_nif(path, "OoT_nocked_arrow", parts, m, look="hard"))
             out["nocked_arrow"] = E.MESH_PREFIX + path.name
             print(f"{path.name}: {chk['verts']} verts, size {chk['size_m']} m")
         elif k == "rupee":
             for colour, rgb in RUPEES.items():
                 write(f"rupee_{colour}", tinted_rupee(m, colour, rgb), emit=(*rgb, RUPEE_GLOW))
         else:
-            write(k, m)
+            write(k, m, emit=HEART_GLOW if k == "heart" else None)
     table = json.loads(E.JSON_OUT.read_text())
     if "nocked_arrow" in out:
         table["nocked_arrow"] = out.pop("nocked_arrow")

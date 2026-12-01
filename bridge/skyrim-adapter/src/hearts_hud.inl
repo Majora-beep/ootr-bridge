@@ -36,6 +36,9 @@ std::atomic<bool> g_ocarinaWanted{false};
 // And Navi's hint window / "Navi wants to talk" prompt (src/navi_hints.inl): after the dialogue window, before the ocarina.
 OverlayDrawFn g_drawNavi = nullptr;
 std::atomic<bool> g_naviWanted{false};
+// And the enemy health bars (src/enemy_bars.inl): the target's bar and the floating ones, under the hearts and the HUD.
+OverlayDrawFn g_drawEnemyBars = nullptr;
+std::atomic<bool> g_enemyBarsWanted{false};
 
 struct HeartsShared {
     std::atomic<bool> show{false};
@@ -276,11 +279,12 @@ void Draw(IDXGISwapChain* sc) {
     const bool compassOn = g_drawCompass && g_compassWanted.load(std::memory_order_relaxed);
     const bool ocarinaOn = g_drawOcarina && g_ocarinaWanted.load(std::memory_order_relaxed);
     const bool naviOn = g_drawNavi && g_naviWanted.load(std::memory_order_relaxed);
+    const bool enemyOn = g_drawEnemyBars && g_enemyBarsWanted.load(std::memory_order_relaxed);
     const int containers = heartsOn ? std::clamp(g_hearts.containers.load(), 0, 20) : 0;
     const int quarters = g_hearts.quarters.load();
     const bool arrowsOn = g_arrows.show.load(std::memory_order_relaxed) && g.arrowTex;
     const float black = g.whiteTex ? std::clamp(g_screenBlack.load(std::memory_order_relaxed), 0.0f, 1.0f) : 0.0f;
-    if (containers <= 0 && !overlayOn && !arrowsOn && !dialogueOn && !hudOn && !compassOn && !ocarinaOn && !naviOn && black <= 0.0f)
+    if (containers <= 0 && !overlayOn && !arrowsOn && !dialogueOn && !hudOn && !compassOn && !ocarinaOn && !naviOn && !enemyOn && black <= 0.0f)
         return;
     ComPtr<ID3D11Texture2D> back;
     if (FAILED(sc->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
@@ -333,6 +337,7 @@ void Draw(IDXGISwapChain* sc) {
     const float beat = static_cast<float>(std::max(0.0, std::sin(t * rate * 2.0 * 3.14159265)));
     g.batch->Begin(DirectX::SpriteSortMode_Deferred, g.states->AlphaBlend(), g.states->LinearClamp());
     if (hudOn && g_drawUnder) g_drawUnder(*g.batch, g.device.Get(), W, H);  // under everything else
+    if (enemyOn) g_drawEnemyBars(*g.batch, g.device.Get(), W, H);  // world-side bars, under the hearts and the HUD
     for (int i = 0; i < containers; ++i) {
         const int q = std::clamp(quarters - 4 * i, 0, 4);
         const RECT src = HeartSrc(q);
@@ -397,6 +402,7 @@ HRESULT STDMETHODCALLTYPE Present(IDXGISwapChain* sc, UINT sync, UINT flags) {
         (g_drawCompass && g_compassWanted.load(std::memory_order_relaxed)) ||
         (g_drawOcarina && g_ocarinaWanted.load(std::memory_order_relaxed)) ||
         (g_drawNavi && g_naviWanted.load(std::memory_order_relaxed)) ||
+        (g_drawEnemyBars && g_enemyBarsWanted.load(std::memory_order_relaxed)) ||
         g_screenBlack.load(std::memory_order_relaxed) > 0.0f) {
         try {
             Draw(sc);
@@ -442,7 +448,7 @@ void SetSkyrimHealthBarHidden(bool hide) {
 void UpdateLockArrows() {
     static RE::ActorHandle shownFor;
     auto ptr = g_lock.target.get();
-    RE::Actor* a = g_settings.lockArrows && g_lock.active ? ptr.get() : nullptr;
+    RE::Actor* a = g_settings.lockArrows && g_lock.active && !g_lock.talk ? ptr.get() : nullptr;  // none on a talk focus
     auto* cam = a ? RE::Main::WorldRootCamera() : nullptr;
     if (!cam) {
         g_arrows.show = false;

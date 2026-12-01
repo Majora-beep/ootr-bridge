@@ -6,6 +6,8 @@
 //   "age": "child" | "adult"            Link's age
 //   "tunic": "kokiri" | "goron" | "zora"
 //   "boots": "kokiri" | "iron" | "hover"
+//   "mask": "none" | "any" | "keaton" | "skull" | "spooky" | "bunny" | "goron" | "zora" | "gerudo" | "truth" |
+//           "amiibo0" (the Link mask) | "amiibo1" (Zelda's)   the mask Link wears (src/masks.inl; 10_Masks.json)
 //   "fairy": true / false               Navi is with him
 //   "weaponDrawn": true / false         the player's weapon is out
 //   "masterSword": true / false         the Master Sword is in hand

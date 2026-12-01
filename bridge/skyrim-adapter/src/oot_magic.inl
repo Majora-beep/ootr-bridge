@@ -94,7 +94,8 @@ Clock::time_point g_nayruStart{}, g_nayruUntil{};
 float g_nayruHealth = -1.0f;
 bool g_nayru = false;
 RE::NiPointer<RE::NiNode> g_crystal;          // our node (the model under it)
-RE::BSEffectShaderMaterial* g_crystalMat = nullptr;
+RE::BSEffectShaderMaterial* g_crystalMat = nullptr;          // the edges (NayruLove_Crystal, additive)
+RE::BSLightingShaderMaterialBase* g_glassMat = nullptr;      // the glass body (NayruLove_Glass, 2026-12-01)
 bool g_crystalTried = false;
 
 void DropCrystal() {
@@ -121,7 +122,15 @@ bool EnsureCrystal() {
             }
         }
     }
-    spdlog::info("magic: Nayru's Love crystal loaded (material {})", g_crystalMat ? "found" : "NOT found");
+    if (auto* obj = model->GetObjectByName("NayruLove_Glass")) {
+        if (auto* geo = obj->AsGeometry()) {
+            if (auto* ls = netimmerse_cast<RE::BSLightingShaderProperty*>(geo->GetGeometryRuntimeData().shaderProperty.get())) {
+                g_glassMat = static_cast<RE::BSLightingShaderMaterialBase*>(ls->material);
+            }
+        }
+    }
+    spdlog::info("magic: Nayru's Love crystal loaded (edges {}, glass {})", g_crystalMat ? "found" : "NOT found",
+                 g_glassMat ? "found" : "NOT found");
     return true;
 }
 
@@ -136,7 +145,9 @@ void PlaceCrystal(float t) {
         DropCrystal();
         root->AttachChild(g_crystal.get(), true);
     }
-    const float total = kNayruSeconds, k = g_linkChild ? 0.72f : 1.0f;
+    // 2026-12-01 (user's photo of the remake: young Link in a diamond wider than he is tall, its top well over his head;
+    // "it is a diamond"): built for the adult (tools/export_nayru_nif.py), a little smaller round young Link
+    const float total = kNayruSeconds, k = g_linkChild ? 0.82f : 1.0f;
     const float grow = std::clamp(t / 0.35f, 0.0f, 1.0f);
     const float ease = 1.0f - (1.0f - grow) * (1.0f - grow);
     // OoT's Magic_Dark: 1100/1200 on it pulses, 1180/1200 on it flashes and fades
@@ -154,12 +165,16 @@ void PlaceCrystal(float t) {
     l.rotate.entry[0][0] = c;   l.rotate.entry[0][1] = 0.0f; l.rotate.entry[0][2] = sn;
     l.rotate.entry[1][0] = 0.0f; l.rotate.entry[1][1] = 1.0f; l.rotate.entry[1][2] = 0.0f;
     l.rotate.entry[2][0] = -sn; l.rotate.entry[2][1] = 0.0f; l.rotate.entry[2][2] = c;
-    l.translate = {0.0f, 0.95f * k * kModelUnits, 0.0f};  // round his waist (model Y is up)
+    l.translate = {0.0f, (g_linkChild ? 0.65f : 0.95f) * kModelUnits, 0.0f};  // round his waist (model Y is up)
     l.scale = k * (0.35f + 0.65f * ease);
     if (g_crystalMat) {
         g_crystalMat->baseColor.alpha = alpha;
-        g_crystalMat->texCoordOffset[0].x = std::fmod(t * 0.05f, 1.0f);  // the noise drifts over the facets
-        g_crystalMat->texCoordOffset[0].y = std::fmod(t * 0.11f, 1.0f);
+        // the edges are in their texture (export_nayru_nif.py, 2026-12-01): no scrolling
+    }
+    if (g_glassMat) {  // the glass fades with the edges; the remake's Nayru noise drifts over it
+        g_glassMat->materialAlpha = alpha;
+        g_glassMat->texCoordOffset[0].x = std::fmod(t * 0.04f, 1.0f);
+        g_glassMat->texCoordOffset[0].y = std::fmod(t * 0.09f, 1.0f);
     }
     RE::NiUpdateData update{};
     g_crystal->Update(update);

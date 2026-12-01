@@ -89,7 +89,10 @@ void Tick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest, bool 
         ranged = false;
         if (itemmenu::Snapshot(items)) {
             const std::string_view v(items.rtValue);
-            ranged = v == "Bow" || v == "SlingShot" || v == "Hookshot" || v == "Longshot" || v == "Boomerang";
+            // the magic arrows are the bow too (2026-12-01: "when i draw my bow i no longer have my oot crosshair when
+            // using elemental arrows" - without the aim view they also flew flat along Link's facing, not at the reticle)
+            ranged = v == "Bow" || v == "FireArrow" || v == "IceArrow" || v == "LightArrow" || v == "SlingShot" ||
+                     v == "Hookshot" || v == "Longshot" || v == "Boomerang";
         }
     }
     const bool rtHeld = g_rt.load() > 0.5f;
@@ -217,11 +220,19 @@ void Tick(RE::PlayerCharacter* player, const ootbridge::GuestState& guest, bool 
 // well: after it has placed the camera (vanilla or whoever else wraps it), its translation - what PlayerCamera then
 // puts the camera at - is moved. GetTranslation stays hooked too, in case something does ask it.
 struct TpsHook {
-    static void Place(RE::NiPoint3& t) {
+    // the lock-on camera first (lock_camera.inl: the remake's Z-target framing), the aim view over it
+    static bool Place(RE::NiPoint3& t) {
+        bool moved = false;
+        if (const float lb = lockcam::Blend(); lb > 0.0f) {
+            t = t + (lockcam::Desired() - t) * lb;
+            moved = true;
+        }
         if (g_settings.aimCamMove && g.blend > 0.0f && g.known) {
             t = t + (g.desired - t) * g.blend;
             ++g.hookCalls;
+            moved = true;
         }
+        return moved;
     }
     static void GetTranslation(RE::ThirdPersonState* self, RE::NiPoint3& out) {
         s_get(self, out);
@@ -230,10 +241,10 @@ struct TpsHook {
     static void Update(RE::ThirdPersonState* self, RE::BSTSmartPointer<RE::TESCameraState>& next) {
         s_update(self, next);
         ++g.updateCalls;
-        Place(self->translation);
+        const bool moved = Place(self->translation);
         // 2026-11-30: the translation alone left the drawn camera 280-410 u from the spot (moved 14-17 times an aim):
         // the camera's root node is put there as well, its children (the rendered camera) updated with it
-        if (g_settings.aimCamMove && g.blend > 0.0f && g.known) {
+        if (moved) {
             auto* pc = RE::PlayerCamera::GetSingleton();
             auto* root = pc ? pc->cameraRoot.get() : nullptr;
             if (root) {

@@ -534,13 +534,22 @@ struct Drop {
     RE::TESObjectCELL* interior = nullptr;
     int carrier = 0;  // on the hookshot's claw (1) or the boomerang (2): item_tools.inl moves it, Deliver collects it
     Clock::time_point carriedAt{};
+    // a heart's own faint light (user, 2026-12-01: "is it also a light source? if not make it one but a really weak one,
+    // the glow should have no radius to it"): a small, weak red point light at its centre, no halo (bomb_fx.inl helpers)
+    RE::NiPointer<RE::NiPointLight> light;
+    RE::ShadowSceneNode* lightScene = nullptr;
 };
+constexpr int kMaxHeartLights = 6;                       // lights are not free: the first hearts out get one
+constexpr float kHeartLightRadius = 90.0f, kHeartLightStrength = 0.5f;
 std::vector<Drop> g_drops;
 RE::NiPointer<RE::NiNode> g_host;  // Link's root the pickups hang under (kept alive: the model may be rebuilt)
 
 void Place(Drop& d, float t);  // below
 
 void Remove(Drop& d) {
+    if (d.light && d.lightScene) d.lightScene->RemoveLight(d.light.get());
+    d.light.reset();
+    d.lightScene = nullptr;
     if (d.node && g_host) g_host->DetachChild(d.node.get());
     d.node.reset();
 }
@@ -621,6 +630,14 @@ bool EnsureNode(Drop& d) {
     if (!m) return false;
     g_host->AttachChild(m, true);
     d.node.reset(m);
+    if (d.kind == kHeart &&
+        std::count_if(g_drops.begin(), g_drops.end(), [](const Drop& o) { return o.light.get() != nullptr; }) < kMaxHeartLights) {
+        if (auto* l = bombfx::MakeLight(m, "OoTBridgeHeartLight")) {
+            l->local.translate = {0.0f, 0.0f, 0.13f * kModelUnits};   // the heart's middle (0.27 m tall, Z up)
+            d.light.reset(l);
+            d.lightScene = bombfx::AddLight(l);
+        }
+    }
     return true;
 }
 void SetArea(Drop& d, RE::PlayerCharacter* p) {
@@ -853,6 +870,7 @@ void Place(Drop& d, float t) {
     n->local.scale = d.kind == kItem ? d.worldScale / (rw.scale > 1e-4f ? rw.scale : 1.0f) : 1.0f;
     RE::NiUpdateData u{};
     n->Update(u);
+    if (d.light) bombfx::SetLight(d.light.get(), 1.0f, 0.16f, 0.14f, kHeartLightRadius, kHeartLightStrength);
 }
 
 // ---- no health regeneration while following ----

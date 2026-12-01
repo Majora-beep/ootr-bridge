@@ -56,18 +56,16 @@ REMAKE_ICONS = {
     "player": None,  # blank: Detailed MiniMap draws it under the turning pointer; one arrow is Link (2026-11-29: both
                      # as the arrow showed two, pointing opposite ways)
     "chest": ("MapIconTreasure_00", "MapIconTreasureSh_00"),
-    "container": ("MapIconShopTreasure_00", "MapIconShopTreasureSh_00"),
     "door": ("MapIconDoor_01", "MapIconDoorSh_01"),               # the remake's entrance diamond
     "enemy": ("MapIconBoss_01", "MapIconBossSh_00"),
-    "body": ("MapIconCollectSkullSign_00", None),  # its only shadow texture carries the "collected" tick
     "potion": ("MapIconShopMedicine_00", "MapIconShopMedicineSh_00"),
-    "fish": ("MapIconMiniGameFishing_00", "MapIconMiniGameFishingSh_00"),
-    "flora": ("MapIconMagicBean_00", "MapIconMagicBeanSh_00"),
-    "critter": ("MapIconMiniGameFrog_00", "MapIconMiniGameFrogSh_00"),
     "quest": ("MapIconArrow_00", "MapIconArrowSh_00"),
     "destination": ("MapIconDoor_02", "MapIconDoorSh_02"),
     "loot": ("Nt_RupeeIconNew_00", None),
 }
+# User, 2026-12-01: "some of the icons dont make sense relating to skyrim". Dropped, so they come from Detailed
+# MiniMap's Vanilla set (Skyrim's own map-marker look): bodies were the Gold Skulltula token, barrels and sacks the
+# Treasure Chest Shop, every plant a Magic Bean, fish the Fishing Pond, butterflies the frog minigame.
 # (no person icon: the remake's carpenter heads all carry the "rescued" tick)
 # every kind Detailed MiniMap draws (its Default folder); those not above come from its Vanilla icons
 KINDS = ["animalpart", "armor", "body", "chest", "clutter", "container", "creature", "crimsonnirnroot", "critter",
